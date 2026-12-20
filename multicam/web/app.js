@@ -1,0 +1,1071 @@
+// Multicam viewer touchscreen UI. Plain JS, no build step.
+"use strict";
+
+const $ = (s) => document.querySelector(s);
+const el = (tag, attrs = {}, ...kids) => {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === "class") e.className = v;
+    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else if (v !== undefined && v !== null) e.setAttribute(k, v);
+  }
+  for (const kid of kids.flat()) if (kid !== null && kid !== undefined) e.append(kid);
+  return e;
+};
+
+const icon = (name) => {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("class", "icon");
+  const use = document.createElementNS("http://www.w3.org/2000/svg", "use");
+  use.setAttribute("href", `#i-${name}`);
+  svg.append(use);
+  return svg;
+};
+// Rebuild an element's contents only when what it shows has changed. Cameras report in several
+// times a second, and replacing a button under someone's finger loses the press.
+function fill(box, shows, build) {
+  const key = JSON.stringify(shows);
+  if (box._shows === key) return;
+  box._shows = key;
+  box.replaceChildren(...build().flat().filter((k) => k != null));
+}
+const setText = (e, text) => { if (e.textContent !== text) e.textContent = text; };
+
+// What is being recorded. Only some cameras offer these.
+const RECORDING_ORDER = ["mode", "resolution", "frame_rate", "field_of_view", "stabilisation", "colour"];
+const SETTING_ORDER = ["iso", "shutter", "aperture", "white_balance"];
+const SETTING_SHORT = { iso: "ISO", shutter: "", aperture: "", white_balance: "WB" };
+let SETTING_LABELS = { iso: "ISO", shutter: "Shutter", aperture: "Aperture", white_balance: "White balance" };
+// Camera-specific extra settings (state.extra) get a tab per group. "Exposure" ones join the Exposure tab.
+const EXTRA_TABS = ["Focus", "Image", "Still", "Preview", "Other"];
+const extraOf = (cam, key) => (cam?.state.extra || []).find((e) => e.key === key);
+const labelOf = (cam, key) => extraOf(cam, key)?.label || SETTING_LABELS[key] || key;
+// A relay box's app version, and a warning if it isn't the same as this app's.
+function boxVersion(cam) {
+  const v = cam.state.box_version;
+  if (v === null || v === undefined) return null;
+  if (!v) return { text: "Relay box older than v0.7.2", warn: true };
+  const same = !state.version || v === state.version;
+  return { text: `Relay box v${v}${same ? "" : ` (this app is v${state.version})`}`, warn: !same };
+}
+
+// "Update box" by a relay box whose version isn't this app's: sends it this app's own version.
+function boxUpdateButton(cam, box) {
+  if (!box || !box.warn || !state.version) return null;
+  const busy = state.boxUpdating[cam.id];
+  return el("button", { class: "btn box-update", disabled: busy ? "" : null,
+    onclick: (e) => { e.stopPropagation(); updateBox(cam); } },
+  busy ? "Updating box…" : `Update box to v${state.version}`);
+}
+
+async function updateBox(cam) {
+  if (!confirm(`Send v${state.version} to the relay box of ${cam.name}? It restarts, so its picture stops for about half a minute.`)) return;
+  state.boxUpdating[cam.id] = true;
+  renderAll();
+  toast(`Updating ${cam.name}'s relay box…`);
+  try {
+    const r = await api("POST", `/api/cameras/${cam.id}/update_box`);
+    toast(`${cam.name}: relay box now v${r.version}`);
+  } catch (e) { toast(`${cam.name}: ${e.message}`, true); }
+  delete state.boxUpdating[cam.id];
+  renderAll();
+}
+
+// ---------------------------------------------------------------- app updates
+function renderUpdate() {
+  const u = state.update, btn = $("#updateBtn");
+  let text = "", title = "";
+  if (u && u.available) {
+    if (!u.can_apply) { text = `v${u.latest} available`; title = "Download it from the releases page"; }
+    else if (u.status === "downloading") text = `Downloading v${u.latest}… ${Math.round((u.progress || 0) * 100)}%`;
+    else if (u.status === "ready") { text = `Restart to update to v${u.latest}`; title = "Restarts the app with the new version"; }
+    else { text = `Update available: v${u.latest}`; title = u.error ? `Last try: ${u.error}` : "Download and check it now; it's installed when the app restarts"; }
+  }
+  btn.classList.toggle("hidden", !text);
+  setText(btn, text);
+  btn.title = title;
+  btn.disabled = u?.status === "downloading";
+  if (u?.last && !state.lastShown) {
+    state.lastShown = true;
+    if (u.last.ok) toast(`Updated to v${u.last.version}`);
+    else if (u.last.error) toast(`Update: ${u.last.error}`, true);
+  }
+}
+
+async function onUpdateClick() {
+  const u = state.update;
+  if (!u) return;
+  if (!u.can_apply) { if (u.notes_url) window.open(u.notes_url, "_blank"); return; }
+  try {
+    if (u.status === "ready") {
+      if (state.cameras.some((c) => c.state.recording && c.state.connected)
+        && !confirm("A camera is recording. Restarting the app doesn't stop the cameras recording, but the picture goes away for a moment. Restart now?")) return;
+      await api("POST", "/api/update/restart");
+      toast("Restarting into the new version…");
+    } else {
+      const r = await api("POST", "/api/update/download");
+      state.update = r.update;
+      renderUpdate();
+    }
+  } catch (e) { toast(`Update: ${e.message}`, true); }
+}
+
+const state = {
+  cameras: [],
+  layout: "auto",
+  version: "",    // this app's version
+  update: null,   // this app's update state (from GitHub Releases)
+  boxUpdating: {},
+  previewQuality: "",   // the preview quality last chosen for every camera
+  previewPresets: [],
+  maxCameras: 4,
+  focusId: null,
+  drivers: [],
+  recStart: {},   // camId -> ms timestamp when recording started (for timers)
+  editingId: null,
+  toolCam: null,  // camera whose desqueeze/LUT the tool options show
+  luts: [],
+  tab: "exposure",
+  picking: null,  // [camera id, setting] while its values are open
+  pending: {},    // "camera id/setting" -> the value asked for, until the camera confirms it
+};
+
+// ---------------------------------------------------------------- API
+async function api(method, path, body) {
+  const res = await fetch(path, {
+    method,
+    headers: body ? { "Content-Type": "application/json" } : {},
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (res.status === 401 && data.pin) location.href = "/login";   // a phone whose PIN was changed
+  if (!res.ok || data.ok === false) throw new Error(data.error || `HTTP ${res.status}`);
+  return data;
+}
+
+function toast(msg, isError = false) {
+  const t = $("#toast");
+  t.textContent = msg;
+  t.className = "toast" + (isError ? " error" : "");
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => t.classList.add("hidden"), isError ? 4500 : 2000);
+}
+
+// ---------------------------------------------------------------- live updates
+function connectWs() {
+  const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`);
+  ws.onmessage = (ev) => {
+    const msg = JSON.parse(ev.data);
+    if (msg.type === "snapshot") {
+      state.cameras = msg.cameras;
+      state.layout = msg.layout;
+      state.maxCameras = msg.max_cameras;
+      state.version = msg.version || "";
+      state.previewQuality = msg.preview_quality || "";
+      state.previewPresets = msg.preview_presets || [];
+      state.update = msg.update || null;
+      state.cameras.forEach(trackRec);
+      renderAll();
+    } else if (msg.type === "update") {
+      state.update = msg.update;
+      renderUpdate();
+    } else if (msg.type === "camera") {
+      const i = state.cameras.findIndex((c) => c.id === msg.camera.id);
+      if (i >= 0) state.cameras[i] = msg.camera; else state.cameras.push(msg.camera);
+      trackRec(msg.camera);
+      updateCamera(msg.camera);
+    }
+  };
+  ws.onclose = () => {
+    // A phone signed out (new PIN, or phone access turned off) goes back to the PIN page
+    if (!ON_THIS_COMPUTER) fetch("/api/state").then((r) => { if (r.status === 401) location.href = "/login"; }).catch(() => {});
+    setTimeout(connectWs, 1000);
+  };
+}
+
+function trackRec(cam) {
+  if (cam.state.recording && !state.recStart[cam.id]) state.recStart[cam.id] = Date.now();
+  if (!cam.state.recording) delete state.recStart[cam.id];
+}
+
+function fmtTimer(ms) {
+  const s = Math.floor(ms / 1000);
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+  const pad = (n) => String(n).padStart(2, "0");
+  return (h ? `${h}:` : "") + `${pad(m)}:${pad(sec)}`;
+}
+
+// ---------------------------------------------------------------- grid
+function gridCount() {
+  const n = state.cameras.length;
+  if (state.layout === "1") return 1;
+  if (state.layout === "2") return 2;
+  if (state.layout === "4") return 4;
+  // auto: fit cameras, plus an "add" slot if there's room and fewer than 2 cams
+  if (n <= 1) return n === 0 ? 1 : 1;
+  if (n === 2) return 2;
+  return 4;
+}
+
+function statusOf(cam) {
+  const s = cam.state;
+  if (s.connected) return ["ok", "Live"];
+  if (s.connecting) return ["wait", s.note || "Connecting…"];
+  if (s.error) return ["err", s.error];
+  return ["", "Offline"];
+}
+
+function renderGrid() {
+  const grid = $("#grid");
+  const n = gridCount();
+  const shown = state.cameras.slice(0, n);
+  grid.className = "grid" + (n === 2 ? " n2" : n === 4 ? " n4" : "");
+  const old = new Map([...grid.querySelectorAll(".tile[data-id]")].map((t) => [t.dataset.id, t]));
+  fill(grid, [n, shown.map((c) => c.id), state.cameras.length < state.maxCameras], () =>
+    Array.from({ length: n }, (_, i) => {
+      const cam = shown[i];
+      if (cam) return old.get(cam.id) || buildTile(cam);
+      return i === state.cameras.length && state.cameras.length < state.maxCameras
+        ? el("div", { class: "tile empty add", onclick: () => openManager() }, icon("plus"), "Add camera")
+        : el("div", { class: "tile empty" });
+    }));
+  for (const cam of shown) fillTile(grid.querySelector(`.tile[data-id="${cam.id}"]`), cam);
+  syncPlayers();
+}
+
+// ---------------------------------------------------------------- pictures
+const hasPicture = (cam) => cam.state.connected || cam.state.has_frame;
+
+function syncPlayers() {
+  for (const id of [...players.keys()]) {
+    const cam = state.cameras.find((c) => c.id === id);
+    if (!cam || !hasPicture(cam)) players.get(id).destroy();
+  }
+  const shown = state.focusId ? [focusCam()] : state.cameras.slice(0, gridCount());
+  playOnly(shown.filter((c) => c && hasPicture(c)).map((c) => c.id));
+  for (const tile of document.querySelectorAll(".tile[data-id]")) {
+    const cam = state.cameras.find((c) => c.id === tile.dataset.id);
+    const canvas = tile.querySelector(".pic canvas");
+    if (cam && hasPicture(cam)) attachView(canvas, cam.id); else detachView(canvas);
+  }
+}
+
+// Say clearly when the picture on screen isn't live.
+function markFrozen(box, cam) {
+  const p = players.get(cam.id);
+  let text = "";
+  if (hasPicture(cam)) {
+    if (!cam.state.connected) text = "NOT LIVE · Reconnecting…";
+    else if (p && p.bitmap && p.abort && performance.now() - p.frameAt > 2500) text = "NOT LIVE · Picture frozen";
+  }
+  const mark = box.querySelector(".frozen");
+  mark.classList.toggle("hidden", !text);
+  if (mark.textContent !== text) mark.textContent = text;
+  box.classList.toggle("is-frozen", !!text);
+}
+
+const fpsText = () => ` · ${players.get(state.focusId)?.fps() ?? 0} fps`;
+
+function markAllFrozen() {
+  if ($("#focusFps")) $("#focusFps").textContent = fpsText();
+  for (const cam of state.cameras) {
+    const tile = document.querySelector(`.tile[data-id="${cam.id}"] .pic`);
+    if (tile && !state.focusId) markFrozen(tile, cam);
+    if (state.focusId === cam.id) markFrozen($(".focus-view"), cam);
+  }
+}
+
+function buildTile(cam) {
+  const tile = el("div", { class: "tile", "data-id": cam.id, onclick: () => openFocus(cam.id) },
+    el("div", { class: "pic" },
+      el("canvas"),
+      el("div", { class: "offline" }),
+      el("div", { class: "frozen hidden" }),
+      el("div", { class: "top-left" },
+        el("span", { class: "badge name" }, el("span", { class: "status" }), el("span", { class: "label" }))),
+      el("div", { class: "top-right" },
+        el("span", { class: "badge rec hidden" }, el("span", { class: "dot" }), el("span", { class: "timer" }, "00:00")),
+        el("span", { class: "badge batt hidden" }))),
+    el("div", { class: "bottom" }));
+  fillTile(tile, cam);
+  return tile;
+}
+
+function fillTile(tile, cam) {
+  const s = cam.state;
+  const [cls, text] = statusOf(cam);
+  tile.classList.toggle("recording", s.recording);
+  tile.querySelector(".status").className = "status " + cls;
+  setText(tile.querySelector(".label"), cam.name);
+  const off = tile.querySelector(".offline");
+  off.classList.toggle("hidden", hasPicture(cam));
+  fill(off, [cam.name, text], () => [el("b", {}, cam.name), el("span", {}, text)]);
+  markFrozen(tile.querySelector(".pic"), cam);
+  tile.querySelector(".badge.rec").classList.toggle("hidden", !s.recording);
+  const batt = tile.querySelector(".badge.batt");
+  batt.classList.toggle("hidden", s.battery == null || !s.connected);
+  batt.classList.toggle("low", s.battery != null && s.battery <= 20);
+  setText(batt, s.battery != null ? `${s.battery}%` : "");
+  const bottom = tile.querySelector(".bottom");
+  bottom.classList.toggle("stale", !s.connected);
+  const readouts = SETTING_ORDER.filter((k) => s.settings[k] !== undefined);
+  fill(bottom, readouts.map((k) => [k, s.settings[k]]), () => readouts.map((k) =>
+    el("span", { class: k }, SETTING_SHORT[k] ? el("small", {}, SETTING_SHORT[k]) : null, s.settings[k])));
+}
+
+function updateCamera(cam) {
+  const tile = document.querySelector(`.tile[data-id="${cam.id}"]`);
+  if (tile) fillTile(tile, cam);
+  else if (!state.focusId) renderGrid();
+  syncPlayers();
+  if (state.focusId === cam.id) renderFocus();
+  renderTop();
+  if (!$("#manager").classList.contains("hidden")) renderCamList();
+  if (!$("#toolSheet").classList.contains("hidden")) renderPreviewRows();
+}
+
+// ---------------------------------------------------------------- top bar
+function renderTop() {
+  setText($("#appVersion"), state.version ? `v${state.version}` : "");
+  setText($("#managerVersion"), state.version ? `Multicam v${state.version}` : "");
+  renderUpdate();
+  const live = state.cameras.filter((c) => c.state.connected).length;
+  const recording = state.cameras.filter((c) => c.state.recording && c.state.connected).length;
+  $("#summary").textContent = state.cameras.length
+    ? `${live}/${state.cameras.length} live${recording ? ` · ${recording} recording` : ""}`
+    : "No cameras yet";
+  const btn = $("#recAllBtn");
+  btn.classList.toggle("recording", recording > 0);
+  $("#recAllLabel").textContent = recording > 0 ? "Stop all" : "Record all";
+  btn.disabled = live === 0;
+  $("#layoutLabel").textContent = { auto: "Auto", "1": "1", "2": "1×2", "4": "2×2" }[state.layout] || "Auto";
+}
+
+function tickTimers() {
+  const now = Date.now();
+  for (const cam of state.cameras) {
+    const start = state.recStart[cam.id];
+    if (!start) continue;
+    const t = fmtTimer(now - start);
+    document.querySelectorAll(`.tile[data-id="${cam.id}"] .timer`).forEach((e) => (e.textContent = t));
+    if (state.focusId === cam.id) setText($("#focusRec .timer"), t);
+  }
+}
+
+// ---------------------------------------------------------------- focus view
+function focusCam() { return state.cameras.find((c) => c.id === state.focusId); }
+
+function openFocus(id) {
+  state.focusId = id;
+  closePicker();
+  $("#focus").classList.remove("hidden");
+  renderFocus();
+}
+
+function closeFocus() {
+  state.focusId = null;
+  closePicker();
+  detachView($("#focusImg"));
+  $("#focus").classList.add("hidden");
+  renderGrid();
+}
+
+function stepFocus(dir) {
+  const i = state.cameras.findIndex((c) => c.id === state.focusId);
+  if (i < 0 || state.cameras.length < 2) return;
+  const next = state.cameras[(i + dir + state.cameras.length) % state.cameras.length];
+  state.focusId = next.id;
+  closePicker();
+  renderFocus();
+}
+
+function renderFocus() {
+  const cam = focusCam();
+  if (!cam) return closeFocus();
+  const s = cam.state;
+  if (hasPicture(cam)) attachView($("#focusImg"), cam.id, $("#histogram")); else detachView($("#focusImg"));
+  syncPlayers();   // the other cameras' streams pause here, which saves CPU on the Pi
+  markFrozen($(".focus-view"), cam);
+  const [, text] = statusOf(cam);
+  $("#focusOffline").classList.toggle("hidden", hasPicture(cam));
+  fill($("#focusOffline"), [cam.name, text], () => [el("b", {}, cam.name), el("span", {}, text)]);
+  setText($("#focusName"), cam.name);
+  $("#focusRec").classList.toggle("hidden", !s.recording);
+  const format = ["mode", "resolution", "frame_rate"].map((k) => s.settings[k]).filter(Boolean).join(" · ");
+  $("#focusFormat").classList.toggle("hidden", !format || !s.connected);
+  setText($("#focusFormat"), format);
+  const multi = state.cameras.length > 1;
+  $("#prevCam").classList.toggle("hidden", !multi);
+  $("#nextCam").classList.toggle("hidden", !multi);
+
+  const about = [s.model || cam.driver_label, s.connected ? null : text,
+    s.battery != null ? `Battery ${s.battery}%` : null].filter(Boolean).join(" · ");
+  const box = boxVersion(cam);
+  fill($("#focusMeta"), [about, s.connected, box, state.boxUpdating[cam.id]], () => [about,
+    s.connected ? el("span", { id: "focusFps" }, fpsText()) : null,
+    box ? el("span", { class: "box-version" + (box.warn ? " warn" : "") }, box.text) : null,
+    boxUpdateButton(cam, box)]);
+
+  const recBtn = $("#focusRecBtn");
+  recBtn.classList.toggle("recording", s.recording);
+  setText(recBtn.querySelector(".label"), s.recording ? "Stop recording" : "Record");
+  recBtn.disabled = !s.connected;
+
+  const recordingKeys = RECORDING_ORDER.filter((k) => s.settings[k] !== undefined);
+  renderSettings($("#exposureSettings"), cam, SETTING_ORDER);
+  renderSettings($("#recordingSettings"), cam, recordingKeys);
+  const extra = s.extra || [];
+  renderExtra($("#exposureExtra"), cam, extra.filter((e) => e.group === "Exposure"));
+  const groups = EXTRA_TABS.filter((g) => extra.some((e) => e.group === g));
+  syncExtraTabs(groups);
+  for (const g of groups) renderExtra(document.querySelector(`.tab[data-tab="x-${g}"] .settings`), cam,
+    extra.filter((e) => e.group === g));
+  const tabs = ["exposure", "monitor", ...(recordingKeys.length ? ["recording"] : []), ...groups.map((g) => `x-${g}`)];
+  showTab(tabs.includes(state.tab) ? state.tab : "exposure", recordingKeys.length > 0);
+  $("#copyBtn").classList.toggle("hidden", !multi);
+  $("#copyBtn").disabled = !s.connected;
+  renderPicker();
+  renderToolButtons();
+}
+
+function showTab(tab, hasRecording) {
+  for (const b of $("#tabs").children) {
+    b.classList.toggle("on", b.dataset.tab === tab);
+    if (b.dataset.tab === "recording") b.classList.toggle("hidden", !hasRecording);
+  }
+  for (const t of document.querySelectorAll(".tab")) t.classList.toggle("on", t.dataset.tab === tab);
+}
+
+// One tab button and tab per group of extra settings, placed before Monitor.
+function syncExtraTabs(groups) {
+  const bar = $("#tabs"), body = $(".panel-body");
+  for (const b of [...bar.querySelectorAll("[data-tab^='x-']")]) if (!groups.includes(b.dataset.tab.slice(2))) b.remove();
+  for (const t of [...body.querySelectorAll(".tab[data-tab^='x-']")]) if (!groups.includes(t.dataset.tab.slice(2))) t.remove();
+  for (const g of groups) {
+    if (bar.querySelector(`[data-tab="x-${g}"]`)) continue;
+    bar.insertBefore(el("button", { "data-tab": `x-${g}` }, g), bar.querySelector("[data-tab='monitor']"));
+    body.insertBefore(el("div", { class: "tab", "data-tab": `x-${g}` }, el("div", { class: "settings" })),
+      body.querySelector(".tab[data-tab='monitor']"));
+  }
+}
+
+function renderExtra(box, cam, items) {
+  const s = cam.state;
+  const rows = items.map((e) => ({ ...e, asked: state.pending[`${cam.id}/${e.key}`] }));
+  fill(box, [cam.id, s.connected, rows], () => rows.map((e) => {
+    const value = String(e.asked ?? e.value ?? "—");
+    const off = !s.connected || e.readonly ? { disabled: "" } : {};
+    const cls = "setting" + (e.asked !== undefined ? " pending" : "");
+    const head = el("small", {}, e.label);
+    const hint = e.hint ? el("em", { class: "hint" }, e.hint) : null;
+    if (e.type === "button") {
+      return el("div", { class: "setting wide action" }, head, hint,
+        el("div", { class: "action-row" }, (e.options.length ? e.options : ["Go"]).map((o) =>
+          el("button", { class: "btn", onclick: () => applySetting(cam.id, e.key, o), ...off }, o))));
+    }
+    if (e.type === "range") {
+      // Type any number, or drag. The camera snaps it to its own finest step if it has to, and says so.
+      const unit = e.key === "kelvin" ? "K" : "";
+      const num = el("input", { type: "number", min: e.min, max: e.max, step: "any", inputmode: "numeric",
+        value: Number(value) || "", placeholder: "—", "aria-label": `${e.label} (type a value)`, ...off });
+      const input = el("input", { type: "range", min: e.min, max: e.max, step: e.step || 1,
+        value: Number(value) || e.min, "aria-label": e.label, ...off });
+      const send = (v) => {
+        const n = Number(v);
+        if (!Number.isFinite(n) || String(v).trim() === "") return;
+        if (n < e.min || n > e.max) toast(`${e.label}: ${e.min}–${e.max}${unit}`, false);
+        applySetting(cam.id, e.key, String(Math.min(e.max, Math.max(e.min, n))));
+      };
+      input.addEventListener("input", () => { num.value = input.value; });
+      input.addEventListener("change", () => send(input.value));
+      num.addEventListener("change", () => send(num.value));
+      num.addEventListener("keydown", (ev) => { if (ev.key === "Enter") num.blur(); });
+      const entry = el("div", { class: "range-entry" }, num, unit ? el("span", { class: "unit" }, unit) : null,
+        el("span", { class: "range-limits" }, `${e.min}–${e.max}${unit}`));
+      return el("div", { class: cls + " wide range" }, head, entry, input, hint);
+    }
+    const big = el("span", { class: value.length > 7 ? "long" : "" }, value);
+    if (e.type === "text") return el("button", { class: "setting", disabled: "" }, head, big);
+    const toggle = e.type === "toggle";
+    return el("button", { class: cls + (toggle ? " toggle" + (value === "On" ? " on" : "") : ""),
+      onclick: toggle ? () => applySetting(cam.id, e.key, value === "On" ? "Off" : "On") : () => openPicker(cam.id, e.key),
+      ...off }, head, big, hint);
+  }));
+}
+
+function renderSettings(box, cam, keys) {
+  const s = cam.state;
+  const rows = keys.map((k) => {
+    const value = s.settings[k] ?? "—", asked = state.pending[`${cam.id}/${k}`];
+    return { k, value: asked ?? value, pending: asked !== undefined,
+      locked: !s.connected || !(s.options[k] || []).length || (s.recording && RECORDING_ORDER.includes(k)) };
+  });
+  fill(box, [cam.id, rows], () => rows.map(({ k, value, pending, locked }) =>
+    el("button", { class: "setting" + (pending ? " pending" : ""), onclick: () => openPicker(cam.id, k),
+      ...(locked ? { disabled: "" } : {}) },
+    el("small", {}, SETTING_LABELS[k] || k), el("span", { class: value.length > 7 ? "long" : "" }, value))));
+}
+
+async function toggleRecord(cam) {
+  try { await api("POST", `/api/cameras/${cam.id}/record`, { on: !cam.state.recording }); }
+  catch (e) { toast(`${cam.name}: ${e.message}`, true); }
+}
+
+// ---------------------------------------------------------------- monitoring tools
+const TOOL_BUTTONS = [["zebra", "Zebra"], ["peaking", "Peaking"], ["falseColour", "False colour"],
+  ["histogram", "Histogram"], ["guides", "Guides"]];
+
+function renderToolButtons() {
+  const id = state.focusId, mine = camTools(id);
+  const button = (label, on, onclick) => el("button", { class: "btn toggle" + (on ? " on" : ""), onclick }, label);
+  const flip = (key) => () => { tools[key] = !tools[key]; saveTools(); renderToolButtons(); };
+  fill($("#toolButtons"), [id, tools, mine], () => [
+    ...TOOL_BUTTONS.map(([key, label]) => button(label, tools[key], flip(key))),
+    button("LUT", mine.lutOn && mine.lut, () => {
+      if (!mine.lut) return openTools();
+      setCamTools(id, { lutOn: !mine.lutOn });
+      renderToolButtons();
+    }),
+    button(mine.squeeze > 1 ? `Desqueeze ${mine.squeeze}×` : "Desqueeze", mine.squeeze > 1, () => openTools()),
+    button("Options…", false, () => openTools())]);
+  $("#legend").classList.toggle("hidden", !tools.falseColour);
+  $("#histogram").classList.toggle("hidden", !tools.histogram);
+}
+
+function openTools() {
+  state.toolCam = state.focusId || (state.cameras.find((c) => c.id === state.toolCam) || state.cameras[0])?.id;
+  $("#toolSheet").classList.remove("hidden");
+  renderPreviewRows();
+  renderTools();
+  loadLutList();
+}
+// Preview quality for every camera at once, and what it does on each one.
+function renderPreviewRows() {
+  const cams = state.cameras.map((c) => [c, extraOf(c, "preview_quality"), extraOf(c, "preview_saves")]);
+  const shows = [state.previewPresets, state.previewQuality, state.previewBusy,
+    cams.map(([c, q, s]) => [c.name, q?.value, s?.value, c.state.connected])];
+  fill($("#previewRows"), shows, () => {
+    if (!state.previewPresets.length || !state.cameras.length) return [];
+    const all = cams.filter(([, q]) => q);
+    const same = (p) => all.length > 0 && all.every(([, q]) => q.value === p);
+    return [
+      optionRow("Preview quality", state.previewPresets.map((p) =>
+        [state.previewBusy === p ? `${p}…` : p, same(p), () => setPreviewAll(p)]),
+      "Every camera at once. Lighter = smoother, less data. Recording isn't affected."),
+      ON_THIS_COMPUTER ? null : optionRow("On this phone", [
+        ["Light picture", streamLight, () => setStreamLight(true)],
+        ["Full picture", !streamLight, () => setStreamLight(false)]],
+      "Light: a smaller copy made by the computer, smoother over Wi-Fi."),
+      el("div", { class: "preview-cams" }, cams.flatMap(([c, q, s]) => [
+        el("b", {}, c.name),
+        el("span", { class: "q" }, q ? q.value : "—"),
+        el("span", { class: "hint" }, s ? s.value
+          : q ? "" : (c.state.connected ? "No preview quality setting" : "Not connected"))])),
+      el("h3", {}, "Monitoring")];
+  });
+}
+
+function setStreamLight(light) {
+  localStorage.setItem("multicam.streamFull", light ? "0" : "1");
+  location.reload();
+}
+
+async function setPreviewAll(preset) {
+  state.previewBusy = preset;
+  renderPreviewRows();
+  try {
+    const res = await api("POST", "/api/preview_quality", { preset });
+    state.previewQuality = preset;
+    const failed = Object.entries(res.errors || {});
+    if (failed.length) {
+      const name = (id) => state.cameras.find((c) => c.id === id)?.name || id;
+      toast(failed.map(([id, err]) => `${name(id)}: ${err}`).join(" · "), true);
+    } else toast(`Preview quality: ${preset} on every camera`);
+  } catch (e) { toast(`Couldn't change the preview quality: ${e.message}`, true); }
+  state.previewBusy = null;
+  renderPreviewRows();
+}
+
+function closeTools() { $("#toolSheet").classList.add("hidden"); if (state.focusId) renderToolButtons(); }
+
+// A row of buttons: [label, isOn, onclick]
+function optionRow(label, items, hint) {
+  return el("div", { class: "tool-row" }, el("b", {}, label),
+    el("div", { class: "choices" }, items.map(([text, on, onclick]) =>
+      el("button", { class: "btn toggle" + (on ? " on" : ""), onclick }, text)),
+    hint ? el("span", { class: "hint" }, hint) : null));
+}
+
+function renderTools() {
+  const set = (change) => () => {
+    Object.assign(tools, change);
+    saveTools();
+    renderTools();
+    if (state.focusId) renderToolButtons();
+  };
+  const flip = (key, label = "On") => [label, tools[key], set({ [key]: !tools[key] })];
+  const rows = [
+    optionRow("Zebra", [flip("zebra"), ...[70, 80, 90, 95, 100].map((v) =>
+      [`${v}%`, tools.zebraLevel === v, set({ zebraLevel: v, zebra: true })])], "Stripes on anything this bright or brighter"),
+    optionRow("Peaking", [flip("peaking"),
+      ...Object.keys(PEAK_LEVELS).map((v) => [v, tools.peakLevel === v, set({ peakLevel: v, peaking: true })]),
+      ...Object.keys(PEAK_COLOURS).map((v) => [v, tools.peakColour === v, set({ peakColour: v, peaking: true })])],
+    "A guide only: the preview is small, so check critical focus on the camera"),
+    optionRow("Exposure", [flip("falseColour", "False colour"), flip("histogram", "Histogram")],
+      "The histogram shows in the single-camera view"),
+    optionRow("Guides", [flip("guides"), ...[["thirds", "Thirds"], ["centre", "Centre"], ["safe", "Safe area"]]
+      .map(([k, label]) => [label, tools[k], set({ [k]: !tools[k], guides: true })])]),
+    optionRow("Frame", Object.keys(FRAME_SHAPES).map((v) =>
+      [v, tools.frame === v, set(v === "Off" ? { frame: v } : { frame: v, guides: true })])),
+  ];
+  const cam = state.cameras.find((c) => c.id === state.toolCam);
+  if (cam) {
+    const mine = camTools(cam.id);
+    const setCam = (change) => () => {
+      setCamTools(cam.id, change);
+      renderTools();
+      if (state.focusId) renderToolButtons();
+    };
+    rows.push(el("h3", {}, `Just for ${cam.name}`));
+    if (!state.focusId && state.cameras.length > 1) rows.push(optionRow("Camera", state.cameras.map((c) =>
+      [c.name, c.id === cam.id, () => { state.toolCam = c.id; renderTools(); }])));
+    rows.push(optionRow("Desqueeze", [1, 1.33, 1.5, 1.6, 1.8, 2].map((v) =>
+      [v === 1 ? "Off" : `${v}×`, mine.squeeze === v, setCam({ squeeze: v })])));
+    const current = mine.lutOn ? mine.lut : "";
+    rows.push(optionRow("LUT", [["Off", !current, setCam({ lutOn: false })],
+      ...[SLOG3, ...state.luts].map((n) => [n, current === n, setCam({ lut: n, lutOn: true })]),
+      ["Load .cube…", false, () => $("#lutFile").click()],
+      ...(state.luts.includes(current) ? [[`Delete ${current}`, false, () => deleteLut(current)]] : [])],
+    "Preview only: it doesn't change what the camera records"));
+  }
+  $("#toolRows").replaceChildren(...rows);
+}
+
+async function loadLutList() {
+  try { state.luts = (await api("GET", "/api/luts")).luts; renderTools(); }
+  catch (e) { toast(`Couldn't list LUTs: ${e.message}`, true); }
+}
+
+async function uploadLut(ev) {
+  const file = ev.target.files[0];
+  ev.target.value = "";
+  if (!file) return;
+  try {
+    const text = await file.text();
+    const lut = parseCube(text);   // check it before saving
+    const name = file.name.replace(/\.cube$/i, "").replace(/[^\w .()+-]/g, "_").replace(/^\W+/, "").slice(0, 80) || "LUT";
+    const res = await fetch(`/api/luts/${encodeURIComponent(name)}`, { method: "PUT", body: text });
+    const data = await res.json();
+    if (!data.ok) throw new Error(data.error);
+    luts.set(name, lut);
+    gpu.lutName = null;   // it may have replaced one with the same name
+    if (state.toolCam) setCamTools(state.toolCam, { lut: name, lutOn: true });
+    await loadLutList();
+    if (state.focusId) renderToolButtons();
+  } catch (e) { toast(e.message, true); }
+}
+
+async function deleteLut(name) {
+  try {
+    await api("DELETE", `/api/luts/${encodeURIComponent(name)}`);
+    luts.delete(name);
+    for (const id of Object.keys(tools.cams)) if (tools.cams[id].lut === name) Object.assign(tools.cams[id], { lut: "", lutOn: false });
+    saveTools();
+    await loadLutList();
+  } catch (e) { toast(e.message, true); }
+}
+
+// ---------------------------------------------------------------- copy settings
+const copy = { to: new Set(), keys: new Set(SETTING_ORDER), busy: false, results: null };
+
+function openCopy() {
+  const others = state.cameras.filter((c) => c.id !== state.focusId);
+  copy.to = new Set(others.filter((c) => c.state.connected).map((c) => c.id));
+  copy.results = null;
+  $("#copySheet").classList.remove("hidden");
+  renderCopy();
+}
+function closeCopy() { $("#copySheet").classList.add("hidden"); }
+
+function renderCopy() {
+  const from = focusCam();
+  if (!from) return closeCopy();
+  const flip = (set, v) => () => { if (set.has(v)) set.delete(v); else set.add(v); copy.results = null; renderCopy(); };
+  $("#copyTitle").textContent = `Copy settings from ${from.name}`;
+  const rows = [
+    optionRow("Settings", SETTING_ORDER.map((k) =>
+      [`${SETTING_LABELS[k] || k}: ${from.state.settings[k] ?? "—"}`, copy.keys.has(k), flip(copy.keys, k)])),
+    optionRow("To", state.cameras.filter((c) => c.id !== from.id).map((c) =>
+      [c.state.connected ? c.name : `${c.name} (offline)`, copy.to.has(c.id), flip(copy.to, c.id)])),
+  ];
+  if (copy.results) for (const [id, items] of Object.entries(copy.results)) {
+    const cam = state.cameras.find((c) => c.id === id);
+    rows.push(el("div", { class: "copy-result" }, el("b", {}, cam ? cam.name : "Camera"), items.map((r) => {
+      const label = SETTING_LABELS[r.key] || r.key;
+      const text = { copied: r.note ? `✓ ${label} ${r.note}` : `✓ ${label} ${r.value}`,
+        closest: r.note ? `≈ ${label}: ${r.note} (copying ${r.wanted})` : `≈ ${label} ${r.value} (closest to ${r.wanted})`,
+        skipped: `✕ ${label} not copied: ${r.reason}` }[r.status];
+      return el("div", { class: r.status }, text);
+    })));
+  }
+  rows.push(el("button", { class: "btn primary big", id: "copyGo", onclick: doCopy,
+    ...(copy.busy || !copy.to.size || !copy.keys.size ? { disabled: "" } : {}) }, copy.busy ? "Copying…" : "Copy"));
+  $("#copyRows").replaceChildren(...rows);
+}
+
+async function doCopy() {
+  copy.busy = true;
+  renderCopy();
+  try {
+    const r = await api("POST", `/api/cameras/${state.focusId}/copy_settings`, { to: [...copy.to], keys: [...copy.keys] });
+    copy.results = r.results;
+  } catch (e) { toast(e.message, true); }
+  copy.busy = false;
+  renderCopy();
+}
+
+// ---------------------------------------------------------------- setting picker
+function openPicker(camId, key) {
+  state.picking = [camId, key];
+  $("#picker").classList.remove("hidden");
+  renderPicker();
+  $("#pickerOptions .current")?.scrollIntoView({ block: "center" });
+}
+function closePicker() { state.picking = null; $("#picker").classList.add("hidden"); }
+
+// Stays open while you try values, so you can watch the picture change.
+function renderPicker() {
+  if (!state.picking) return;
+  const [camId, key] = state.picking;
+  const cam = state.cameras.find((c) => c.id === camId);
+  const extra = extraOf(cam, key);
+  const values = (extra ? extra.options : cam?.state.options[key]) || [];
+  if (!cam || !cam.state.connected || !values.length) return closePicker();
+  setText($("#pickerTitle"), labelOf(cam, key));
+  const box = $("#pickerOptions");
+  box.classList.toggle("words", values.some((v) => v.length > 8));
+  const current = state.pending[`${camId}/${key}`] ?? (extra ? extra.value : cam.state.settings[key]);
+  fill(box, [camId, key, values], () => values.map((v) => el("button", { onclick: () => applySetting(camId, key, v) }, v)));
+  [...box.children].forEach((b, i) => b.classList.toggle("current", values[i] === current));
+}
+
+async function applySetting(camId, key, value) {
+  const id = `${camId}/${key}`;
+  state.pending[id] = value;
+  if (state.focusId === camId) renderFocus();
+  try {
+    const r = await api("POST", `/api/cameras/${camId}/setting`, { key, value });
+    const i = state.cameras.findIndex((c) => c.id === camId);
+    if (i >= 0) state.cameras[i] = r.camera;
+    if (r.note) toast(`${r.camera?.name || "Camera"}: ${r.note}`);
+    if (RECORDING_ORDER.includes(key) && state.picking?.join("/") === id) closePicker();
+  } catch (e) {
+    toast(`${state.cameras.find((c) => c.id === camId)?.name || "Camera"}: ${e.message}`, true);
+  }
+  if (state.pending[id] === value) delete state.pending[id];
+  if (state.focusId === camId) renderFocus();
+}
+
+// ---------------------------------------------------------------- camera manager
+function openManager() {
+  $("#manager").classList.remove("hidden");
+  resetForm();
+  renderCamList();
+  loadLan();
+}
+
+// ---------------------------------------------------------------- phones and tablets
+async function loadLan(change) {
+  if (!ON_THIS_COMPUTER) { $("#lanBox").classList.add("hidden"); return; }
+  try {
+    state.lan = await api(change ? "POST" : "GET", "/api/lan", change);
+  } catch (e) {
+    if (change) toast(e.message, true);
+    else { $("#lanBox").classList.add("hidden"); return; }   // not offered here (e.g. a relay box)
+  }
+  renderLan();
+}
+
+function firewallNote(fw) {
+  if (!fw) return null;
+  if (fw.state === "allowed" || fw.state === "off" || fw.state === "n/a") return null;
+  if (fw.state === "ask") return el("span", { class: "hint" },
+    "Windows may ask whether to allow the viewer on your network the first time a phone connects: choose Allow (Private networks).");
+  if (fw.state === "unknown") return el("span", { class: "hint" }, "Couldn't read Windows Firewall. If phones can't connect, allow the viewer through it.");
+  if (fw.profile === "Public") return el("span", { class: "warn" },
+    "Windows treats this Wi-Fi as a Public network, which blocks phones. Make it Private (Settings > Network & internet > Wi-Fi > this network > Private network), or allow the app: " + fw.fix);
+  return el("span", { class: "warn" }, "Windows Firewall is blocking phones. Nothing was changed for you; to allow it: " + fw.fix);
+}
+
+function renderLan() {
+  const box = $("#lanBox"), lan = state.lan;
+  if (!lan) return;
+  box.classList.remove("hidden");
+  const toggle = el("button", { class: "btn toggle" + (lan.enabled ? " on" : ""),
+    onclick: () => loadLan({ enabled: !lan.enabled }) }, lan.enabled ? "On" : "Off");
+  const kids = [el("div", { class: "row" }, el("h3", { style: "flex:1" }, "Phones and tablets on this Wi-Fi"), toggle)];
+  if (!lan.enabled) {
+    kids.push(el("span", { class: "hint" }, "Turn on to watch and control the cameras from a phone or tablet on the same Wi-Fi. They need a PIN shown here."));
+  } else if (lan.everywhere) {
+    kids.push(el("span", { class: "hint" }, "This app was started to listen on the whole network; phones need the PIN below."),
+      el("div", { class: "pin" }, lan.pin));
+  } else {
+    const url = lan.urls[0];
+    kids.push(el("div", { class: "lan-on" },
+      el("div", { style: "display:flex;flex-direction:column;gap:8px" },
+        el("span", { class: "hint" }, "On the phone, open"),
+        ...(lan.urls.length ? lan.urls.map((u) => el("span", { class: "url" }, u)) : [el("span", { class: "warn" }, "No network address")]),
+        el("span", { class: "hint" }, "and enter the PIN"),
+        el("div", { class: "pin" }, lan.pin),
+        el("div", { class: "row" }, el("button", { class: "btn quiet",
+          onclick: () => { if (confirm("Make a new PIN? Phones already signed in will need the new one.")) loadLan({ new_pin: true }); } }, "New PIN"))),
+      url ? el("img", { class: "qr", alt: `QR code for ${url}`, src: `/api/lan/qr.svg?url=${encodeURIComponent(url)}` }) : null),
+    el("span", { class: "hint" }, "Phones get a lighter picture to save Wi-Fi. To make it a home screen app: Share > Add to Home Screen (iPhone) or ⋮ > Add to Home screen (Android)."));
+  }
+  if (lan.error) kids.push(el("span", { class: "warn" }, lan.error));
+  kids.push(firewallNote(lan.firewall));
+  box.replaceChildren(...kids.filter(Boolean));
+}
+function closeManager() { $("#manager").classList.add("hidden"); }
+
+function renderCamList() {
+  const rows = state.cameras.map((c) => [c.id, c.name, c.driver_label, ...statusOf(c), boxVersion(c),
+    state.boxUpdating[c.id]]);
+  fill($("#camList"), rows, () => state.cameras.length ? state.cameras.map((cam, i) => {
+    const [cls, text] = statusOf(cam), id = cam.id, box = boxVersion(cam);
+    return el("div", { class: "cam-row" },
+      el("span", { class: "status " + cls }),
+      el("div", { class: "info" }, el("b", {}, cam.name), el("span", {}, `${cam.driver_label} · ${text}`),
+        box ? el("span", { class: "box-version" + (box.warn ? " warn" : "") }, box.text) : null,
+        boxUpdateButton(cam, box)),
+      i > 0 ? el("button", { class: "btn quiet", title: "Move up", "aria-label": "Move up",
+        onclick: () => api("PATCH", `/api/cameras/${id}`, { index: i - 1 }).catch((e) => toast(e.message, true)) }, icon("up")) : null,
+      el("button", { class: "btn quiet", onclick: () => editCamera(state.cameras.find((c) => c.id === id)) }, "Edit"),
+      el("button", { class: "btn quiet", onclick: () => removeCamera(cam) }, "Remove"));
+  }) : [el("div", { class: "empty-note" }, "No cameras yet. Add your first one here, or pick “Simulated camera” to try the app without one.")]);
+  $("#saveCamBtn").disabled = !state.editingId && state.cameras.length >= state.maxCameras;
+}
+
+function renderDriverFields(values = {}) {
+  const id = $("#driverSelect").value;
+  const drv = state.drivers.find((d) => d.id === id);
+  const box = $("#driverFields");
+  box.innerHTML = "";
+  for (const f of (drv && drv.fields) || []) {
+    if (f.type === "wifi") { box.append(wifiField(f, values)); continue; }
+    box.append(el("label", {}, f.label,
+      el("input", { name: f.key, placeholder: f.placeholder || "", type: f.secret ? "password" : "text",
+        value: values[f.key] || "" })));
+  }
+  $("#discoverBtn").classList.toggle("hidden", !["sony_remote_api", "dji_osmo"].includes(id));
+  $("#discoverBtn").textContent = id === "dji_osmo" ? "Find DJI cameras" : "Find Sony cameras";
+  $("#driverHint").textContent = {
+    simulated: "A fake camera with a moving test picture. Useful for trying the app.",
+    sony_remote_api: "For the A7 III and older bodies. On the camera: Menu › Network › Ctrl w/ Smartphone › On, then join the camera's Wi-Fi from this device. One camera per Wi-Fi adapter.",
+    sony_crsdk: "For the A7 IV and newer bodies. Put the camera on the same Wi-Fi network as this device (Menu › Network › Remote Shoot › PC Remote, connect via Access Point). Needs the Sony SDK helper installed (see docs/sony-sdk.md).",
+    relay: "For an A7 III (or other USB camera) on a relay box: a Pi Zero plugged into the camera by USB and joined to the same Wi-Fi as this device. Enter the box's name, e.g. camrelay1.local, or its IP address. See docs/relay-box.md.",
+    gphoto2_usb: "A camera plugged straight into this device by USB. On the A7 III set USB Connection to PC Remote.",
+    dji_osmo: "Experimental and unofficial. Turn the camera on, close the DJI Mimo app on your phone, and keep the camera near this device. The first time, approve the prompt on the camera's screen. The camera then joins the Wi-Fi network you choose below (it must allow WPA2, and a VPN must be off). Joining can take a few minutes the first time. The Osmo 360 isn't supported yet.",
+  }[id] || "";
+  $("#found").innerHTML = "";
+}
+
+// Wi-Fi networks to choose from. "Another network" swaps the list for a box to type in (hidden networks).
+function wifiField(field, values) {
+  const OWN = "", OTHER = "/other/";
+  const saved = values[field.key];
+  const select = el("select", { name: field.key });
+  const hint = el("span", { class: "hint" });
+  let note = "";
+  const own = () => el("option", { value: OWN }, "None: use the camera's own Wi-Fi");
+  const label = el("label", {}, field.label, select, hint);
+  const explain = () => {
+    const password = $("#driverFields").querySelector('input[name="password"]');
+    password?.closest("label").classList.toggle("hidden", select.value === OWN);
+    hint.textContent = select.value === OWN
+      ? "This device will leave your Wi-Fi and lose internet while the camera is connected." : note;
+  };
+  select.append(el("option", { value: saved || OWN }, saved || "Looking for networks…"));
+  select.onchange = () => {
+    if (select.value !== OTHER) return explain();
+    const input = el("input", { name: field.key, placeholder: "Network name" });
+    select.replaceWith(input);
+    hint.textContent = "Type it exactly, including capitals.";
+    input.focus();
+  };
+  const list = (networks, blocked) => {
+    const option = (n) => el("option", { value: n.name },
+      n.name + (n.current ? " (this device is on it)" : n.signal ? ` (${n.signal}%)` : ""));
+    const group = (name, some) => (some.length ? [el("optgroup", { label: name }, some.map(option))] : []);
+    select.replaceChildren(
+      ...(saved && !networks.some((n) => n.name === saved) ? [el("option", { value: saved }, saved)] : []),
+      ...group("Nearby", networks.filter((n) => n.current || n.nearby)),
+      ...group("Saved on this device", networks.filter((n) => !n.current && !n.nearby)),
+      el("option", { value: OTHER }, "Another network…"), own());
+    if (blocked) note = "Windows hides nearby networks from apps unless Location is on (Settings › Privacy & security › Location). Networks saved on this device are listed.";
+    select.value = saved ?? (state.editingId ? OWN : networks.find((n) => n.current)?.name ?? OWN);
+    explain();
+  };
+  api("GET", "/api/wifi").then((r) => [r.networks, r.blocked], () => [[], false])
+    .then(([networks, blocked]) => { if (select.isConnected) list(networks, blocked); });
+  return label;
+}
+
+function resetForm() {
+  state.editingId = null;
+  const f = $("#camForm");
+  f.reset();
+  $("#formTitle").textContent = "Add a camera";
+  $("#saveCamBtn").textContent = "Add camera";
+  $("#cancelEditBtn").classList.add("hidden");
+  $("#driverSelect").disabled = false;
+  f.name.value = `Camera ${state.cameras.length + 1}`;
+  renderDriverFields();
+}
+
+function editCamera(cam) {
+  state.editingId = cam.id;
+  const f = $("#camForm");
+  $("#formTitle").textContent = `Edit ${cam.name}`;
+  $("#saveCamBtn").textContent = "Save";
+  $("#cancelEditBtn").classList.remove("hidden");
+  $("#driverSelect").value = cam.driver;
+  $("#driverSelect").disabled = true;
+  f.name.value = cam.name;
+  renderDriverFields(cam.options);
+}
+
+async function removeCamera(cam) {
+  try { await api("DELETE", `/api/cameras/${cam.id}`); toast(`Removed ${cam.name}`); }
+  catch (e) { toast(e.message, true); }
+}
+
+async function saveCamera(ev) {
+  ev.preventDefault();
+  const f = $("#camForm");
+  const options = {};
+  $("#driverFields").querySelectorAll("input, select").forEach((i) => {
+    const value = i.type === "password" ? i.value : i.value.trim();
+    // when editing, an emptied box clears the old value (a blank password keeps the saved one)
+    if (value || (state.editingId && i.type !== "password")) options[i.name] = value;
+  });
+  try {
+    if (state.editingId) {
+      await api("PATCH", `/api/cameras/${state.editingId}`, { name: f.name.value.trim(), options });
+      toast("Saved");
+    } else {
+      await api("POST", "/api/cameras", { driver: $("#driverSelect").value, name: f.name.value.trim(), options });
+      toast(`Added ${f.name.value.trim()}`);
+    }
+    resetForm();
+  } catch (e) { toast(e.message, true); }
+}
+
+async function discover() {
+  const box = $("#found");
+  box.innerHTML = "";
+  box.append(el("div", { class: "hint" }, "Searching…"));
+  try {
+    const dji = $("#driverSelect").value === "dji_osmo";
+    const { found } = await api("GET", `/api/discover?driver=${$("#driverSelect").value}`);
+    box.innerHTML = "";
+    if (!found.length) box.append(el("div", { class: "hint" }, dji
+      ? "No DJI cameras found. Check the camera is on and nearby, Bluetooth is on, and DJI Mimo is closed on your phone."
+      : "No cameras found. Check this device is on the camera's Wi-Fi."));
+    for (const c of found) {
+      const value = dji ? c.address : c.endpoint;
+      box.append(el("button", { type: "button", class: "btn", onclick: () => {
+        const input = $("#driverFields").querySelector(`input[name="${dji ? "address" : "endpoint"}"]`);
+        if (input) input.value = value;
+        if (c.name) $("#camForm").name.value = c.name;
+      } }, dji ? `Use ${c.name} (${c.model}${c.note ? `, ${c.note}` : ""})` : `Use ${c.name} (${value})`));
+    }
+  } catch (e) { box.innerHTML = ""; toast(e.message, true); }
+}
+
+// ---------------------------------------------------------------- layout
+async function cycleLayout() {
+  const order = ["auto", "1", "2", "4"];
+  const next = order[(order.indexOf(state.layout) + 1) % order.length];
+  try { await api("POST", "/api/layout", { layout: next }); } catch (e) { toast(e.message, true); }
+}
+
+// ---------------------------------------------------------------- wiring
+function renderAll() {
+  renderTop();
+  if (state.focusId && !focusCam()) closeFocus();
+  else if (state.focusId) renderFocus();
+  else renderGrid();
+  if (!$("#manager").classList.contains("hidden")) renderCamList();
+  if (!$("#toolSheet").classList.contains("hidden")) renderPreviewRows();
+}
+
+async function init() {
+  try {
+    const d = await api("GET", "/api/drivers");
+    state.drivers = d.drivers;
+    SETTING_LABELS = { ...SETTING_LABELS, ...d.settings };
+    const sel = $("#driverSelect");
+    for (const drv of state.drivers) sel.append(el("option", { value: drv.id }, drv.label));
+  } catch (e) { toast("Could not load camera types", true); }
+
+  $("#recAllBtn").onclick = async () => {
+    const anyRec = state.cameras.some((c) => c.state.recording && c.state.connected);
+    try {
+      const r = await api("POST", "/api/record_all", { on: !anyRec });
+      void r;
+    } catch (e) { toast(e.message, true); }
+  };
+  $("#camerasBtn").onclick = openManager;
+  $("#managerClose").onclick = closeManager;
+  $("#layoutBtn").onclick = cycleLayout;
+  $("#backBtn").onclick = closeFocus;
+  $("#prevCam").onclick = () => stepFocus(-1);
+  $("#nextCam").onclick = () => stepFocus(1);
+  $("#focusRecBtn").onclick = () => { const c = focusCam(); if (c) toggleRecord(c); };
+  $("#toolsBtn").onclick = () => openTools();
+  $("#updateBtn").onclick = onUpdateClick;
+  $("#toolSheetClose").onclick = closeTools;
+  $("#toolSheet").onclick = (e) => { if (e.target.id === "toolSheet") closeTools(); };
+  $("#lutFile").onchange = uploadLut;
+  $("#tabs").onclick = (e) => {
+    const tab = e.target.dataset.tab;
+    if (tab) { state.tab = tab; renderFocus(); }
+  };
+  $("#copyBtn").onclick = openCopy;
+  $("#copyClose").onclick = closeCopy;
+  $("#copySheet").onclick = (e) => { if (e.target.id === "copySheet") closeCopy(); };
+  $("#pickerClose").onclick = closePicker;
+  $("#manager").onclick = (e) => { if (e.target.id === "manager") closeManager(); };
+  $("#driverSelect").onchange = () => renderDriverFields();
+  $("#camForm").onsubmit = saveCamera;
+  $("#cancelEditBtn").onclick = resetForm;
+  $("#discoverBtn").onclick = discover;
+  // swipe left/right in focus view to change camera
+  let x0 = null;
+  $("#focus").addEventListener("touchstart", (e) => { x0 = e.touches[0].clientX; }, { passive: true });
+  $("#focus").addEventListener("touchend", (e) => {
+    if (x0 === null) return;
+    const dx = e.changedTouches[0].clientX - x0;
+    if (Math.abs(dx) > 80 && e.target.closest(".focus-view")) stepFocus(dx < 0 ? 1 : -1);
+    x0 = null;
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {   // close whatever is on top
+      const open = [["#copySheet", closeCopy], ["#toolSheet", closeTools],
+        ["#manager", closeManager], ["#picker", closePicker]].find(([id]) => !$(id).classList.contains("hidden"));
+      if (open) open[1](); else if (state.focusId) closeFocus();
+      return;
+    }
+    if (/^(INPUT|SELECT)$/.test(e.target.tagName)) return;
+    if (state.focusId && e.key === "ArrowRight") stepFocus(1);
+    if (state.focusId && e.key === "ArrowLeft") stepFocus(-1);
+  });
+  setInterval(() => { tickTimers(); markAllFrozen(); }, 500);
+  new ResizeObserver(redrawAll).observe($("#app"));
+  $("#legend").append(...FALSE_BANDS.filter(([, , name]) => name).map(([, c, name]) => el("span", {},
+    el("i", { style: `background:rgb(${c.map((v) => Math.round(v * 255)).join(",")})` }), name)));
+  connectWs();
+}
+
+init();

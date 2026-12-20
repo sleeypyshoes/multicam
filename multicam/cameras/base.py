@@ -1,0 +1,378 @@
+"""Camera driver interface.
+
+Every camera brand/protocol is a driver that subclasses :class:`Camera`.
+The rest of the app (server, UI) only ever talks to this interface, so adding
+a new brand means adding one file in this package and registering it in
+``cameras/__init__.py``.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import math
+import time
+from dataclasses import dataclass, field
+from typing import Any, Callable
+
+log = logging.getLogger(__name__)
+
+FIRST_RETRY = 0.2  # seconds before reconnecting after a working link drops
+MAX_RETRY = 4.0    # longest wait between tries while a camera can't be reached
+
+# Groups that extra, camera-specific settings are shown under (as tabs).
+EXTRA_GROUPS = ("Exposure", "Focus", "Image", "Still", "Preview", "Other")
+EXTRA_TYPES = ("choice", "toggle", "range", "button", "text")
+
+
+def extra_setting(key: str, label: str, group: str = "Other", type: str = "choice", value: Any = None,
+                  options: list[str] | None = None, min: float | None = None, max: float | None = None,
+                  step: float | None = None, readonly: bool = False, hint: str | None = None) -> dict[str, Any]:
+    """One extra setting, as drivers put it in ``CameraState.extra``.
+
+    type: "choice" (pick from options), "toggle" (two options, e.g. Off/On),
+    "range" (a number from min to max), "button" (an action; options, if any,
+    are one button each) or "text" (read only information).
+    """
+    assert type in EXTRA_TYPES, type
+    return {"key": key, "label": label, "group": group if group in EXTRA_GROUPS else "Other",
+            "type": type, "value": value, "options": list(options or []), "min": min, "max": max,
+            "step": step, "readonly": readonly, "hint": hint}
+
+
+# The extra setting cameras use for a colour temperature typed in, in kelvin.
+KELVIN_KEY = "kelvin"
+
+
+def snap_kelvin(value: float, lo: float, hi: float, step: float | None) -> int:
+    """A typed colour temperature, kept within the camera's range and on its finest step."""
+    k = max(lo, min(hi, float(value)))
+    if step and step > 0:
+        k = lo + math.floor((k - lo) / step + 0.5) * step   # halves go up: 4550 -> 4600
+        k = max(lo, min(hi, k))
+    return int(round(k))
+
+
+def kelvin_note(asked: float, used: int) -> str | None:
+    """What to tell the user when the camera couldn't take the exact value typed."""
+    return None if abs(float(asked) - used) < 0.5 else f"Nearest supported: {used}K"
+
+
+# Settings every driver should try to expose. Drivers may add more.
+SETTING_KEYS = ("iso", "shutter", "aperture", "white_balance")
+
+SETTING_LABELS = {
+    "iso": "ISO",
+    "shutter": "Shutter",
+    "aperture": "Aperture",
+    "white_balance": "White balance",
+    # what is being recorded; only some cameras offer these
+    "mode": "Mode",
+    "resolution": "Resolution",
+    "frame_rate": "Frame rate",
+    "field_of_view": "Field of view",
+    "stabilisation": "Stabilisation",
+    "colour": "Colour",
+}
+
+
+@dataclass
+class CameraState:
+    connected: bool = False
+    connecting: bool = False
+    error: str | None = None
+    note: str | None = None  # what the driver is doing while it connects, for the screen
+    model: str | None = None
+    recording: bool = False
+    battery: int | None = None  # percent, None if unknown
+    # Current value of each setting, as a display string, e.g. {"iso": "800"}
+    settings: dict[str, str] = field(default_factory=dict)
+    # Allowed values for each setting, e.g. {"iso": ["AUTO", "100", ...]}
+    options: dict[str, list[str]] = field(default_factory=dict)
+    # Frames per second actually being received from the camera
+    fps: float = 0.0
+    width: int | None = None
+    height: int | None = None
+    # True once a picture has arrived, so the UI can keep showing the last one
+    has_frame: bool = False
+    # Camera-specific settings beyond the main ones, see ``extra_setting``
+    extra: list[dict[str, Any]] = field(default_factory=list)
+    # How long the last record commands took to be acknowledged, in ms
+    record_latency_ms: int | None = None
+    # App version of the relay box this camera is reached through (relay driver only)
+    box_version: str | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "connected": self.connected,
+            "connecting": self.connecting,
+            "error": self.error,
+            "note": self.note,
+            "model": self.model,
+            "recording": self.recording,
+            "battery": self.battery,
+            "settings": dict(self.settings),
+            "options": {k: list(v) for k, v in self.options.items()},
+            "fps": round(self.fps, 1),
+            "width": self.width,
+            "height": self.height,
+            "has_frame": self.has_frame,
+            "extra": [dict(e) for e in self.extra],
+            "record_latency_ms": self.record_latency_ms,
+            "box_version": self.box_version,
+        }
+
+    def get_extra(self, key: str) -> dict[str, Any] | None:
+        return next((e for e in self.extra if e["key"] == key), None)
+
+
+class FrameBuffer:
+    """Holds the most recent JPEG frame and wakes up anyone waiting for a new one.
+
+    Live view is "latest frame wins": slow consumers skip frames instead of
+    building up latency.
+    """
+
+    def __init__(self) -> None:
+        self._frame: bytes | None = None
+        self._seq = 0
+        self._cond = asyncio.Condition()
+        self._times: list[float] = []
+
+    @property
+    def latest(self) -> bytes | None:
+        return self._frame
+
+    @property
+    def seq(self) -> int:
+        return self._seq
+
+    def fps(self) -> float:
+        if len(self._times) < 2:
+            return 0.0
+        span = self._times[-1] - self._times[0]
+        return (len(self._times) - 1) / span if span > 0 else 0.0
+
+    def clear(self) -> None:
+        self._frame = None
+        self._times.clear()
+
+    async def put(self, jpeg: bytes) -> None:
+        now = asyncio.get_running_loop().time()
+        self._times.append(now)
+        if len(self._times) > 30:
+            self._times.pop(0)
+        async with self._cond:
+            self._frame = jpeg
+            self._seq += 1
+            self._cond.notify_all()
+
+    async def wait_next(self, last_seq: int, timeout: float = 5.0) -> tuple[int, bytes | None]:
+        """Wait for a frame newer than ``last_seq``. Returns (seq, jpeg)."""
+        async with self._cond:
+            if self._seq == last_seq:
+                try:
+                    await asyncio.wait_for(
+                        self._cond.wait_for(lambda: self._seq != last_seq), timeout
+                    )
+                except asyncio.TimeoutError:
+                    pass
+            return self._seq, self._frame
+
+
+class Camera:
+    """Base class for camera drivers.
+
+    Subclasses implement ``_run`` (connect + keep live view flowing until
+    cancelled), ``set_setting`` and ``set_recording``. They update
+    ``self.state`` and call ``self.notify()`` when it changes, and push JPEG
+    frames with ``await self.frames.put(jpeg)``.
+    """
+
+    driver = "base"
+    driver_label = "Base"
+    # Preview quality (cameras/preview.py): drivers that offer it call ``enable_preview`` in __init__.
+    preview = None
+    shaper = None
+    preview_saves = ""   # what a lighter preview really saves on this camera, shown to the user
+
+    def __init__(self, cam_id: str, name: str, options: dict[str, Any] | None = None):
+        self.id = cam_id
+        self.name = name
+        self.options = options or {}
+        self.state = CameraState()
+        self.frames = FrameBuffer()
+        self._listeners: list[Callable[[Camera], None]] = []
+        self._task: asyncio.Task | None = None
+        # Recent record-command acknowledgement times in seconds, by direction (True = start)
+        self.record_times: dict[bool, list[float]] = {True: [], False: []}
+        # Called when the driver changes its own options (e.g. the preview quality), to save them
+        self.on_options_changed: Callable[[], None] | None = None
+
+    # ----- preview quality ---------------------------------------------------
+    def enable_preview(self, saves: str, default: str = "Full", throttle: bool = True,
+                       settings_file: str | None = None) -> None:
+        """Offer the Preview quality settings. Saved in ``settings_file`` if given, else in the options."""
+        from .preview import FrameShaper, PreviewQuality
+
+        self.preview = PreviewQuality(settings_file, store=None if settings_file else self.options,
+                                      default=default, on_save=self._options_changed)
+        self.shaper = FrameShaper(self, throttle)
+        self.preview_saves = saves
+        self.refresh_preview_extra(notify=False)
+
+    def _options_changed(self) -> None:
+        if self.on_options_changed:
+            self.on_options_changed()
+
+    def refresh_preview_extra(self, notify: bool = True) -> None:
+        if self.preview is None:
+            return
+        keep = [e for e in self.state.extra if e.get("group") != "Preview"]
+        self.state.extra = keep + self.preview.extra(self.state.connected, self.preview_saves)
+        if notify:
+            self.notify()
+
+    async def push_frame(self, jpeg: bytes) -> None:
+        """Hand a live view frame on, shaped by the preview quality if the driver offers it."""
+        if self.shaper is not None:
+            await self.shaper.deliver(jpeg)
+        else:
+            await self.frames.put(jpeg)
+
+    def handles_preview(self, key: str) -> bool:
+        return self.preview is not None and self.preview.handles(key)
+
+    async def set_preview(self, key: str, value: str) -> None:
+        try:
+            self.preview.set(key, value)
+        except ValueError as exc:
+            raise CameraError(str(exc)) from exc
+        await self.preview_changed()
+        self.refresh_preview_extra()
+
+    async def preview_changed(self) -> None:
+        """Drivers that can make the camera itself send less (fewer frames, a smaller picture) do it here."""
+
+    async def change_setting(self, key: str, value: str) -> str | None:
+        """A setting from the screen: the preview quality is handled here, anything else by the driver."""
+        if self.handles_preview(key):
+            await self.set_preview(key, value)
+            return None
+        return await self.set_setting(key, value)
+
+    # ----- lifecycle -------------------------------------------------------
+    def start(self) -> None:
+        if self._task is None or self._task.done():
+            self._task = asyncio.create_task(self._supervise(), name=f"camera-{self.id}")
+
+    async def stop(self) -> None:
+        if self._task:
+            self._task.cancel()
+            try:
+                await self._task
+            except (asyncio.CancelledError, Exception):
+                pass
+            self._task = None
+        self.state.connected = False
+        self.state.connecting = False
+        self.state.recording = False
+        self.notify()
+
+    async def _supervise(self) -> None:
+        """Run the driver, reconnecting if it drops.
+
+        After losing a working connection we retry almost at once. The wait only
+        grows while the camera can't be reached at all.
+        """
+        delay = FIRST_RETRY
+        while True:
+            self.state.connecting = True
+            self.state.error = None
+            self.notify()
+            try:
+                await self._run()
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001 - keep the camera alive whatever happens
+                log.warning("camera %s (%s) error: %s", self.id, self.driver, exc)
+                self.state.error = str(exc) or exc.__class__.__name__
+            if self.state.connected:
+                delay = FIRST_RETRY
+            # ``recording`` keeps its last known value: losing the link doesn't stop
+            # the camera recording. Drivers refresh it when they reconnect.
+            self.state.connected = False
+            self.state.connecting = False
+            self.notify()
+            await asyncio.sleep(delay)
+            delay = min(max(delay * 2, 1.0), MAX_RETRY)
+
+    async def _run(self) -> None:  # pragma: no cover - abstract
+        raise NotImplementedError
+
+    # ----- control ---------------------------------------------------------
+    async def set_setting(self, key: str, value: str) -> str | None:  # pragma: no cover - abstract
+        """Change a setting. May return a short note for the user, e.g. "Nearest supported: 4500K"."""
+        raise NotImplementedError
+
+    def kelvin_range(self) -> tuple[float, float, float] | None:
+        """(lowest, highest, step) if a colour temperature can be typed in (the "kelvin" extra setting)."""
+        e = self.state.get_extra(KELVIN_KEY)
+        if not e or e.get("type") != "range" or e.get("min") is None or e.get("max") is None:
+            return None
+        return float(e["min"]), float(e["max"]), float(e.get("step") or 1)
+
+    async def set_recording(self, recording: bool) -> None:  # pragma: no cover - abstract
+        raise NotImplementedError
+
+    async def record(self, recording: bool) -> None:
+        """``set_recording``, timing how long the camera takes to acknowledge it."""
+        t0 = time.monotonic()
+        await self.set_recording(recording)
+        took = time.monotonic() - t0
+        times = self.record_times[recording]
+        times.append(took)
+        del times[:-5]
+        self.state.record_latency_ms = round(self.record_latency(recording) * 1000)
+        log.info("camera %s %s recording acknowledged in %.0f ms (average %.0f ms)", self.id,
+                 "started" if recording else "stopped", took * 1000, self.record_latency(recording) * 1000)
+
+    def record_latency(self, recording: bool = True) -> float | None:
+        """Average acknowledgement time of the last few record commands, in seconds."""
+        times = self.record_times[recording]
+        return sum(times) / len(times) if times else None
+
+    def record_offset(self) -> float:
+        """Extra start delay of this camera set by hand (option ``record_offset_ms``), in seconds."""
+        try:
+            return float(self.options.get("record_offset_ms") or 0) / 1000
+        except (TypeError, ValueError):
+            return 0.0
+
+    # ----- events ----------------------------------------------------------
+    def add_listener(self, fn: Callable[["Camera"], None]) -> None:
+        self._listeners.append(fn)
+
+    def notify(self) -> None:
+        for fn in list(self._listeners):
+            try:
+                fn(self)
+            except Exception:  # noqa: BLE001
+                log.exception("listener failed")
+
+    def to_dict(self) -> dict[str, Any]:
+        self.state.fps = self.frames.fps()
+        self.state.has_frame = self.frames.latest is not None
+        self.refresh_preview_extra(notify=False)   # keeps "Sending now" current, whatever the driver did
+        return {
+            "id": self.id,
+            "name": self.name,
+            "driver": self.driver,
+            "driver_label": self.driver_label,
+            "options": {k: v for k, v in self.options.items() if k not in ("password",)},
+            "state": self.state.to_dict(),
+        }
+
+
+class CameraError(Exception):
+    """Raised by drivers for errors worth showing to the user."""

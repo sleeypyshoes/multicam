@@ -1,0 +1,47 @@
+"""Camera drivers. Register new drivers in DRIVERS."""
+
+from .base import SETTING_KEYS, SETTING_LABELS, Camera, CameraError, CameraState
+from .dji_osmo import DjiOsmoCamera
+from .gphoto2_usb import GPhoto2Camera
+from .relay import RelayCamera
+from .simulated import SimulatedCamera
+from .sony_crsdk import SonyCrSdkCamera
+from .sony_remote_api import SonyRemoteApiCamera
+
+DRIVERS: dict[str, type[Camera]] = {
+    SimulatedCamera.driver: SimulatedCamera,
+    SonyRemoteApiCamera.driver: SonyRemoteApiCamera,
+    SonyCrSdkCamera.driver: SonyCrSdkCamera,
+    DjiOsmoCamera.driver: DjiOsmoCamera,
+    RelayCamera.driver: RelayCamera,
+    GPhoto2Camera.driver: GPhoto2Camera,
+}
+
+# Options each driver accepts, shown in the "Add camera" screen.
+DRIVER_FIELDS = {
+    "simulated": [],
+    "sony_remote_api": [
+        {"key": "endpoint", "label": "API address (blank = find automatically)",
+         "placeholder": "http://192.168.122.1:8080/sony"},
+    ],
+    "sony_crsdk": [
+        {"key": "ip", "label": "Camera IP address", "placeholder": "192.168.1.51"},
+        {"key": "user", "label": "Camera SSH user (if set)", "placeholder": ""},
+        {"key": "password", "label": "Camera SSH password (if set)", "placeholder": "", "secret": True},
+    ],
+    "relay": [
+        {"key": "host", "label": "Relay box name or IP address", "placeholder": "camrelay1.local"},
+    ],
+    "gphoto2_usb": [],
+    "dji_osmo": [
+        {"key": "address", "label": "Camera (use Find, or leave blank for the nearest one)",
+         "placeholder": "Bluetooth address"},
+        {"key": "network", "label": "Wi-Fi for the camera to join", "type": "wifi"},
+        {"key": "password", "label": "Password for that Wi-Fi", "placeholder": "", "secret": True},
+    ],
+}
+
+__all__ = [
+    "Camera", "CameraError", "CameraState", "DRIVERS", "DRIVER_FIELDS",
+    "SETTING_KEYS", "SETTING_LABELS",
+]

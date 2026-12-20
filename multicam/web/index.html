@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#0f1113">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Multicam">
+<title>Multicam viewer</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/static/icon-apple.png">
+<link rel="icon" href="/static/icon-192.png">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></symbol>
+  <symbol id="i-next" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></symbol>
+  <symbol id="i-grid" viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/></symbol>
+  <symbol id="i-tools" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.2"/><circle cx="9" cy="17" r="2.2"/></symbol>
+  <symbol id="i-camera" viewBox="0 0 24 24"><rect x="3" y="7" width="12" height="10" rx="2"/><path d="M15 11l6-3v8l-6-3"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></symbol>
+  <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></symbol>
+</svg>
+<div id="app">
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-name">Multicam <small class="app-version" id="appVersion"></small>
+        <button class="btn update-btn hidden" id="updateBtn"></button></span>
+      <span class="summary" id="summary"></span>
+    </div>
+    <div class="top-actions">
+      <button class="btn quiet" id="layoutBtn" title="Change layout"><svg class="icon"><use href="#i-grid"/></svg><span id="layoutLabel">Auto</span></button>
+      <button class="btn quiet" id="toolsBtn" title="Monitoring tools"><svg class="icon"><use href="#i-tools"/></svg><span class="word">Tools</span></button>
+      <button class="btn quiet" id="camerasBtn" title="Manage cameras"><svg class="icon"><use href="#i-camera"/></svg><span class="word">Cameras</span></button>
+      <button class="btn rec-all" id="recAllBtn"><span class="dot"></span><span id="recAllLabel">Record all</span></button>
+    </div>
+  </header>
+
+  <!-- Grid of live views -->
+  <main id="grid" class="grid"></main>
+
+  <!-- Single camera, full screen, with controls -->
+  <section id="focus" class="focus hidden">
+    <div class="focus-view">
+      <canvas id="focusImg"></canvas>
+      <canvas class="histogram hidden" id="histogram" width="256" height="100"></canvas>
+      <div class="legend hidden" id="legend"></div>
+      <div class="frozen hidden"></div>
+      <div class="focus-badges">
+        <span class="badge rec hidden" id="focusRec"><span class="dot"></span><span class="timer">00:00</span></span>
+        <span class="badge hidden" id="focusFormat"></span>
+      </div>
+      <div class="offline hidden" id="focusOffline"></div>
+      <button class="nav prev" id="prevCam" aria-label="Previous camera"><svg class="icon"><use href="#i-back"/></svg></button>
+      <button class="nav next" id="nextCam" aria-label="Next camera"><svg class="icon"><use href="#i-next"/></svg></button>
+    </div>
+    <aside class="panel">
+      <div class="panel-head">
+        <button class="btn quiet square" id="backBtn" aria-label="All cameras" title="All cameras"><svg class="icon"><use href="#i-back"/></svg></button>
+        <div class="panel-title"><b id="focusName"></b><span id="focusMeta"></span></div>
+      </div>
+      <button class="btn big rec" id="focusRecBtn"><span class="dot"></span><span class="label">Record</span></button>
+      <div class="tabs" id="tabs">
+        <button data-tab="exposure">Exposure</button>
+        <button data-tab="recording">Recording</button>
+        <button data-tab="monitor">Monitor</button>
+      </div>
+      <div class="panel-body">
+        <div class="tab" data-tab="exposure">
+          <div class="settings" id="exposureSettings"></div>
+          <div class="settings" id="exposureExtra"></div>
+          <button class="btn wide" id="copyBtn"><svg class="icon"><use href="#i-copy"/></svg>Copy settings to…</button>
+        </div>
+        <div class="tab" data-tab="recording"><div class="settings" id="recordingSettings"></div></div>
+        <div class="tab" data-tab="monitor"><div class="tool-grid" id="toolButtons"></div></div>
+      </div>
+      <!-- Values for one setting. Slides over the panel, so the picture stays in view. -->
+      <div class="picker hidden" id="picker">
+        <div class="panel-head">
+          <button class="btn quiet square" id="pickerClose" aria-label="Back"><svg class="icon"><use href="#i-back"/></svg></button>
+          <div class="panel-title"><b id="pickerTitle"></b></div>
+        </div>
+        <div class="options" id="pickerOptions"></div>
+      </div>
+    </aside>
+  </section>
+
+  <!-- Monitoring tool options. No dark backdrop, so you can see the effect. -->
+  <div id="toolSheet" class="sheet-backdrop clear hidden">
+    <div class="sheet wide short">
+      <div class="sheet-head"><span>Monitoring tools</span><button class="btn quiet" id="toolSheetClose">Done</button></div>
+      <div class="tool-rows preview-rows" id="previewRows"></div>
+      <div class="tool-rows" id="toolRows"></div>
+      <input type="file" id="lutFile" accept=".cube" class="hidden">
+    </div>
+  </div>
+
+  <!-- Copy settings to other cameras -->
+  <div id="copySheet" class="sheet-backdrop hidden">
+    <div class="sheet">
+      <div class="sheet-head"><span id="copyTitle"></span><button class="btn quiet" id="copyClose">Done</button></div>
+      <div class="tool-rows" id="copyRows"></div>
+    </div>
+  </div>
+
+  <!-- Camera manager -->
+  <div id="manager" class="sheet-backdrop hidden">
+    <div class="sheet wide">
+      <div class="sheet-head"><span>Cameras <small class="app-version" id="managerVersion"></small></span><button class="btn quiet" id="managerClose">Done</button></div>
+      <div class="manager-body">
+        <div class="cam-col">
+          <div class="cam-list" id="camList"></div>
+          <section class="lan-box hidden" id="lanBox"></section>
+        </div>
+        <form class="cam-form" id="camForm" autocomplete="off">
+          <h3 id="formTitle">Add a camera</h3>
+          <label>Type
+            <select name="driver" id="driverSelect"></select>
+          </label>
+          <div class="hint" id="driverHint"></div>
+          <button type="button" class="btn wide" id="discoverBtn">Find Sony cameras</button>
+          <div class="found" id="found"></div>
+          <label>Name <input name="name" placeholder="e.g. Wide, Close-up" required></label>
+          <div id="driverFields"></div>
+          <div class="form-actions">
+            <button type="button" class="btn quiet hidden" id="cancelEditBtn">Cancel</button>
+            <button type="submit" class="btn primary" id="saveCamBtn">Add camera</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden" role="status"></div>
+</div>
+<script src="/static/picture.js"></script>
+<script src="/static/app.js"></script>
+</body>
+</html>

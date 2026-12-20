@@ -1,0 +1,9 @@
+__pycache__/
+*.pyc
+.venv/
+build/
+bridge/build/
+# Sony's Camera Remote SDK is not redistributable: download it yourself into bridge/sdk/
+bridge/sdk/
+config.local.json
+dist/

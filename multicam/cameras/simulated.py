@@ -1,0 +1,201 @@
+"""A fake camera that renders a moving test scene.
+
+Lets you develop and demo the app with no camera attached. Changing ISO,
+shutter, aperture or white balance visibly changes the picture, and the
+record button behaves like a real camera (timer + REC badge).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import io
+import math
+import time
+
+from PIL import Image, ImageDraw, ImageEnhance, ImageFont
+
+from .base import Camera, CameraError
+
+ISO_VALUES = ["AUTO", "100", "200", "400", "800", "1600", "3200", "6400", "12800"]
+SHUTTER_VALUES = ["1/25", "1/30", "1/50", "1/60", "1/100", "1/125", "1/250", "1/500", "1/1000"]
+APERTURE_VALUES = ["F1.8", "F2.8", "F4.0", "F5.6", "F8.0", "F11", "F16"]
+WB_VALUES = ["Auto", "Daylight", "Shade", "Cloudy", "Tungsten", "Fluorescent"]
+
+PALETTES = [
+    ((22, 60, 110), (240, 150, 60)),
+    ((30, 90, 60), (230, 220, 90)),
+    ((90, 30, 80), (90, 200, 230)),
+    ((70, 60, 40), (240, 90, 90)),
+]
+
+WB_TINT = {
+    "Auto": (1.0, 1.0, 1.0),
+    "Daylight": (1.0, 1.0, 1.0),
+    "Shade": (1.12, 1.0, 0.85),
+    "Cloudy": (1.07, 1.0, 0.92),
+    "Tungsten": (0.78, 0.92, 1.25),
+    "Fluorescent": (0.92, 1.05, 1.08),
+}
+
+
+def _font(size: int) -> ImageFont.ImageFont:
+    for name in ("DejaVuSans-Bold.ttf", "LiberationSans-Bold.ttf"):
+        try:
+            return ImageFont.truetype(name, size)
+        except OSError:
+            continue
+    return ImageFont.load_default()
+
+
+def _exposure_gain(iso: str, shutter: str, aperture: str) -> float:
+    """Rough relative brightness, 1.0 = ISO 800, 1/50, F4."""
+    iso_v = 800.0 if iso == "AUTO" else float(iso)
+    den = float(shutter.split("/")[1])
+    f = float(aperture[1:])
+    gain = (iso_v / 800.0) * (50.0 / den) * (4.0 / f) ** 2
+    if iso == "AUTO":
+        gain = max(0.6, min(gain, 1.4))
+    return max(0.08, min(gain, 4.0))
+
+
+class SimulatedCamera(Camera):
+    driver = "simulated"
+    driver_label = "Simulated camera"
+
+    def __init__(self, cam_id, name, options=None):
+        super().__init__(cam_id, name, options)
+        self.width = int(self.options.get("width", 960))
+        self.height = int(self.options.get("height", 540))
+        self.fps_target = float(self.options.get("fps", 15))
+        self.index = int(self.options.get("index", int(cam_id[-1]) if cam_id[-1:].isdigit() else 0))
+        self.state.settings = {
+            "iso": "800",
+            "shutter": "1/50",
+            "aperture": "F4.0",
+            "white_balance": "Auto",
+            "mode": "Video",
+            "resolution": "4K 16:9",
+            "frame_rate": "25 fps",
+            "field_of_view": "Wide",
+            "stabilisation": "RockSteady",
+            "colour": "Normal",
+        }
+        self.state.options = {
+            "mode": ["Video", "Slow-mo", "Timelapse"],
+            "resolution": ["4K 16:9", "2.7K 16:9", "1080p 16:9"],
+            "frame_rate": ["24 fps", "25 fps", "30 fps", "50 fps", "60 fps"],
+            "field_of_view": ["Standard", "Wide", "Ultra Wide"],
+            "stabilisation": ["Off", "RockSteady"],
+            "colour": ["Normal", "D-Log M"],
+            "iso": ISO_VALUES,
+            "shutter": SHUTTER_VALUES,
+            "aperture": APERTURE_VALUES,
+            "white_balance": WB_VALUES,
+        }
+        self._rec_started: float | None = None
+        self._bg: Image.Image | None = None
+        self._font_big = _font(self.height // 9)
+        self._font_small = _font(self.height // 22)
+        # Drawn at the preview's frame rate; a smaller size or JPEG quality is made by re-encoding.
+        box = self.options.get("settings_file")   # a relay box run with --simulate keeps its own file
+        self.enable_preview("Test pattern: a lower frame rate draws fewer pictures; "
+                            "size and JPEG quality are re-encoded on this computer.", throttle=False,
+                            default="Balanced" if box else "Full", settings_file=box)
+
+    # A background is rendered once per settings change, then reused per frame.
+    def _render_background(self) -> Image.Image:
+        w, h = self.width, self.height
+        top, bottom = PALETTES[self.index % len(PALETTES)]
+        grad = Image.linear_gradient("L").resize((w, h))
+        bg = Image.composite(Image.new("RGB", (w, h), bottom), Image.new("RGB", (w, h), top), grad)
+        d = ImageDraw.Draw(bg)
+        # some "scenery": hills and a sun
+        d.ellipse((w * 0.68, h * 0.12, w * 0.84, h * 0.40), fill=(255, 235, 180))
+        d.polygon([(0, h), (0, h * 0.72), (w * 0.3, h * 0.55), (w * 0.6, h * 0.78), (w, h * 0.6), (w, h)],
+                  fill=(25, 35, 30))
+        # colour bars strip (useful to see WB changes)
+        bars = [(192, 192, 192), (192, 192, 0), (0, 192, 192), (0, 192, 0), (192, 0, 192), (192, 0, 0), (0, 0, 192)]
+        bw = w // 2 // len(bars)
+        for i, c in enumerate(bars):
+            d.rectangle((w // 4 + i * bw, h * 0.86, w // 4 + (i + 1) * bw, h * 0.94), fill=c)
+        s = self.state.settings
+        gain = _exposure_gain(s["iso"], s["shutter"], s["aperture"])
+        bg = ImageEnhance.Brightness(bg).enhance(gain)
+        r, g, b = bg.split()
+        tr, tg, tb = WB_TINT.get(s["white_balance"], (1, 1, 1))
+        r = r.point(lambda v: min(255, int(v * tr)))
+        g = g.point(lambda v: min(255, int(v * tg)))
+        b = b.point(lambda v: min(255, int(v * tb)))
+        bg = Image.merge("RGB", (r, g, b))
+        # ISO noise is suggested by a fixed grain layer at high ISO
+        if s["iso"] not in ("AUTO",) and int(s["iso"]) >= 3200:
+            noise = Image.effect_noise((w, h), 40 if int(s["iso"]) < 12800 else 80).convert("RGB")
+            bg = Image.blend(bg, noise, 0.12)
+        return bg
+
+    def _render_frame(self, t: float) -> bytes:
+        if self._bg is None:
+            self._bg = self._render_background()
+        img = self._bg.copy()
+        d = ImageDraw.Draw(img)
+        w, h = self.width, self.height
+        # a moving subject so you can judge latency / smoothness
+        x = w * 0.5 + math.sin(t * 0.9 + self.index) * w * 0.32
+        y = h * 0.55 + math.cos(t * 1.7 + self.index) * h * 0.12
+        r = h * 0.07
+        d.ellipse((x - r, y - r, x + r, y + r), fill=(250, 250, 250), outline=(0, 0, 0), width=3)
+        d.text((w * 0.04, h * 0.14), f"CAM {self.index + 1}", font=self._font_big, fill=(255, 255, 255),
+               stroke_width=3, stroke_fill=(0, 0, 0))
+        clock = time.strftime("%H:%M:%S") + f".{int((t % 1) * 100):02d}"
+        d.text((w * 0.04, h * 0.14 + self.height // 8), f"SIMULATED  {clock}", font=self._font_small,
+               fill=(255, 255, 255), stroke_width=2, stroke_fill=(0, 0, 0))
+        buf = io.BytesIO()
+        img.save(buf, "JPEG", quality=70)
+        return buf.getvalue()
+
+    async def _run(self) -> None:
+        await asyncio.sleep(0.3 + 0.2 * self.index)  # pretend to connect
+        if self.options.get("fail"):
+            raise CameraError("Simulated connection failure")
+        self.state.connected = True
+        self.state.connecting = False
+        self.state.model = "Simulated"
+        self.state.width, self.state.height = self.width, self.height
+        self.state.battery = 100 - self.index * 17
+        self.notify()
+        start = time.monotonic()
+        last_notify = 0.0
+        drop_after = float(self.options.get("drop_after", 0))  # pretend to lose the link (for testing)
+        loop = asyncio.get_running_loop()
+        while True:
+            t = time.monotonic() - start
+            if drop_after and t > drop_after:
+                await asyncio.sleep(float(self.options.get("drop_for", 0)))
+                raise CameraError("Simulated dropout")
+            interval = 1.0 / max(1.0, self.preview.fps_limit(self.fps_target))
+            jpeg = await loop.run_in_executor(None, self._render_frame, t)
+            await self.push_frame(jpeg)
+            if t - last_notify > 10:  # slow battery drain + fps refresh
+                last_notify = t
+                self.state.battery = max(5, (self.state.battery or 100) - 1)
+                self.notify()
+            await asyncio.sleep(max(0.0, interval - (time.monotonic() - start - t)))
+
+    async def set_setting(self, key: str, value: str) -> None:
+        if self.handles_preview(key):
+            return await self.set_preview(key, value)
+        if key not in self.state.options:
+            raise CameraError(f"Unknown setting {key}")
+        if value not in self.state.options[key]:
+            raise CameraError(f"{value} is not a valid {key}")
+        await asyncio.sleep(0.05)
+        self.state.settings[key] = value
+        self._bg = None
+        self.notify()
+
+    async def set_recording(self, recording: bool) -> None:
+        if not self.state.connected:
+            raise CameraError("Camera not connected")
+        await asyncio.sleep(0.1)
+        self.state.recording = recording
+        self.notify()

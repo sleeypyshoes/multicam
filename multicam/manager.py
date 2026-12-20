@@ -1,0 +1,240 @@
+"""Owns the cameras (up to MAX_CAMERAS), the config file, and change notifications."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import tempfile
+import uuid
+from pathlib import Path
+from typing import Any, Callable
+
+from . import __version__
+from .cameras import DRIVERS, Camera, CameraError
+from .cameras import preview as pv
+
+log = logging.getLogger(__name__)
+
+MAX_CAMERAS = 4
+
+DEFAULT_CONFIG: dict[str, Any] = {
+    "layout": "auto",  # auto | 1 | 2 | 4
+    "preview_quality": "",   # the last preset chosen for every camera at once ("" = never)
+    "lan_access": False,     # phones and tablets on the Wi-Fi, with a PIN (see lan.py)
+    "update_repo": "sleeypyshoes/multicam",   # GitHub "owner/name" the app updates from ("" = off)
+    "cameras": [],
+}
+
+
+class CameraManager:
+    def __init__(self, config_path: Path | None):
+        self.config_path = config_path
+        self.config: dict[str, Any] = json.loads(json.dumps(DEFAULT_CONFIG))
+        self.cameras: list[Camera] = []
+        self.updater = None   # multicam.updater.Updater on the desktop app, if updates are on
+        self._listeners: list[Callable[[dict[str, Any]], None]] = []
+        # .cube files live next to the config. A demo saves nothing permanently.
+        self.lut_dir = (config_path.parent / "luts" if config_path
+                        else Path(tempfile.gettempdir()) / "multicam-demo-luts")
+
+    # ----- config ---------------------------------------------------------
+    def load(self) -> None:
+        if self.config_path and self.config_path.exists():
+            data = json.loads(self.config_path.read_text(encoding="utf-8-sig"))
+            self.config.update(data)
+        for entry in self.config.get("cameras", [])[:MAX_CAMERAS]:
+            self._create(entry)
+
+    def save(self) -> None:
+        if not self.config_path:
+            return
+        self.config["cameras"] = [
+            {"id": c.id, "name": c.name, "driver": c.driver, "options": c.options} for c in self.cameras
+        ]
+        tmp = self.config_path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(self.config, indent=2), encoding="utf-8")
+        tmp.replace(self.config_path)
+
+    def _create(self, entry: dict[str, Any]) -> Camera:
+        driver = entry.get("driver", "simulated")
+        cls = DRIVERS.get(driver)
+        if not cls:
+            raise CameraError(f"Unknown camera type {driver}")
+        cam = cls(entry.get("id") or uuid.uuid4().hex[:8], entry.get("name") or "Camera",
+                  dict(entry.get("options") or {}))
+        cam.add_listener(self._on_camera_change)
+        cam.on_options_changed = self.save
+        # A camera with no preview quality of its own starts with the one chosen for every camera
+        everyone = self.config.get("preview_quality")
+        if cam.preview is not None and not cam.preview.saved and everyone in pv.PRESETS:
+            cam.preview.size, cam.preview.fps_choice, cam.preview.jpeg = pv.PRESETS[everyone]
+            cam.refresh_preview_extra(notify=False)
+        self.cameras.append(cam)
+        return cam
+
+    # ----- lifecycle --------------------------------------------------------
+    def start(self) -> None:
+        for c in self.cameras:
+            c.start()
+
+    async def stop(self) -> None:
+        await asyncio.gather(*(c.stop() for c in self.cameras), return_exceptions=True)
+
+    # ----- camera list editing ----------------------------------------------
+    def get(self, cam_id: str) -> Camera:
+        for c in self.cameras:
+            if c.id == cam_id:
+                return c
+        raise KeyError(cam_id)
+
+    async def add(self, entry: dict[str, Any]) -> Camera:
+        if len(self.cameras) >= MAX_CAMERAS:
+            raise CameraError(f"Up to {MAX_CAMERAS} cameras are supported")
+        entry = dict(entry)
+        entry.pop("id", None)
+        if entry.get("driver") == "simulated":
+            entry.setdefault("options", {})["index"] = len(self.cameras)
+        cam = self._create(entry)
+        cam.start()
+        self.save()
+        self._broadcast_list()
+        return cam
+
+    async def remove(self, cam_id: str) -> None:
+        cam = self.get(cam_id)
+        await cam.stop()
+        self.cameras.remove(cam)
+        self.save()
+        self._broadcast_list()
+
+    async def update(self, cam_id: str, name: str | None = None, options: dict | None = None) -> Camera:
+        cam = self.get(cam_id)
+        if name:
+            cam.name = name
+        if options is not None:
+            # keep a saved password if the UI sent a blank one
+            if not options.get("password") and cam.options.get("password"):
+                options["password"] = cam.options["password"]
+            cam.options.update(options)
+            await cam.stop()
+            cam.frames.clear()  # it may be a different camera now
+            cam.start()
+        self.save()
+        self._broadcast_list()
+        return cam
+
+    async def move(self, cam_id: str, index: int) -> None:
+        cam = self.get(cam_id)
+        self.cameras.remove(cam)
+        self.cameras.insert(max(0, min(index, len(self.cameras))), cam)
+        self.save()
+        self._broadcast_list()
+
+    def set_layout(self, layout: str) -> None:
+        if layout not in ("auto", "1", "2", "4"):
+            raise CameraError("Layout must be auto, 1, 2 or 4")
+        self.config["layout"] = layout
+        self.save()
+        self._broadcast_list()
+
+    # ----- bulk actions ------------------------------------------------------
+    async def set_preview_all(self, preset: str) -> dict[str, str | None]:
+        """One preview quality for every camera. Relay boxes are sent it; the rest change here.
+
+        Returns an error (or None) per camera that has the setting.
+        """
+        if preset not in pv.PRESETS:
+            raise CameraError(f"{preset} isn't a preview quality")
+        self.config["preview_quality"] = preset
+        self.save()
+
+        async def one(cam: Camera) -> str | None:
+            if cam.preview is None and cam.state.get_extra(pv.QUALITY_KEY) is None:
+                return "Not connected, so it couldn't be changed" if not cam.state.connected else \
+                    "This camera has no preview quality setting"
+            await cam.change_setting(pv.QUALITY_KEY, preset)
+            return None
+
+        results = await asyncio.gather(*(one(c) for c in self.cameras), return_exceptions=True)
+        self._broadcast_list()
+        out = {c.id: (str(r) if isinstance(r, Exception) else r) for c, r in zip(self.cameras, results)}
+        log.info("preview quality %s for every camera: %s", preset,
+                 ", ".join(f"{k} {v or 'ok'}" for k, v in out.items()))
+        return out
+
+    async def record_all(self, recording: bool) -> dict[str, str | None]:
+        """Start/stop recording on every connected camera at (nearly) the same time.
+
+        Cameras take different times to react, so the slowest is sent the command
+        first and the faster ones are held back by the difference (see
+        ``record_delays``).
+        """
+        cams = [c for c in self.cameras if c.state.connected]
+        delays = record_delays(cams, recording)
+        if any(delays):
+            log.info("record %s: holding back %s", "start" if recording else "stop",
+                     ", ".join(f"{c.id} {d * 1000:.0f} ms" for c, d in zip(cams, delays)))
+
+        async def one(cam: Camera, delay: float) -> None:
+            if delay > 0:
+                await asyncio.sleep(delay)
+            await cam.record(recording)
+
+        results = await asyncio.gather(*(one(c, d) for c, d in zip(cams, delays)), return_exceptions=True)
+        return {c.id: (str(r) if isinstance(r, Exception) else None) for c, r in zip(cams, results)}
+
+    # ----- notifications ------------------------------------------------------
+    def add_listener(self, fn: Callable[[dict[str, Any]], None]) -> None:
+        self._listeners.append(fn)
+
+    def remove_listener(self, fn: Callable[[dict[str, Any]], None]) -> None:
+        if fn in self._listeners:
+            self._listeners.remove(fn)
+
+    def snapshot(self) -> dict[str, Any]:
+        return {
+            "type": "snapshot",
+            "version": __version__,
+            "layout": self.config.get("layout", "auto"),
+            "preview_quality": self.config.get("preview_quality", ""),
+            "preview_presets": list(pv.PRESETS),
+            "update": self.updater.state() if self.updater else None,
+            "max_cameras": MAX_CAMERAS,
+            "cameras": [c.to_dict() for c in self.cameras],
+        }
+
+    def emit(self, msg: dict[str, Any]) -> None:
+        self._emit(msg)
+
+    def _emit(self, msg: dict[str, Any]) -> None:
+        for fn in list(self._listeners):
+            try:
+                fn(msg)
+            except Exception:  # noqa: BLE001
+                log.exception("listener failed")
+
+    def _on_camera_change(self, cam: Camera) -> None:
+        self._emit({"type": "camera", "camera": cam.to_dict()})
+
+    def _broadcast_list(self) -> None:
+        self._emit(self.snapshot())
+
+
+MAX_RECORD_DELAY = 3.0  # seconds; never hold a camera back longer than this
+
+
+def record_delays(cams: list[Camera], recording: bool) -> list[float]:
+    """How long to hold back each camera's record command so they all react together.
+
+    A camera's reaction time is its measured acknowledgement time plus any
+    offset set by hand. Measurements are only used once every camera has one;
+    until then only the hand-set offsets count.
+    """
+    measured = [c.record_latency(recording) for c in cams]
+    use_measured = all(m is not None for m in measured)
+    reaction = [(m if use_measured else 0.0) + c.record_offset() for c, m in zip(cams, measured)]
+    if not reaction:
+        return []
+    slowest = max(reaction)
+    return [min(MAX_RECORD_DELAY, max(0.0, slowest - r)) for r in reaction]

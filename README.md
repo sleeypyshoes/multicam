@@ -1,0 +1,127 @@
+# Multicam viewer (working name)
+
+A free and open-source live viewer for up to **4 Sony and DJI cameras over Wi-Fi**, built
+for a slim Raspberry Pi touchscreen monitor (Pi 5 / CM5 with a ~7" screen).
+
+- 1, 2 or 4 camera grid with live view, camera name, battery, REC status, ISO,
+  shutter, aperture and white balance on each tile
+- Tap a camera for a full-screen view with controls; swipe or use the arrows to
+  move between cameras
+- Change ISO, shutter, aperture and white balance from the touchscreen
+- Change the recording mode, resolution, frame rate, field of view, stabilisation
+  and colour on cameras that allow it (DJI Osmo Nano)
+- **Record all** starts and stops recording on every camera at once, with timers
+- Monitoring tools: zebra, focus peaking, false colour, histogram, framing guides,
+  anamorphic desqueeze, and LUT preview (S-Log3 built in, or load your own `.cube`)
+- Copy ISO, shutter, aperture and white balance from one camera to the others
+- If a camera drops out, its last picture stays up, clearly marked **NOT LIVE**,
+  while the app reconnects
+- Add, edit, reorder and remove cameras on the device; settings are saved
+- A simulated camera so you can try everything without a camera
+
+| Camera | How it connects | Status |
+|---|---|---|
+| **A7 III** (and other older bodies with "Ctrl w/ Smartphone") | Sony Camera Remote API, built in, no SDK needed | Works on a real A7 III (live view, recording, changing settings). Shutter and aperture control still being checked. |
+| **A7 IV** (and newer: A7S III, A7R V, FX3, A1, ...) | Sony Camera Remote SDK via a small C++ helper | Builds and runs on Windows; needs a real-camera test. Not yet built on the Pi. Needs Sony's SDK (free sign-up). See [docs/sony-sdk.md](docs/sony-sdk.md). |
+| **DJI Osmo Nano**, Osmo Action 5 Pro (experimental) | Bluetooth to pair, then Wi-Fi for the picture and controls. Unofficial, using the bundled [Osmo Client](https://github.com/luisreysan/osmo-client) library | Pairing, live view and changing settings work on a real Osmo Nano. New in 0.6 and still to be checked on a real camera: recording mode, resolution, frame rate, field of view, RockSteady and colour, and keeping the camera awake. The Action 5 Pro is untried. The Osmo 360 is not supported. See [DJI cameras](#dji-cameras-experimental). |
+| **A7 III on a relay box** (any USB camera libgphoto2 supports) | A Pi Zero on the camera talks to it over USB and joins your Wi-Fi, so any number of A7 IIIs share one network. See [docs/relay-box.md](docs/relay-box.md). | New in 0.5. Tested against a fake camera; needs a real A7 III test. |
+| Simulated camera | Built in | Works |
+
+![Four cameras](docs/screenshots/grid.png)
+
+## Try it on any computer
+
+```bash
+python3 -m venv .venv && . .venv/bin/activate
+pip install -e ".[dev]"
+python -m multicam --demo 4          # four simulated cameras
+# open http://127.0.0.1:8080/
+```
+
+Try the Sony drivers against fake cameras:
+
+```bash
+python tools/fake_sony_remote_api.py --port 8081 &      # a fake A7 III
+MULTICAM_CRSDK_BRIDGE=tools/fake_crsdk_bridge.py python -m multicam
+# then Cameras > Add: "Sony (older Wi-Fi API)" with http://127.0.0.1:8081/sony
+#                  and "Sony (Camera Remote SDK)" with any IP
+```
+
+Run the tests: `pytest`
+
+## Run on Windows (no Pi needed)
+
+1. Install [Python 3.11 or newer](https://www.python.org/downloads/).
+2. Double-click `start-windows.bat`. It opens the viewer in its own window, and
+   closing the window quits it. To see it with simulated cameras, run
+   `start-windows.bat --demo 4`.
+3. For the A7 IV and newer, build the Sony helper once: see [docs/sony-sdk.md](docs/sony-sdk.md).
+
+Settings and the log are in `%USERPROFILE%\.multicam`. From v0.8 the app
+updates itself from this repository's releases: see [docs/updates.md](docs/updates.md).
+
+## Phones and tablets
+
+Cameras > **Phones and tablets on this Wi-Fi** (off by default) lets any phone
+or tablet on the same Wi-Fi open the viewer in its browser: it shows the
+address, a QR code and a PIN. Phones get a lighter copy of each picture, and
+Add to Home Screen makes it look like an app. Nothing changes in Windows
+Firewall by itself; the screen says what to allow if phones can't connect.
+
+## Preview quality
+
+Tools > **Preview quality** (Full, Balanced, Light, Minimal) sets every camera
+at once; each camera's Preview tab can differ. What it saves depends on the
+camera, and the app says which for each one: a relay box and the Sony Wi-Fi
+API's smaller live view reduce Wi-Fi data; on DJI cameras it only saves work
+on this computer.
+
+## Install on a Raspberry Pi
+
+See [docs/raspberry-pi.md](docs/raspberry-pi.md). Short version:
+
+```bash
+git clone https://github.com/sleeypyshoes/multicam multicam-viewer && cd multicam-viewer
+./scripts/install-pi.sh
+sudo reboot
+```
+
+## DJI cameras (experimental)
+
+DJI has no official way to get a live picture from its action cameras, so this
+uses the connection worked out by the open-source
+[Osmo Client](https://github.com/luisreysan/osmo-client) project. It is
+unofficial, not affiliated with DJI, and a camera firmware update could break it.
+
+1. Turn the camera on and keep it near the computer. Close the DJI Mimo app on
+   your phone, because the camera only talks to one device at a time.
+2. In **Cameras > Add**, choose **DJI Osmo**, then **Find DJI cameras**.
+3. Choose how the picture travels:
+   - **Your Wi-Fi** (choose it from the list and type its password): the
+     camera joins your network, which can take a few minutes the first time. The computer keeps its internet and several cameras can be used.
+     The network must allow WPA2, guest networks don't work, and a VPN must be off.
+   - **The camera's own Wi-Fi** (choose **None** in the list): the computer's Wi-Fi moves to
+     the camera, so it loses internet until the camera is removed or the app closes.
+4. The first time, approve the prompt on the camera's screen.
+
+The camera has a fixed aperture. Choosing an ISO or shutter speed switches it to
+manual exposure; choosing AUTO for either puts both back to automatic.
+
+On the Osmo Nano the **Recording** tab changes the mode, resolution, frame rate,
+field of view, stabilisation and colour. The choices come from the camera, so they
+change with the mode, and they can't be changed while recording.
+
+Windows only lets apps list nearby Wi-Fi networks when Location is on. With it
+off, the list shows the networks saved on the computer, and you can still type a name.
+
+## How it's built
+
+A Python backend talks to the cameras and serves a touch-friendly web page that
+Chromium shows full screen. Each camera type is a driver plugin. See
+[docs/architecture.md](docs/architecture.md).
+
+## Licence
+
+MIT. The DJI connection library in `multicam/vendor/camlink` is from Osmo Client
+(MIT, see its `LICENSE` and `NOTICE.md` there). Sony's Camera Remote SDK has its own licence and is **not** included; you
+download it from Sony.

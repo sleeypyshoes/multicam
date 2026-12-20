@@ -1,0 +1,20 @@
+{
+  "layout": "auto",
+  "cameras": [
+    {
+      "name": "A7 IV wide",
+      "driver": "sony_crsdk",
+      "options": { "ip": "192.168.1.51", "user": "", "password": "" }
+    },
+    {
+      "name": "A7 III close-up",
+      "driver": "sony_remote_api",
+      "options": { "endpoint": "http://192.168.122.1:8080/sony" }
+    },
+    {
+      "name": "Test pattern",
+      "driver": "simulated",
+      "options": {}
+    }
+  ]
+}

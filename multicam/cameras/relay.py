@@ -1,0 +1,240 @@
+"""Monitor-side driver for a relay box.
+
+A relay box is a small computer (e.g. a Pi Zero) plugged into a camera by USB
+and joined to the same Wi-Fi network as the monitor. It runs
+``python -m multicam.relay``, which is this same app serving one camera.
+This driver connects to it over the network and mirrors that camera:
+
+  * live view:   GET  http://<box>:8080/stream/<id>   (MJPEG, passed through as is)
+  * state:       WebSocket /ws                         (settings, battery, REC, ...)
+  * control:     POST /api/cameras/<id>/setting, /record
+
+So an A7 III on a relay box behaves just like an A7 IV on the network, and
+any number of them can share one Wi-Fi network.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from typing import Any
+
+import aiohttp
+
+from .base import Camera, CameraError
+
+log = logging.getLogger(__name__)
+
+DEFAULT_PORT = 8080
+
+
+class MjpegParser:
+    """Incremental parser for multipart/x-mixed-replace JPEG streams."""
+
+    def __init__(self) -> None:
+        self._buf = bytearray()
+
+    def feed(self, data: bytes) -> list[bytes]:
+        self._buf += data
+        frames = []
+        while True:
+            head_end = self._buf.find(b"\r\n\r\n")
+            if head_end < 0:
+                break
+            headers = bytes(self._buf[:head_end]).decode("latin-1", "replace").lower()
+            length = None
+            for line in headers.split("\r\n"):
+                if line.startswith("content-length:"):
+                    try:
+                        length = int(line.split(":", 1)[1])
+                    except ValueError:
+                        pass
+            start = head_end + 4
+            if length is None:
+                # No length: find the JPEG end marker instead.
+                end = self._buf.find(b"\xff\xd9", start)
+                if end < 0:
+                    break
+                length = end + 2 - start
+            if len(self._buf) < start + length:
+                break
+            frames.append(bytes(self._buf[start:start + length]))
+            del self._buf[:start + length]
+        if len(self._buf) > 8_000_000:  # garbage protection
+            self._buf.clear()
+        return frames
+
+
+def relay_base_url(host: str, port: Any = None) -> str:
+    host = host.strip().rstrip("/")
+    if host.startswith("http://") or host.startswith("https://"):
+        return host
+    if ":" in host:
+        return f"http://{host}"
+    return f"http://{host}:{int(port or DEFAULT_PORT)}"
+
+
+class RelayCamera(Camera):
+    driver = "relay"
+    driver_label = "Relay box (e.g. A7 III on a Pi Zero)"
+
+    def __init__(self, cam_id, name, options=None):
+        super().__init__(cam_id, name, options)
+        self._session: aiohttp.ClientSession | None = None
+        self._remote_id: str | None = None
+        self.base = ""
+        # The box's app version: "" for a box from before v0.7.2 (which doesn't say), None until reached
+        self.box_version: str | None = None
+
+    async def _post(self, path: str, body: dict) -> dict:
+        if not self._session or not self._remote_id:
+            raise CameraError("Relay box not connected")
+        url = f"{self.base}/api/cameras/{self._remote_id}/{path}"
+        try:
+            async with self._session.post(url, json=body, timeout=aiohttp.ClientTimeout(total=25)) as r:
+                data = await r.json(content_type=None)
+        except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
+            raise CameraError(f"Relay box didn't answer ({exc.__class__.__name__})") from exc
+        if not data.get("ok", False):
+            raise CameraError(data.get("error", "Relay box refused the command"))
+        return data
+
+    def _mirror(self, cam: dict[str, Any]) -> None:
+        s = cam.get("state", {})
+        remote_ok = bool(s.get("connected"))
+        self.state.model = s.get("model") or self.state.model
+        self.state.settings = dict(s.get("settings") or {})
+        self.state.options = {k: list(v) for k, v in (s.get("options") or {}).items()}
+        self.state.extra = [dict(e) for e in (s.get("extra") or [])]
+        self.state.battery = s.get("battery")
+        self.state.recording = bool(s.get("recording"))
+        self.state.width, self.state.height = s.get("width"), s.get("height")
+        self.state.box_version = self.box_version
+        self.state.connected = remote_ok
+        self.state.connecting = not remote_ok
+        if remote_ok:
+            self.state.note = None
+            self.state.error = None
+        else:
+            why = s.get("error") or s.get("note") or "waiting for the camera"
+            self.state.note = f"Relay box online. Camera: {why}"
+        self.notify()
+
+    async def _run(self) -> None:
+        host = self.options.get("host", "").strip()
+        if not host:
+            raise CameraError("Enter the relay box's name or IP address, e.g. camrelay1.local")
+        self.base = relay_base_url(host, self.options.get("port"))
+        self.state.note = f"Connecting to relay box at {self.base}…"
+        self.notify()
+        async with aiohttp.ClientSession() as session:
+            self._session = session
+            try:
+                try:
+                    async with session.get(f"{self.base}/api/state", timeout=aiohttp.ClientTimeout(total=8)) as r:
+                        snap = await r.json(content_type=None)
+                except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
+                    raise CameraError(
+                        f"Can't reach the relay box at {self.base}. Is it on and on the same Wi-Fi?"
+                    ) from exc
+                self.box_version = str(snap.get("version") or "")
+                cams = snap.get("cameras") or []
+                wanted = self.options.get("camera_id")
+                cam = next((c for c in cams if c["id"] == wanted), cams[0] if cams else None)
+                if not cam:
+                    raise CameraError("The relay box has no camera set up")
+                self._remote_id = cam["id"]
+                self._mirror(cam)
+                await asyncio.gather(self._watch_state(), self._watch_stream())
+            finally:
+                self._session = None
+                self._remote_id = None
+
+    async def _watch_state(self) -> None:
+        assert self._session
+        ws_url = self.base.replace("http", "ws", 1) + "/ws"
+        async with self._session.ws_connect(ws_url, heartbeat=10) as ws:
+            async for msg in ws:
+                if msg.type != aiohttp.WSMsgType.TEXT:
+                    break
+                data = msg.json()
+                if data.get("type") == "camera" and data["camera"]["id"] == self._remote_id:
+                    self._mirror(data["camera"])
+                elif data.get("type") == "snapshot":
+                    self.box_version = str(data.get("version") or "")
+                    for c in data.get("cameras", []):
+                        if c["id"] == self._remote_id:
+                            self._mirror(c)
+        raise CameraError("Lost connection to the relay box")
+
+    async def _watch_stream(self) -> None:
+        """Keep the live view flowing; reopen it if the camera on the box reconnects."""
+        assert self._session
+        while True:
+            if not self.state.connected:
+                await asyncio.sleep(0.5)
+                continue
+            parser = MjpegParser()
+            try:
+                async with self._session.get(
+                    f"{self.base}/stream/{self._remote_id}",
+                    timeout=aiohttp.ClientTimeout(total=None, sock_connect=5, sock_read=8),
+                ) as r:
+                    async for chunk in r.content.iter_chunked(65536):
+                        for jpeg in parser.feed(chunk):
+                            await self.frames.put(jpeg)
+            except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
+                log.info("relay %s stream dropped: %s", self.id, exc)
+            await asyncio.sleep(0.3)
+
+    async def set_setting(self, key: str, value: str) -> str | None:
+        data = await self._post("setting", {"key": key, "value": value})
+        if data.get("camera"):
+            self._mirror(data["camera"])  # what the box's camera now reports
+        elif key in self.state.settings:
+            self.state.settings[key] = value
+            self.notify()
+        return data.get("note")
+
+    async def update_box(self, zip_bytes: bytes, version: str, wait: float = 150) -> str:
+        """Send the box a release zip (this app's own version); it installs it and restarts.
+
+        Waits until the box is back and reports that version.
+        """
+        import hashlib
+
+        if not self.base:
+            raise CameraError("Relay box not reachable")
+        url = f"{self.base}/api/box/update"
+        headers = {"Content-Type": "application/zip", "X-Sha256": hashlib.sha256(zip_bytes).hexdigest(),
+                   "X-Version": version}
+        self.state.note = f"Sending v{version} to the relay box…"
+        self.notify()
+        try:
+            async with aiohttp.ClientSession() as s:
+                async with s.post(url, data=zip_bytes, headers=headers,
+                                  timeout=aiohttp.ClientTimeout(total=180)) as r:
+                    if r.status in (404, 405):
+                        raise CameraError("This box is older than v0.8, so it can't be updated from here. "
+                                          "Update it once by hand (docs/relay-box.md).")
+                    data = await r.json(content_type=None)
+        except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
+            raise CameraError(f"Couldn't send the update to the box ({exc.__class__.__name__})") from exc
+        finally:
+            self.state.note = None
+        if not data.get("ok"):
+            raise CameraError(data.get("error") or "The box refused the update")
+        log.info("relay %s: box installing v%s, waiting for it to restart", self.id, version)
+        end = asyncio.get_running_loop().time() + wait
+        await asyncio.sleep(2)
+        while asyncio.get_running_loop().time() < end:
+            if self.box_version == version and self._remote_id:
+                return version
+            await asyncio.sleep(0.5)
+        raise CameraError(f"The box took the update but hasn't come back as v{version} yet. "
+                          "Give it a minute; if it doesn't, it goes back to the previous version by itself.")
+
+    async def set_recording(self, recording: bool) -> None:
+        await self._post("record", {"on": recording})
+        self.state.recording = recording
+        self.notify()

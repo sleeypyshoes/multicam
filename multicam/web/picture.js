@@ -1,0 +1,474 @@
+// Live pictures and monitoring tools (zebra, peaking, false colour, LUTs, guides...).
+//
+// Each camera has one Player that reads its MJPEG stream and keeps the last
+// picture. Views (a <canvas> in a tile or the full view) are drawn from it, so
+// the last frame stays up when the camera drops out. The tools run on the GPU
+// (WebGL2). They measure the picture as the camera sends it, before any LUT.
+"use strict";
+
+// ---------------------------------------------------------------- saved choices
+const FRAME_SHAPES = { "Off": 0, "2.39": 2.39, "1.85": 1.85, "1:1": 1, "4:5": 4 / 5, "9:16": 9 / 16 };
+const PEAK_COLOURS = { Red: [1, 0.05, 0.05], Green: [0.1, 1, 0.2], Blue: [0.2, 0.5, 1], Yellow: [1, 0.95, 0.1] };
+const PEAK_LEVELS = { Low: 0.34, Medium: 0.2, High: 0.11 };
+const SLOG3 = "S-Log3 (built in)";
+// Phones and other devices on the Wi-Fi get a lighter copy of each picture (made once on the computer),
+// unless "Full picture" is chosen in Tools. This computer's own screen always gets the full one.
+const ON_THIS_COMPUTER = ["127.0.0.1", "localhost", "[::1]", "::1"].includes(location.hostname);
+let streamLight = ON_THIS_COMPUTER ? false : localStorage.getItem("multicam.streamFull") !== "1";
+
+const tools = {
+  zebra: false, zebraLevel: 95,
+  peaking: false, peakColour: "Red", peakLevel: "Medium",
+  falseColour: false, histogram: false,
+  guides: false, thirds: true, centre: false, safe: false, frame: "Off",
+  cams: {},   // camId -> { squeeze: 1, lut: "", lutOn: false }
+};
+try { Object.assign(tools, JSON.parse(localStorage.getItem("multicam.tools") || "{}")); } catch { /* start fresh */ }
+
+function saveTools() {
+  try { localStorage.setItem("multicam.tools", JSON.stringify(tools)); } catch { /* not saved, still works */ }
+  redrawAll();
+}
+const camTools = (id) => ({ squeeze: 1, lut: "", lutOn: false, ...tools.cams[id] });
+function setCamTools(id, change) {
+  tools.cams[id] = { ...camTools(id), ...change };
+  saveTools();
+}
+
+// ---------------------------------------------------------------- LUTs
+const luts = new Map();   // name -> { size, data, min, max } | "loading" | "failed"
+
+function parseCube(text) {
+  let size = 0, min = [0, 0, 0], max = [1, 1, 1], n = 0, data = null;
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || line[0] === "#") continue;
+    const p = line.split(/\s+/);
+    if (p[0] === "LUT_3D_SIZE") {
+      size = Number(p[1]);
+      if (!(size >= 2 && size <= 129)) throw new Error("Unsupported LUT size");
+      data = new Uint8Array(size ** 3 * 4);
+    } else if (p[0] === "LUT_1D_SIZE") throw new Error("1D LUTs aren't supported, only 3D");
+    else if (p[0] === "DOMAIN_MIN") min = p.slice(1, 4).map(Number);
+    else if (p[0] === "DOMAIN_MAX") max = p.slice(1, 4).map(Number);
+    else if (/^[-+.\d]/.test(line)) {
+      if (!data || n >= size ** 3 || p.length < 3) throw new Error("The LUT file is damaged");
+      for (let i = 0; i < 3; i++) {
+        const v = Number(p[i]);
+        if (Number.isNaN(v)) throw new Error("The LUT file is damaged");
+        data[n * 4 + i] = Math.round(Math.min(1, Math.max(0, v)) * 255);
+      }
+      data[n * 4 + 3] = 255;
+      n++;
+    }
+  }
+  if (!size || n !== size ** 3) throw new Error("The LUT file is incomplete");
+  return { size, data, min, max };
+}
+
+// S-Log3 / S-Gamut3.Cine to a normal-looking Rec.709 picture, with soft highlights.
+function makeSlog3Lut() {
+  const size = 33, data = new Uint8Array(size ** 3 * 4);
+  const lin = (v) => {
+    const c = v * 1023;
+    return c >= 171.2102946929 ? 10 ** ((c - 420) / 261.5) * 0.19 - 0.01
+      : (c - 95) * 0.01125 / (171.2102946929 - 95);
+  };
+  const out = (x) => {
+    x = Math.max(0, x);
+    if (x > 0.5) x = 0.5 + 0.5 * (x - 0.5) / (x + 0.1);   // roll highlights off instead of clipping
+    return x < 0.018 ? 4.5 * x : 1.099 * x ** 0.45 - 0.099;
+  };
+  let i = 0;
+  for (let b = 0; b < size; b++) for (let g = 0; g < size; g++) for (let r = 0; r < size; r++) {
+    const R = lin(r / (size - 1)), G = lin(g / (size - 1)), B = lin(b / (size - 1));
+    data[i++] = 255 * Math.min(1, out(1.6269474 * R - 0.5401385 * G - 0.0868089 * B));
+    data[i++] = 255 * Math.min(1, out(-0.1785155 * R + 1.4179409 * G - 0.2394254 * B));
+    data[i++] = 255 * Math.min(1, out(-0.0444361 * R - 0.1959199 * G + 1.2403560 * B));
+    data[i++] = 255;
+  }
+  return { size, data, min: [0, 0, 0], max: [1, 1, 1] };
+}
+
+function getLut(name) {
+  const have = luts.get(name);
+  if (have) return typeof have === "object" ? have : null;
+  if (name === SLOG3) { luts.set(name, makeSlog3Lut()); return luts.get(name); }
+  luts.set(name, "loading");
+  fetch(`/api/luts/${encodeURIComponent(name)}`)
+    .then((r) => { if (!r.ok) throw new Error("not found"); return r.text(); })
+    .then((t) => { luts.set(name, parseCube(t)); redrawAll(); })
+    .catch(() => {
+      luts.set(name, "failed");
+      if (typeof toast === "function") toast(`Couldn't load the LUT “${name}”`, true);
+    });
+  return null;
+}
+
+// ---------------------------------------------------------------- GPU tools
+// False colour bands: upper limit (% brightness), colour, meaning. null keeps it grey.
+const FALSE_BANDS = [
+  [2, [0.45, 0.1, 0.65], "Crushed"],
+  [10, [0.1, 0.25, 0.95], "Very dark"],
+  [38, null, ""],
+  [46, [0.15, 0.75, 0.25], "Mid grey"],
+  [54, null, ""],
+  [64, [1, 0.6, 0.7], "Light skin"],
+  [92, null, ""],
+  [98, [1, 0.9, 0.1], "Nearly clipped"],
+  [101, [1, 0.1, 0.1], "Clipped"],
+];
+
+const VERT = `#version 300 es
+in vec2 p; out vec2 uv;
+void main() { uv = vec2(p.x, 1.0 - p.y); gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0); }`;
+
+const FRAG = `#version 300 es
+precision highp float;
+precision mediump sampler3D;
+uniform sampler2D img;
+uniform sampler3D lut;
+uniform vec2 texel;
+uniform float lutSize, zebra, stripe, peak;
+uniform vec3 lutMin, lutMax, peakColour;
+uniform bool falseColour;
+in vec2 uv; out vec4 o;
+float Y(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
+float at(float x, float y) { return Y(texture(img, uv + vec2(x, y) * texel).rgb); }
+vec3 band(float y) {
+  float v = y * 100.0;
+${FALSE_BANDS.map(([top, c]) => `  if (v < ${top.toFixed(1)}) return ${c ? `vec3(${c.map((x) => x.toFixed(3)).join(", ")})` : "vec3(y)"};`).join("\n")}
+  return vec3(y);
+}
+void main() {
+  vec3 src = texture(img, uv).rgb, c = src;
+  float y = Y(src);
+  if (lutSize > 0.0) {
+    vec3 q = clamp((src - lutMin) / (lutMax - lutMin), 0.0, 1.0);
+    c = texture(lut, (q * (lutSize - 1.0) + 0.5) / lutSize).rgb;
+  }
+  if (falseColour) c = band(y);
+  if (peak > 0.0) {
+    // fine detail only: a soft edge changes too gradually to count
+    float d = abs(4.0 * y - at(1.0, 0.0) - at(-1.0, 0.0) - at(0.0, 1.0) - at(0.0, -1.0));
+    if (d > peak) c = peakColour;
+  }
+  if (zebra > 0.0 && y >= zebra && mod(gl_FragCoord.x + gl_FragCoord.y, stripe * 2.0) < stripe)
+    c = vec3(y > 0.5 ? 0.0 : 1.0);
+  o = vec4(c, 1.0);
+}`;
+
+const gpu = {
+  canvas: document.createElement("canvas"), gl: null, u: {}, lutName: null, failed: false,
+
+  init() {
+    const gl = this.canvas.getContext("webgl2", { alpha: false, antialias: false, depth: false });
+    if (!gl) { this.failed = true; return; }
+    const prog = gl.createProgram();
+    for (const [type, code] of [[gl.VERTEX_SHADER, VERT], [gl.FRAGMENT_SHADER, FRAG]]) {
+      const s = gl.createShader(type);
+      gl.shaderSource(s, code); gl.compileShader(s);
+      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) console.error(gl.getShaderInfoLog(s));
+      gl.attachShader(prog, s);
+    }
+    gl.bindAttribLocation(prog, 0, "p");
+    gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+      console.error("Monitoring tools unavailable:", gl.getProgramInfoLog(prog));
+      this.failed = true;
+      return;
+    }
+    gl.useProgram(prog);
+    for (const n of ["img", "lut", "texel", "lutSize", "zebra", "stripe", "peak", "lutMin", "lutMax",
+      "peakColour", "falseColour"]) this.u[n] = gl.getUniformLocation(prog, n);
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    const texture = (unit, kind) => {
+      gl.activeTexture(gl.TEXTURE0 + unit);
+      gl.bindTexture(kind, gl.createTexture());
+      for (const w of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T, gl.TEXTURE_WRAP_R]) gl.texParameteri(kind, w, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(kind, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(kind, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    };
+    texture(1, gl.TEXTURE_3D);
+    gl.texImage3D(gl.TEXTURE_3D, 0, gl.RGBA8, 1, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+    texture(0, gl.TEXTURE_2D);
+    gl.uniform1i(this.u.img, 0);
+    gl.uniform1i(this.u.lut, 1);
+    this.lutName = null;
+    this.gl = gl;
+  },
+
+  // Draws the picture with the tools onto ctx. Returns false if it can't.
+  draw(ctx, bitmap, w, h, lutName, scale) {
+    if (!this.gl && !this.failed) this.init();
+    const gl = this.gl, u = this.u;
+    if (!gl || gl.isContextLost()) return false;
+    if (this.canvas.width < w) this.canvas.width = w;
+    if (this.canvas.height < h) this.canvas.height = h;
+    gl.viewport(0, 0, w, h);
+    const lut = lutName ? getLut(lutName) : null;
+    if (lut && this.lutName !== lutName) {
+      gl.activeTexture(gl.TEXTURE1);
+      gl.texImage3D(gl.TEXTURE_3D, 0, gl.RGBA8, lut.size, lut.size, lut.size, 0, gl.RGBA, gl.UNSIGNED_BYTE, lut.data);
+      this.lutName = lutName;
+    }
+    gl.activeTexture(gl.TEXTURE0);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, bitmap);
+    gl.uniform2f(u.texel, 1 / bitmap.width, 1 / bitmap.height);
+    gl.uniform1f(u.lutSize, lut ? lut.size : 0);
+    if (lut) { gl.uniform3fv(u.lutMin, lut.min); gl.uniform3fv(u.lutMax, lut.max); }
+    // 100% means clipped; leave a little room for JPEG rounding
+    gl.uniform1f(u.zebra, tools.zebra ? Math.min(tools.zebraLevel / 100, 0.99) : 0);
+    gl.uniform1f(u.stripe, 5 * scale);
+    gl.uniform1f(u.peak, tools.peaking ? PEAK_LEVELS[tools.peakLevel] || 0.2 : 0);
+    gl.uniform3fv(u.peakColour, PEAK_COLOURS[tools.peakColour] || PEAK_COLOURS.Red);
+    gl.uniform1i(u.falseColour, tools.falseColour ? 1 : 0);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    ctx.drawImage(this.canvas, 0, this.canvas.height - h, w, h, 0, 0, w, h);
+    return true;
+  },
+};
+gpu.canvas.addEventListener("webglcontextlost", (e) => { e.preventDefault(); gpu.gl = null; });
+gpu.canvas.addEventListener("webglcontextrestored", () => { gpu.gl = null; redrawAll(); });
+
+// ---------------------------------------------------------------- players
+const players = new Map();   // camId -> Player
+
+class Player {
+  constructor(id) {
+    this.id = id;
+    this.bitmap = null;
+    this.frameAt = 0;       // when the last *new* picture arrived
+    this.times = [];        // arrival times of recent pictures, for the frame rate
+    this.views = new Set();
+    this.abort = null;
+    this.seq = null;
+    this.next = null;
+    this.decoding = false;
+    this.dirty = false;
+  }
+
+  start() {
+    if (this.abort) return;
+    this.abort = new AbortController();
+    this.frameAt = performance.now();
+    this.run(this.abort.signal);
+  }
+
+  stop() {
+    if (this.abort) this.abort.abort();
+    this.abort = null;
+  }
+
+  fps() {
+    const t = this.times.filter((x) => performance.now() - x < 3000);
+    return t.length > 1 ? Math.round((1000 * (t.length - 1)) / (t[t.length - 1] - t[0])) : 0;
+  }
+
+  destroy() {
+    this.stop();
+    if (this.bitmap) this.bitmap.close();
+    this.bitmap = null;
+    players.delete(this.id);
+  }
+
+  async run(signal) {
+    while (!signal.aborted) {
+      this.seq = null;
+      try {
+        const res = await fetch(`/stream/${this.id}${streamLight ? "?q=light" : ""}`, { signal, cache: "no-store" });
+        if (res.status === 401) { location.href = "/login"; return; }
+        if (res.ok) await this.read(res.body.getReader(), signal);
+      } catch { /* the app restarted or the network blinked: try again */ }
+      if (!signal.aborted) await new Promise((r) => setTimeout(r, 500));
+    }
+  }
+
+  // Splits the stream into pictures using each part's Content-Length.
+  async read(reader, signal) {
+    const text = new TextDecoder("latin1");
+    let buf = new Uint8Array(0), chunks = [], waiting = 0, need = 1;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done || signal.aborted) return;
+      chunks.push(value);
+      waiting += value.length;
+      if (buf.length + waiting < need) continue;
+      const joined = new Uint8Array(buf.length + waiting);
+      joined.set(buf);
+      let at = buf.length;
+      for (const c of chunks) { joined.set(c, at); at += c.length; }
+      buf = joined; chunks = []; waiting = 0;
+      for (;;) {
+        const head = text.decode(buf.subarray(0, 400));
+        const end = head.indexOf("\r\n\r\n");
+        if (end < 0) { need = buf.length + 1; break; }
+        const len = Number(/content-length: *(\d+)/i.exec(head)?.[1]);
+        if (!len) throw new Error("bad stream");
+        need = end + 4 + len + 2;
+        if (buf.length < need) break;
+        const seq = /x-seq: *(\d+)/i.exec(head)?.[1];
+        if (seq !== this.seq) {
+          this.seq = seq;
+          this.next = buf.slice(end + 4, end + 4 + len);
+          this.decode(signal);
+        }
+        buf = buf.subarray(need);
+        need = 1;
+      }
+    }
+  }
+
+  // Newest picture wins: anything that arrives while decoding replaces the one waiting.
+  async decode(signal) {
+    if (this.decoding) return;
+    this.decoding = true;
+    while (this.next && !signal.aborted) {
+      const jpeg = this.next;
+      this.next = null;
+      try {
+        const bmp = await createImageBitmap(new Blob([jpeg], { type: "image/jpeg" }));
+        if (signal.aborted) { bmp.close(); break; }
+        if (this.bitmap) this.bitmap.close();
+        this.bitmap = bmp;
+        this.frameAt = performance.now();
+        this.times = [...this.times.slice(-29), this.frameAt];
+        this.redraw();
+      } catch { /* a damaged picture: wait for the next */ }
+    }
+    this.next = null;
+    this.decoding = false;
+  }
+
+  redraw() {
+    if (this.dirty) return;
+    this.dirty = true;
+    requestAnimationFrame(() => {
+      this.dirty = false;
+      for (const v of this.views) drawView(v, this);
+    });
+  }
+}
+
+function playerFor(id) {
+  if (!players.has(id)) players.set(id, new Player(id));
+  return players.get(id);
+}
+function redrawAll() { for (const p of players.values()) p.redraw(); }
+
+// Shows a camera in a canvas. `hist` is an optional canvas for the histogram.
+function attachView(canvas, camId, hist = null) {
+  if (canvas._view && canvas._view.camId === camId) return;
+  detachView(canvas);
+  const view = { canvas, camId, hist, histAt: 0, ctx: canvas.getContext("2d", { alpha: false }) };
+  canvas._view = view;
+  const p = playerFor(camId);
+  p.views.add(view);
+  if (p.bitmap) drawView(view, p);
+  else canvas.style.width = "0";
+}
+function detachView(canvas) {
+  if (!canvas._view) return;
+  players.get(canvas._view.camId)?.views.delete(canvas._view);
+  canvas._view = null;
+}
+
+// Only stream the cameras on screen. Others keep their last picture but use no CPU.
+function playOnly(ids) {
+  for (const [id, p] of players) {
+    if (!ids.includes(id)) p.stop();
+    for (const v of p.views) if (!v.canvas.isConnected) p.views.delete(v);
+  }
+  for (const id of ids) playerFor(id).start();
+}
+
+// ---------------------------------------------------------------- drawing
+function drawView(view, player) {
+  const { canvas, ctx } = view, bmp = player.bitmap, box = canvas.parentElement;
+  if (!bmp || !box || !box.clientWidth || !box.clientHeight) return;
+  const cam = camTools(view.camId);
+  const shape = (bmp.width * cam.squeeze) / bmp.height;
+  const cssW = Math.min(box.clientWidth, box.clientHeight * shape), cssH = cssW / shape;
+  const scale = Math.min(window.devicePixelRatio || 1, 1920 / cssW);
+  const w = Math.max(1, Math.round(cssW * scale)), h = Math.max(1, Math.round(cssH * scale));
+  if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+  canvas.style.width = `${cssW}px`;
+  canvas.style.height = `${cssH}px`;
+
+  const lut = cam.lutOn && cam.lut ? cam.lut : "";
+  const needsGpu = tools.zebra || tools.peaking || tools.falseColour || lut;
+  if (!needsGpu || !gpu.draw(ctx, bmp, w, h, lut, scale)) ctx.drawImage(bmp, 0, 0, w, h);
+  if (tools.guides) drawGuides(ctx, w, h, scale);
+
+  if (view.hist) {
+    view.hist.classList.toggle("hidden", !tools.histogram);
+    const now = performance.now();
+    if (tools.histogram && now - view.histAt > 150) { view.histAt = now; drawHistogram(view.hist, bmp); }
+  }
+}
+
+function drawGuides(ctx, w, h, scale) {
+  const lines = new Path2D();
+  const line = (x1, y1, x2, y2) => { lines.moveTo(x1, y1); lines.lineTo(x2, y2); };
+  let [x, y, fw, fh] = [0, 0, w, h];
+  const shape = FRAME_SHAPES[tools.frame];
+  if (shape) {
+    fw = Math.min(w, h * shape); fh = fw / shape;
+    x = (w - fw) / 2; y = (h - fh) / 2;
+    const outside = new Path2D();
+    outside.rect(0, 0, w, h);
+    outside.rect(x, y, fw, fh);
+    ctx.fillStyle = "rgba(0,0,0,.6)";
+    ctx.fill(outside, "evenodd");
+    lines.rect(x, y, fw, fh);
+  }
+  if (tools.thirds) for (const t of [1 / 3, 2 / 3]) {
+    line(x + fw * t, y, x + fw * t, y + fh);
+    line(x, y + fh * t, x + fw, y + fh * t);
+  }
+  if (tools.centre) {
+    const s = Math.min(fw, fh) * 0.05, cx = x + fw / 2, cy = y + fh / 2;
+    line(cx - s, cy, cx + s, cy);
+    line(cx, cy - s, cx, cy + s);
+  }
+  if (tools.safe) lines.rect(x + fw * 0.05, y + fh * 0.05, fw * 0.9, fh * 0.9);
+  // dark edge under a light line, so it shows on any picture
+  ctx.strokeStyle = "rgba(0,0,0,.55)"; ctx.lineWidth = 3 * scale; ctx.stroke(lines);
+  ctx.strokeStyle = "rgba(255,255,255,.85)"; ctx.lineWidth = scale; ctx.stroke(lines);
+}
+
+const sampler = document.createElement("canvas");
+sampler.width = 192; sampler.height = 108;
+const samplerCtx = sampler.getContext("2d", { willReadFrequently: true, alpha: false });
+
+function drawHistogram(canvas, bmp) {
+  samplerCtx.drawImage(bmp, 0, 0, sampler.width, sampler.height);
+  const px = samplerCtx.getImageData(0, 0, sampler.width, sampler.height).data;
+  const bins = [0, 1, 2, 3].map(() => new Float32Array(128));   // r, g, b, brightness
+  for (let i = 0; i < px.length; i += 4) {
+    bins[0][px[i] >> 1]++; bins[1][px[i + 1] >> 1]++; bins[2][px[i + 2] >> 1]++;
+    bins[3][(px[i] * 0.2126 + px[i + 1] * 0.7152 + px[i + 2] * 0.0722) >> 1]++;
+  }
+  // Scale to the busiest middle bin, so a clipped spike at either end doesn't flatten the rest.
+  let top = 1;
+  for (const b of bins) for (let i = 2; i < 126; i++) top = Math.max(top, b[i]);
+  const ctx = canvas.getContext("2d"), w = canvas.width, h = canvas.height;
+  ctx.globalCompositeOperation = "source-over";
+  ctx.fillStyle = "#000"; ctx.fillRect(0, 0, w, h);
+  const shape = (b) => {
+    ctx.beginPath(); ctx.moveTo(0, h);
+    b.forEach((v, i) => ctx.lineTo((i / 127) * w, h - Math.min(1, v / top) * (h - 6)));
+    ctx.lineTo(w, h); ctx.closePath(); ctx.fill();
+  };
+  ctx.fillStyle = "#777"; shape(bins[3]);
+  ctx.globalCompositeOperation = "lighter";
+  ["#a00", "#080", "#22c"].forEach((c, i) => { ctx.fillStyle = c; shape(bins[i]); });
+  ctx.globalCompositeOperation = "source-over";
+  const total = px.length / 4, clipped = (i) => Math.max(bins[0][i], bins[1][i], bins[2][i]) / total > 0.01;
+  ctx.fillStyle = "#ff3b30";
+  if (clipped(0)) ctx.fillRect(0, 0, 8, 14);
+  if (clipped(127)) ctx.fillRect(w - 8, 0, 8, 14);
+}
