@@ -1,0 +1,75 @@
+# Builds the Windows app and installer and publishes a GitHub release when a v* tag is pushed.
+# Run it by hand (Actions > Release > Run workflow) to build without releasing: the files are
+# then kept as the run's artifact.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Python packages
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install "aiohttp>=3.9" "Pillow>=10" "bleak>=1.0" "av>=14" pyinstaller pytest pytest-asyncio pytest-aiohttp
+
+      - name: Tests
+        run: python -m pytest -q -p no:warnings
+
+      - name: Inno Setup
+        shell: pwsh
+        run: |
+          if (-not (Get-Command iscc -ErrorAction SilentlyContinue) -and -not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup -y --no-progress
+          }
+
+      - name: Check the tag matches the version
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        run: |
+          $v = (Select-String -Path multicam/__init__.py -Pattern '__version__ = "(.+)"').Matches[0].Groups[1].Value
+          if ("v$v" -ne "${{ github.ref_name }}") { throw "Tag ${{ github.ref_name }} doesn't match version $v" }
+
+      - name: Build app, portable zip and installer
+        run: python scripts/build-windows.py
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: multicam-windows
+          path: |
+            dist/*.zip
+            dist/*.exe
+            dist/*.sha256
+          if-no-files-found: error
+
+      - name: Publish the release
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $v = "${{ github.ref_name }}".TrimStart("v")
+          $notes = @"
+          **Windows:** download **MulticamViewer-Setup-$v.exe** and run it. No admin rights needed; it installs to your user folder with a Start menu shortcut, and later versions update from inside the app. Your cameras and settings (in ``%USERPROFILE%\.multicam``) are kept.
+
+          Windows may show *"Windows protected your PC"* because the installer isn't code-signed. Click **More info**, then **Run anyway**.
+
+          Coming from the batch-file version (0.8.x): press **Update available** in the app as before. After it restarts, press **Install as a Windows app**. Then you can delete the old folder.
+
+          Other files: **MulticamViewer-portable-$v.zip** (the app without installing), **multicam-viewer-v$v.zip** (source, for the Raspberry Pi and relay boxes). Each has a ``.sha256``.
+          "@
+          $files = Get-ChildItem dist -File | Where-Object { $_.Name -match '\.(zip|exe|sha256)$' } | ForEach-Object { $_.FullName }
+          gh release create "${{ github.ref_name }}" $files --title "Multicam Viewer $v" --notes $notes

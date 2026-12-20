@@ -51,14 +51,27 @@ Run the tests: `pytest`
 
 ## Run on Windows (no Pi needed)
 
-1. Install [Python 3.11 or newer](https://www.python.org/downloads/).
-2. Double-click `start-windows.bat`. It opens the viewer in its own window, and
-   closing the window quits it. To see it with simulated cameras, run
-   `start-windows.bat --demo 4`.
+1. Download **MulticamViewer-Setup-X.exe** from the
+   [latest release](https://github.com/sleeypyshoes/multicam/releases/latest) and run it.
+   No admin rights or Python needed: it installs to your user folder, adds Multicam Viewer
+   to the Start menu (and the desktop, if you tick it) and can open the app straight away.
+   The installer isn't code-signed, so Windows may say *"Windows protected your PC"*:
+   click **More info**, then **Run anyway**.
+2. The app opens in its own window; closing the window quits it.
 3. For the A7 IV and newer, build the Sony helper once: see [docs/sony-sdk.md](docs/sony-sdk.md).
 
-Settings and the log are in `%USERPROFILE%\.multicam`. From v0.8 the app
-updates itself from this repository's releases: see [docs/updates.md](docs/updates.md).
+Settings, cameras and the log are in `%USERPROFILE%\.multicam`; installing, updating or
+uninstalling never touches them. The app updates itself from this repository's releases:
+see [docs/updates.md](docs/updates.md). Uninstall from Settings > Apps.
+
+Without installing: unzip **MulticamViewer-portable-X.zip** and run `Multicam Viewer.exe`,
+or, with [Python 3.11+](https://www.python.org/downloads/), unzip the source zip and
+double-click `start-windows.bat` (add `--demo 4` for simulated cameras). Once the
+installed app is there, `start-windows.bat` opens that instead.
+
+To build the app and installer yourself: `pip install pyinstaller`, install
+[Inno Setup 6](https://jrsoftware.org/isinfo.php), then `python scripts/build-windows.py`.
+Pushing a `v*` tag builds and publishes a release on GitHub (`.github/workflows/release.yml`).
 
 ## Phones and tablets
 
