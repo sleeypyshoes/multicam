@@ -48,7 +48,7 @@ def write_sha(path: Path) -> str:
         for block in iter(lambda: f.read(1 << 20), b""):
             h.update(block)
     digest = h.hexdigest()
-    Path(str(path) + ".sha256").write_text(f"{digest}  {path.name}\n", encoding="utf-8")
+    Path(str(path) + ".sha256").write_text(f"{digest}  {path.name}\n", encoding="utf-8", newline="\n")
     return digest
 
 

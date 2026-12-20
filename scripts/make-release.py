@@ -71,7 +71,7 @@ def main() -> None:
 
     digest = hashlib.sha256(zip_path.read_bytes()).hexdigest()
     sha_path = args.out / (name + ".sha256")
-    sha_path.write_text(f"{digest}  {name}\n", encoding="utf-8")
+    sha_path.write_text(f"{digest}  {name}\n", encoding="utf-8", newline="\n")
     print(f"{zip_path}  ({zip_path.stat().st_size:,} bytes, {len(names)} entries)")
     print(f"{sha_path}  {digest}")
 
