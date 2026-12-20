@@ -75,11 +75,22 @@ async function updateBox(cam) {
 function renderUpdate() {
   const u = state.update, btn = $("#updateBtn");
   let text = "", title = "";
-  if (u && u.available) {
+  if (u && (u.available || u.install_app)) {
+    // install_app: this copy runs from a folder and the release has a Windows installer to move it onto
+    const what = u.available ? `update to v${u.latest}` : "install the Windows app";
     if (!u.can_apply) { text = `v${u.latest} available`; title = "Download it from the releases page"; }
     else if (u.status === "downloading") text = `Downloading v${u.latest}… ${Math.round((u.progress || 0) * 100)}%`;
-    else if (u.status === "ready") { text = `Restart to update to v${u.latest}`; title = "Restarts the app with the new version"; }
-    else { text = `Update available: v${u.latest}`; title = u.error ? `Last try: ${u.error}` : "Download and check it now; it's installed when the app restarts"; }
+    else if (u.status === "ready") {
+      text = u.available ? `Restart to update to v${u.latest}` : "Restart to install the Windows app";
+      title = u.installer ? "Closes the app, installs the new version and opens it again" : "Restarts the app with the new version";
+    } else if (u.available) {
+      text = `Update available: v${u.latest}`;
+      title = u.error ? `Last try: ${u.error}` : "Download and check it now; it's installed when the app restarts";
+    } else {
+      text = "Install as a Windows app";
+      title = u.error ? `Last try: ${u.error}` : "Moves Multicam to a normal installed app (Start menu, updates itself). Your cameras and settings stay.";
+    }
+    if (u.error && u.status === "error") title = `Couldn't ${what}: ${u.error}`;
   }
   btn.classList.toggle("hidden", !text);
   setText(btn, text);
@@ -87,7 +98,8 @@ function renderUpdate() {
   btn.disabled = u?.status === "downloading";
   if (u?.last && !state.lastShown) {
     state.lastShown = true;
-    if (u.last.ok) toast(`Updated to v${u.last.version}`);
+    if (u.last.ok && u.last.old_folder) toast(`Multicam is now installed (Start menu > Multicam Viewer). Your cameras and settings came along. You can delete the old folder: ${u.last.old_folder}`, false, 20000);
+    else if (u.last.ok) toast(`Updated to v${u.last.version}`);
     else if (u.last.error) toast(`Update: ${u.last.error}`, true);
   }
 }
@@ -101,7 +113,7 @@ async function onUpdateClick() {
       if (state.cameras.some((c) => c.state.recording && c.state.connected)
         && !confirm("A camera is recording. Restarting the app doesn't stop the cameras recording, but the picture goes away for a moment. Restart now?")) return;
       await api("POST", "/api/update/restart");
-      toast("Restarting into the new version…");
+      toast(u.installer ? "Installing… Multicam opens again in a moment." : "Restarting into the new version…", false, 8000);
     } else {
       const r = await api("POST", "/api/update/download");
       state.update = r.update;
@@ -143,12 +155,12 @@ async function api(method, path, body) {
   return data;
 }
 
-function toast(msg, isError = false) {
+function toast(msg, isError = false, ms = 0) {
   const t = $("#toast");
   t.textContent = msg;
   t.className = "toast" + (isError ? " error" : "");
   clearTimeout(toast._t);
-  toast._t = setTimeout(() => t.classList.add("hidden"), isError ? 4500 : 2000);
+  toast._t = setTimeout(() => t.classList.add("hidden"), ms || (isError ? 4500 : 2000));
 }
 
 // ---------------------------------------------------------------- live updates

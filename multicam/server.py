@@ -15,6 +15,7 @@ import logging
 import os
 import re
 import signal
+import sys
 from pathlib import Path
 
 from aiohttp import WSMsgType, web
@@ -33,6 +34,14 @@ from .manager import CameraManager
 log = logging.getLogger(__name__)
 
 WEB_DIR = Path(__file__).parent / "web"
+
+
+def own_release_zip() -> bytes:
+    """This app's own version as a release zip, for updating a relay box. The installed Windows app
+    has no .py files to pack, so its build carries the release zip (packaging/multicam.spec)."""
+    if getattr(sys, "frozen", False):
+        return (Path(getattr(sys, "_MEIPASS", Path(sys.executable).parent)) / "release" / "multicam-viewer.zip").read_bytes()
+    return selfupdate.build_zip(Path(__file__).resolve().parent.parent)
 BOUNDARY = "multicamframe"
 MAX_UPLOAD = 24 * 1024 * 1024  # a 65-point .cube LUT is about 8 MB
 LUT_NAME = re.compile(r"[\w][\w .()+-]{0,80}")
@@ -375,7 +384,7 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None) -> web.A
         if not hasattr(cam, "update_box"):
             return json_error("Only a relay box can be updated from here")
         try:
-            data = await asyncio.to_thread(selfupdate.build_zip, selfupdate.Path(__file__).resolve().parent.parent)
+            data = await asyncio.to_thread(own_release_zip)
             version = await cam.update_box(data, __version__)
         except (CameraError, selfupdate.UpdateError) as exc:
             return json_error(str(exc))

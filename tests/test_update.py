@@ -173,17 +173,35 @@ def test_apply_pending_never_swaps_under_a_running_app(tmp_path):
 
 
 # ----- a fake GitHub ----------------------------------------------------------------------
-async def fake_github(port, zip_bytes, tag="v9.9.9", sha=None, size=None):
+SETUP = b"MZ" + b"fake installer " * 100
+SETUP_NAME = "MulticamViewer-Setup-9.9.9.exe"
+
+
+async def fake_github(port, zip_bytes, tag="v9.9.9", sha=None, size=None, installer=None, installer_sha=None,
+                      installer_sha_file=True):
     async def latest(request):
         base = f"http://127.0.0.1:{port}"
         assets = [{"name": "multicam-viewer-v9.9.9.zip", "size": size or len(zip_bytes),
                    "browser_download_url": f"{base}/dl/multicam-viewer-v9.9.9.zip"},
                   {"name": "multicam-viewer-v9.9.9.zip.sha256", "size": 90,
-                   "browser_download_url": f"{base}/dl/multicam-viewer-v9.9.9.zip.sha256"}]
+                   "browser_download_url": f"{base}/dl/multicam-viewer-v9.9.9.zip.sha256"},
+                  {"name": "MulticamViewer-portable-9.9.9.zip", "size": 5,
+                   "browser_download_url": f"{base}/dl/portable.zip"}]
+        if installer is not None:
+            assets.append({"name": SETUP_NAME, "size": len(installer), "browser_download_url": f"{base}/dl/setup.exe"})
+            if installer_sha_file:
+                assets.append({"name": SETUP_NAME + ".sha256", "size": 90,
+                               "browser_download_url": f"{base}/dl/setup.exe.sha256"})
         assert request.headers["User-Agent"]
         return web.json_response({"tag_name": tag, "html_url": f"{base}/release", "assets": assets})
 
     async def dl(request):
+        if request.match_info["name"] == "setup.exe":
+            return web.Response(body=installer)
+        if request.match_info["name"] == "setup.exe.sha256":
+            return web.Response(text=f"{installer_sha or hashlib.sha256(installer).hexdigest()}  {SETUP_NAME}\n")
+        if request.match_info["name"] == "portable.zip":
+            raise AssertionError("the portable zip is never the update")
         if request.match_info["name"].endswith(".sha256"):
             digest = sha or hashlib.sha256(zip_bytes).hexdigest()
             return web.Response(text=f"{digest}  multicam-viewer-v9.9.9.zip\n")
@@ -198,12 +216,16 @@ async def fake_github(port, zip_bytes, tag="v9.9.9", sha=None, size=None):
     return runner
 
 
-def make_updater(tmp_path, port, monkeypatch, current="0.8.0"):
+def make_updater(tmp_path, port, monkeypatch, current="0.8.0", frozen=False):
     app = fake_install(tmp_path / "install", current)
+    if frozen:   # the installed exe: just a program folder
+        app = tmp_path / "Programs" / "Multicam Viewer"
+        app.mkdir(parents=True)
+        (app / "Multicam Viewer.exe").write_bytes(b"MZ")
     monkeypatch.setattr(updater.sys, "platform", "win32")
     events = []
     up = updater.Updater({"update_repo": "me/multicam"}, tmp_path / "home", port=8080, app_dir=app,
-                         api=f"http://127.0.0.1:{port}", current=current, emit=events.append)
+                         api=f"http://127.0.0.1:{port}", current=current, emit=events.append, frozen=frozen)
     return up, app, events
 
 
@@ -269,7 +291,14 @@ def test_pick_assets():
     rel = updater.pick_assets({"tag_name": "v1.0.0", "html_url": "u", "assets": [
         {"name": "notes.txt"}, {"name": "multicam-viewer-v1.0.0.zip", "size": 5, "browser_download_url": "z"},
         {"name": "multicam-viewer-v1.0.0.zip.sha256", "browser_download_url": "s"}]})
-    assert rel == {"version": "1.0.0", "url": "u", "zip": "z", "size": 5, "sha256_url": "s"}
+    assert rel == {"version": "1.0.0", "url": "u", "zip": "z", "size": 5, "sha256_url": "s",
+                   "installer": None, "installer_size": None, "installer_sha256_url": None}
+    rel = updater.pick_assets({"tag_name": "v1.0.0", "assets": [
+        {"name": "MulticamViewer-portable-1.0.0.zip", "browser_download_url": "p"},
+        {"name": "multicam-viewer-v1.0.0.zip", "size": 5, "browser_download_url": "z"},
+        {"name": "MulticamViewer-Setup-1.0.0.exe", "size": 7, "browser_download_url": "i"},
+        {"name": "MulticamViewer-Setup-1.0.0.exe.sha256", "browser_download_url": "is"}]})
+    assert (rel["zip"], rel["installer"], rel["installer_size"], rel["installer_sha256_url"]) == ("z", "i", 7, "is")
     with pytest.raises(selfupdate.UpdateError):
         updater.pick_assets({"tag_name": "nightly", "assets": []})
 
@@ -390,3 +419,153 @@ async def test_update_box_against_an_old_box(unused_tcp_port, monkeypatch):
 async def _until(cond):
     while not cond():
         await asyncio.sleep(0.05)
+
+
+# ----- the installed Windows app (v0.9): updates come as the Setup exe ----------------------
+class FakePopen:
+    calls: list = []
+
+    def __init__(self, args, **kw):
+        FakePopen.calls.append((args, kw))
+
+
+async def test_installed_app_downloads_and_runs_the_installer(tmp_path, unused_tcp_port, monkeypatch):
+    runner = await fake_github(unused_tcp_port, release_zip("9.9.9"), installer=SETUP)
+    up, app, _ = make_updater(tmp_path, unused_tcp_port, monkeypatch, frozen=True)
+    FakePopen.calls = []
+    monkeypatch.setattr(updater.subprocess, "Popen", FakePopen)
+    try:
+        st = await up.check()
+        assert st["mode"] == "installed" and st["can_apply"] and st["installer"] and st["available"]
+        assert not st["install_app"]
+        st = await up.download()
+        assert st["status"] == "ready", st["error"]
+        upd = tmp_path / "home" / "update"
+        info = json.loads((upd / "installer.json").read_text())
+        assert info["version"] == "9.9.9" and info["old_folder"] is None
+        assert Path(info["path"]).read_bytes() == SETUP
+        assert not (upd / "pending.json").exists() and not (upd / "staged").exists()
+        assert (await up.check())["status"] == "ready"
+        up.restart()
+        args, kw = FakePopen.calls[-1]
+        assert args[0] == info["path"] and "/VERYSILENT" in args and "/SUPPRESSMSGBOXES" in args
+        assert "/CLOSEAPPLICATIONS" in args and not any(a.startswith("/MERGETASKS") for a in args)
+        assert json.loads((upd / "installer.json").read_text())["started"]
+    finally:
+        await runner.cleanup()
+
+
+async def test_installer_refused_without_a_matching_checksum(tmp_path, unused_tcp_port, monkeypatch):
+    for i, kw in enumerate(({"installer_sha": "0" * 64}, {"installer_sha_file": False})):
+        words = "checksum"
+        runner = await fake_github(unused_tcp_port, release_zip("9.9.9"), installer=SETUP, **kw)
+        up, _, _ = make_updater(tmp_path / str(i), unused_tcp_port, monkeypatch, frozen=True)
+        try:
+            await up.check()
+            st = await up.download()
+            assert st["status"] == "error" and words in st["error"]
+            upd = up.upd_dir
+            assert not (upd / "installer.json").exists() and not list(upd.glob("*.exe*"))
+        finally:
+            await runner.cleanup()
+    runner = await fake_github(unused_tcp_port, release_zip("9.9.9"), installer=b"not a program")
+    up, _, _ = make_updater(tmp_path / "x", unused_tcp_port, monkeypatch, frozen=True)
+    try:
+        await up.check()
+        st = await up.download()
+        assert st["status"] == "error" and "Windows program" in st["error"]
+    finally:
+        await runner.cleanup()
+
+
+async def test_installed_app_without_an_installer_in_the_release(tmp_path, unused_tcp_port, monkeypatch):
+    runner = await fake_github(unused_tcp_port, release_zip("9.9.9"))
+    up, _, _ = make_updater(tmp_path, unused_tcp_port, monkeypatch, frozen=True)
+    try:
+        await up.check()
+        with pytest.raises(selfupdate.UpdateError, match="installer"):
+            await up.download()
+    finally:
+        await runner.cleanup()
+
+
+async def test_folder_copy_is_offered_the_installed_app(tmp_path, unused_tcp_port, monkeypatch):
+    """The batch-file install (0.9 from a zip) moves onto the installed exe, for the same version too."""
+    runner = await fake_github(unused_tcp_port, release_zip("9.9.9"), installer=SETUP)
+    up, app, _ = make_updater(tmp_path, unused_tcp_port, monkeypatch, current="9.9.9")
+    FakePopen.calls = []
+    monkeypatch.setattr(updater.subprocess, "Popen", FakePopen)
+    try:
+        st = await up.check()
+        assert st["mode"] == "folder" and not st["available"] and st["install_app"] and st["installer"]
+        st = await up.download()
+        assert st["status"] == "ready", st["error"]
+        info = json.loads((tmp_path / "home" / "update" / "installer.json").read_text())
+        assert info["old_folder"] == str(app)
+        up.restart()
+        args, _ = FakePopen.calls[-1]
+        assert "/MERGETASKS=desktopicon" in args and "/VERYSILENT" in args
+        assert (app / "multicam" / "old_only.py").exists()   # the folder itself is left for the user
+    finally:
+        await runner.cleanup()
+    # a newer release with an installer: the folder copy uses the installer, not the zip
+    runner = await fake_github(unused_tcp_port, release_zip("9.9.9"), installer=SETUP)
+    up, app, _ = make_updater(tmp_path / "b", unused_tcp_port, monkeypatch, current="0.9.0")
+    try:
+        st = await up.check()
+        assert st["available"] and st["installer"]
+        assert (await up.download())["status"] == "ready"
+        assert (up.upd_dir / "installer.json").exists() and not (up.upd_dir / "pending.json").exists()
+    finally:
+        await runner.cleanup()
+
+
+async def test_restart_refuses_a_changed_installer(tmp_path, unused_tcp_port, monkeypatch):
+    runner = await fake_github(unused_tcp_port, release_zip("9.9.9"), installer=SETUP)
+    up, _, _ = make_updater(tmp_path, unused_tcp_port, monkeypatch, frozen=True)
+    FakePopen.calls = []
+    monkeypatch.setattr(updater.subprocess, "Popen", FakePopen)
+    try:
+        await up.check()
+        await up.download()
+        info = json.loads((up.upd_dir / "installer.json").read_text())
+        Path(info["path"]).write_bytes(b"MZ tampered")
+        with pytest.raises(selfupdate.UpdateError):
+            up.restart()
+        assert not FakePopen.calls and not (up.upd_dir / "installer.json").exists()
+    finally:
+        await runner.cleanup()
+
+
+def test_new_version_sees_the_installer_worked(tmp_path, monkeypatch):
+    upd = tmp_path / "home" / "update"
+    upd.mkdir(parents=True)
+    exe = upd / SETUP_NAME
+    exe.write_bytes(SETUP)
+    (upd / "installer.json").write_text(json.dumps({"version": "9.9.9", "from": "0.9.0", "path": str(exe),
+                                                    "old_folder": "C:/old/multicam-viewer", "started": 1}))
+    monkeypatch.setattr(updater.sys, "platform", "win32")
+    # the old folder copy starting again doesn't count as done...
+    up = updater.Updater({}, tmp_path / "home", app_dir=tmp_path, current="9.9.9", frozen=False)
+    assert up.last and not up.last["ok"]   # (started long ago: it's reported as failed instead)
+    # ...the installed exe of that version does
+    (upd / "installer.json").write_text(json.dumps({"version": "9.9.9", "from": "0.9.0", "path": str(exe),
+                                                    "old_folder": "C:/old/multicam-viewer", "started": 1}))
+    exe.write_bytes(SETUP)
+    up = updater.Updater({}, tmp_path / "home", app_dir=tmp_path, current="9.9.9", frozen=True)
+    assert up.last["ok"] and up.last["old_folder"] == "C:/old/multicam-viewer" and up.last["installer"]
+    assert not exe.exists() and not (upd / "installer.json").exists()
+
+
+def test_own_release_zip_from_source():
+    from multicam.server import own_release_zip
+    assert selfupdate.zip_version(own_release_zip()) == __version__
+
+
+def test_selftest(tmp_path):
+    from multicam.__main__ import selftest
+    out = tmp_path / "selftest.json"
+    rc = selftest(out)
+    result = json.loads(out.read_text())
+    assert rc == 0, result
+    assert result["version"] == __version__ and "dji_osmo" in result["checks"]["drivers"]

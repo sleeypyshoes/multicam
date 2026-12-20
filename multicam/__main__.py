@@ -4,6 +4,9 @@
     python -m multicam --demo 4              # four simulated cameras, nothing saved
     python -m multicam --window              # desktop app: own window, closing it quits
     python -m multicam --config /etc/multicam/config.json --host 127.0.0.1 --port 8080
+
+The installed Windows app ("Multicam Viewer.exe", see packaging/) runs this with
+--window and %USERPROFILE%\\.multicam\\config.json unless told otherwise.
 """
 
 from __future__ import annotations
@@ -18,10 +21,87 @@ from .server import make_app
 from .lan import LanAccess
 from .window import run_in_window, run_server
 
+FROZEN = bool(getattr(sys, "frozen", False))
+HOME = Path.home() / ".multicam"
+# The installer waits while this exists (packaging/multicam.iss), so it never replaces a running app
+MUTEX_NAME = "MulticamViewerRunning"
+_mutex = None
+
+
+def hold_mutex() -> None:
+    global _mutex
+    if sys.platform == "win32" and _mutex is None:
+        import ctypes
+
+        _mutex = ctypes.windll.kernel32.CreateMutexW(None, False, MUTEX_NAME)
+
+
+def selftest(out: Path) -> int:
+    """Check that everything the app needs loads (used on the packaged exe, which has no console)."""
+    import json
+    import traceback
+
+    result: dict = {"ok": True, "frozen": FROZEN, "python": sys.version.split()[0], "checks": {}}
+
+    def check(name, fn):
+        try:
+            result["checks"][name] = fn() or "ok"
+        except Exception:  # noqa: BLE001
+            result["ok"] = False
+            result["checks"][name] = "FAILED: " + traceback.format_exc(limit=3)
+
+    from . import __version__
+    result["version"] = __version__
+    check("aiohttp", lambda: __import__("aiohttp").__version__)
+    check("pillow", lambda: __import__("PIL").__version__)
+    check("av", lambda: (__import__("av").__version__, __import__("av").codec.Codec("h264", "r").name))
+    check("bleak", lambda: __import__("bleak").__name__)
+
+    def bleak_backend():
+        if sys.platform == "win32":
+            import bleak.backends.winrt.scanner  # noqa: F401
+            import bleak.backends.winrt.client  # noqa: F401
+        from bleak import BleakScanner
+        return BleakScanner.__name__
+    check("bleak backend", bleak_backend)
+
+    def drivers():
+        from .cameras import DRIVERS
+        return sorted(DRIVERS)
+    check("drivers", drivers)
+    check("camlink", lambda: __import__("multicam.vendor.camlink", fromlist=["x"]).__name__)
+
+    def web():
+        from .server import WEB_DIR
+        missing = [n for n in ("index.html", "app.js", "style.css", "icon-192.png") if not (WEB_DIR / n).is_file()]
+        if missing:
+            raise FileNotFoundError(f"{WEB_DIR}: {missing}")
+        return str(WEB_DIR)
+    check("web files", web)
+
+    def release_zip():
+        from .server import own_release_zip
+        from . import selfupdate
+        v = selfupdate.zip_version(own_release_zip())
+        if v != __version__:
+            raise ValueError(f"bundled release is v{v}")
+        return v
+    check("relay box update zip", release_zip)
+
+    def server():
+        from .manager import CameraManager
+        from .server import make_app
+        make_app(CameraManager(None))
+        return "ok"
+    check("server", server)
+    out.write_text(json.dumps(result, indent=2), encoding="utf-8")
+    return 0 if result["ok"] else 1
+
 
 def main() -> None:
     ap = argparse.ArgumentParser(prog="multicam", description="Multicam live viewer")
-    ap.add_argument("--config", type=Path, default=Path("config.json"), help="config file (JSON)")
+    ap.add_argument("--config", type=Path, default=HOME / "config.json" if FROZEN else Path("config.json"),
+                    help="config file (JSON)")
     ap.add_argument("--host", default="127.0.0.1",
                     help="address to listen on (127.0.0.1 = only this device's screen)")
     ap.add_argument("--port", type=int, default=8080)
@@ -29,8 +109,16 @@ def main() -> None:
                     help="start with N simulated cameras and don't save changes")
     ap.add_argument("--window", action="store_true",
                     help="open the viewer in its own window; closing the window quits the app")
+    ap.add_argument("--no-window", action="store_true", help="the installed app: serve without opening a window")
+    ap.add_argument("--selftest", type=Path, metavar="FILE", help=argparse.SUPPRESS)
     ap.add_argument("-v", "--verbose", action="store_true")
     args = ap.parse_args()
+    if args.selftest:
+        sys.exit(selftest(args.selftest))
+    if FROZEN and not args.no_window:
+        args.window = True
+    if args.window:
+        hold_mutex()
 
     # Started without a console (pythonw on Windows): log to a file next to the config.
     log_file = None

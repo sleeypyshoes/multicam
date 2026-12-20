@@ -6,6 +6,9 @@ setlocal
 set "HOME_DIR=%USERPROFILE%\.multicam"
 set "PY=%HOME_DIR%\venv\Scripts\python.exe"
 cd /d "%~dp0"
+rem From v0.9 Multicam is a normal installed Windows app. Once it's installed, this opens that instead.
+set "INSTALLED=%LOCALAPPDATA%\Programs\Multicam Viewer\Multicam Viewer.exe"
+if not defined MULTICAM_UPDATING if not exist "%~dp0.git" if exist "%INSTALLED%" ( start "" "%INSTALLED%" %* & exit /b 0 )
 if exist "%HOME_DIR%\venv\installed-0.4" goto run
 echo Setting up (first run, or after an update)...
 where py >nul 2>nul && (py -3 -m venv "%HOME_DIR%\venv") || (python -m venv "%HOME_DIR%\venv")
