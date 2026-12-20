@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "multicam-viewer"
-version = "0.9.0"
+version = "0.9.1"
 description = "Free and open-source multicam live viewer for Sony cameras, built for a Raspberry Pi touchscreen."
 readme = "README.md"
 license = { text = "MIT" }

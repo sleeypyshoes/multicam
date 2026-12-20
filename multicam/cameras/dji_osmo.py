@@ -54,8 +54,8 @@ NANO_TABLES = {"camcap_fov": [2, 1, 5], "camcap_eis": [0, 1]}   # until the came
 DJI_JPEG_QUALITY = 80   # the JPEG quality of the "Camera's own" choice: what this app always used
 
 FORMAT_KEYS = ("mode", "resolution", "frame_rate", "field_of_view", "stabilisation", "colour")
-MISSING_PARTS = ("DJI cameras need two extra parts (bleak and av). Close the app and open "
-                 "start-windows.bat again, or run: pip install bleak av")
+MISSING_PARTS = ("DJI cameras need two extra parts (bleak and av), which the Windows installer "
+                 "includes. Reinstall the app, or for a copy run with Python: pip install bleak av")
 
 
 def load_library() -> SimpleNamespace:
