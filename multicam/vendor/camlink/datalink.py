@@ -22,6 +22,7 @@ import os
 import random
 import socket
 import struct
+import sys
 import threading
 import time
 from collections import Counter
@@ -30,6 +31,7 @@ from enum import IntEnum
 from functools import reduce
 from pathlib import Path
 
+from .damage import Damage, Reorder
 from .duml import FLAG_REPLY, FLAG_REQUEST, Message, parse_all
 from .nal import CODEC_NAMES, H264, parameter_sets, picture_kind
 from .protocol import (ADDR_APP, ADDR_CAMERA, ADDR_ENCODER_1, ADDR_ENCODER_2, ADDR_GIMBAL_APP, ADDR_LIVEVIEW,
@@ -166,8 +168,9 @@ class _FrameAssembler:
     its parameter sets after JOIN_WAIT without a keyframe; the decoder then shows the picture while it
     builds up."""
 
-    def __init__(self, deliver: Callable[[bytes, float], None], join: bool = False) -> None:
-        self._deliver = deliver
+    def __init__(self, deliver: Callable[..., None], join: bool = False) -> None:
+        self._deliver = deliver               # (access unit, first packet's time, whether to show it)
+        self.damage = Damage(heals=join)      # multicam-viewer: see camlink.damage
         self._join = join
         self._data = bytearray()
         self._need = 0                        # bytes still missing from the current picture
@@ -178,6 +181,7 @@ class _FrameAssembler:
         self._first_packet = 0.0
         self._last_packet = 0.0
         self._synced = False
+        self._shown = False
         self._dropping = False                # dropping the rest of a picture whose first packet was lost
         self.truncated = 0                    # pictures broken by lost packets (cut short, or dropped)
         self._params: bytes | None = None     # parameter sets that came alone, for the next picture
@@ -189,6 +193,7 @@ class _FrameAssembler:
 
     def _lost(self) -> None:
         self.truncated += 1
+        self.damage.lost(time.monotonic())
         if self.truncated == 1:
             log("Live view: a picture arrived incomplete (lost packets)")
 
@@ -276,7 +281,9 @@ class _FrameAssembler:
             self._synced = True
             data = data[found[0]:]
         if data:
-            self._deliver(data, self._first_packet)
+            whole = not short and (keyframe or not self._shown)
+            self._shown = True                # a joined stream has no keyframe: its first picture will do
+            self._deliver(data, self._first_packet, self.damage.show(time.monotonic(), whole))
 
 
 class Datalink:
@@ -319,6 +326,14 @@ class Datalink:
             self._sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, RECEIVE_BUFFER)
         except OSError:
             pass
+        # multicam-viewer: what the system really gave (Linux gives net.core.rmem_max at most, and reports
+        # twice the figure it uses)
+        self.receive_buffer = self._sock.getsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF)
+        if sys.platform == "linux":
+            self.receive_buffer //= 2
+        if self.receive_buffer < RECEIVE_BUFFER // 2:
+            log(f"Live view: the system allows a receive buffer of only {self.receive_buffer // 1024} KB, so a busy "
+                "moment can lose video packets (docs/dji.md: net.core.rmem_max)")
         self._sock.bind(("0.0.0.0", 0))
         self._lock = threading.Lock()
         self._unacked: list[tuple[int, bytes, float]] = []   # data packets sent, not acknowledged yet
@@ -326,6 +341,7 @@ class Datalink:
         self._acked_cursor = -1               # the last data packet the camera acknowledged
         self._last_ack = 0.0                  # monotonic() of the last new acknowledgement
         self.resent = 0                       # data packets sent again
+        self.reorder = Reorder(SEQ_STEP)      # multicam-viewer: video packets that come out of order
         self.frames: _FrameAssembler | None = None   # live view assembly (its counters), once receiving
         self._dump = None                     # diagnostics file (DUMP_DIR)
         self._dump_lock = threading.Lock()
@@ -534,7 +550,10 @@ class Datalink:
             try:
                 packet, _ = self._sock.recvfrom(65535)
             except socket.timeout:
-                frames.finish_if_idle(time.perf_counter())
+                now = time.perf_counter()
+                for late in self.reorder.due(now):
+                    frames.add(*late)
+                frames.finish_if_idle(now)
                 continue
             except OSError:
                 break
@@ -551,8 +570,12 @@ class Datalink:
                 video_at = now
                 self.stats["video_packets"] += 1
                 self.stats["video_bytes"] += len(packet) - VIDEO_HEADER_SIZE
-                frames.add(seq, packet[GROUP_OFFSET], packet[VIDEO_HEADER_SIZE:], now)
+                item = (seq, packet[GROUP_OFFSET], packet[VIDEO_HEADER_SIZE:], now)
+                for ready in self.reorder.add(seq, item, now):
+                    frames.add(*ready)
                 continue
+            for late in self.reorder.due(now):
+                frames.add(*late)
             if kind == Packet.LINK and len(packet) >= 34:
                 # Until video flows (or while it is stalled), acknowledge the video cursor the camera
                 # reports itself: some models don't start their video channel otherwise.
@@ -574,9 +597,32 @@ class Datalink:
                 if self.on_message:
                     self.on_message(message)
 
-    def _deliver_video(self, data: bytes, first_packet: float) -> None:
+    def _deliver_video(self, data: bytes, first_packet: float, show: bool = True) -> None:
         if self.on_video:
-            self.on_video(data, first_packet)
+            self.on_video(data, first_packet, show)
+
+    @property
+    def damaged(self) -> bool:
+        """multicam-viewer: pictures are smeared by a loss, and no whole keyframe has come since."""
+        return self.frames is not None and self.frames.damage.damaged
+
+    def picture_dropped(self) -> None:
+        """multicam-viewer: this computer was too busy to decode a picture; the ones after it need it too."""
+        if self.frames is not None:
+            self.frames.damage.lost(time.monotonic())
+
+    def socket_drops(self) -> int | None:
+        """multicam-viewer: packets the system threw away because the receive buffer was full (this computer
+        too busy), as opposed to ones the Wi-Fi lost. Linux only."""
+        try:
+            port = f":{self._sock.getsockname()[1]:04X}"
+            for line in Path("/proc/net/udp").read_text().splitlines()[1:]:
+                fields = line.split()
+                if fields[1].endswith(port):
+                    return int(fields[-1])
+        except (OSError, ValueError, IndexError):
+            pass
+        return None
 
     def run(self) -> None:
         self._sock.settimeout(0.25)

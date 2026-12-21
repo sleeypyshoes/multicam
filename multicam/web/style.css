@@ -13,7 +13,10 @@
   --ok: #3ecf72;
   --warn: #ffb020;
   --radius: 12px;
-  --top: 60px;
+  /* The top bar: its buttons grow with the window */
+  --bar-btn: clamp(50px, 3vw, 60px);
+  --bar-font: clamp(16px, 1.15vw, 20px);
+  --top: calc(var(--bar-btn) + 12px);
   --ease: cubic-bezier(.2, .8, .2, 1);
   color-scheme: dark;
   font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, Roboto, "DejaVu Sans", sans-serif;
@@ -22,6 +25,8 @@
 html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); overflow: hidden;
   user-select: none; -webkit-user-select: none; touch-action: manipulation; }
 button, input, select { font: inherit; color: inherit; }
+/* Inside the PiPrompter: as big as its own Prompter / Multicam pill, which is 3.6vw high */
+:root.in-frame { --bar-btn: clamp(50px, 3.6vw, 110px); --bar-font: clamp(16px, 1.7vw, 52px); }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .hidden { display: none !important; }
 .icon { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round;
@@ -48,8 +53,8 @@ button, input, select { font: inherit; color: inherit; }
 /* ---------- top bar ---------- */
 .topbar { height: var(--top); display: flex; align-items: center; justify-content: space-between; gap: 8px;
   padding: 0 8px 0 18px; }
-.brand { display: flex; align-items: baseline; gap: 14px; min-width: 0; }
-.brand-name { font-weight: 700; font-size: 19px; }
+.brand { display: flex; align-items: baseline; gap: 14px; flex: 1 1 0; min-width: 0; overflow: hidden; white-space: nowrap; }
+.brand-name { font-weight: 700; font-size: max(19px, var(--bar-font)); flex: none; }
 .app-version { color: var(--muted); font-weight: 500; font-size: 13px; margin-left: 4px; }
 .box-version { display: block; color: var(--muted); font-size: 13px; }
 .box-version.warn { color: var(--warn); font-weight: 600; }
@@ -57,20 +62,36 @@ button, input, select { font: inherit; color: inherit; }
   background: var(--accent); color: #1a1a1a; vertical-align: middle; }
 .update-btn:hover { background: #ffcc66; }
 .box-update { min-height: 36px; padding: 0 12px; font-size: 13px; margin-top: 4px; }
-.summary { color: var(--muted); font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.top-actions { display: flex; gap: 4px; }
-.rec-all { margin-left: 6px; width: 11.5em; flex: none; }
+.summary { flex: 1 1 0; min-width: 0; color: var(--muted); font-size: max(15px, calc(var(--bar-font) * .85)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.top-actions { display: flex; gap: 4px; flex: none; }
+.top-actions .btn { flex: none; min-height: var(--bar-btn); font-size: var(--bar-font); padding: 0 .85em; gap: .5em; }
+.top-actions .btn.square { width: var(--bar-btn); padding: 0; }
+.top-actions .icon { width: 1.35em; height: 1.35em; }
+.top-actions .dot { width: .85em; height: .85em; }
+#layoutLabel { min-width: 2.3em; text-align: left; }
+.top-actions .rec-all { margin-left: 6px; width: 12em; padding: 0; }
+#moreBtn { display: none; }
+/* Never two lines: fitTopbar() takes these steps, one after another, until everything fits. The widths
+   are the same idle and recording, so nothing moves when a recording starts. */
+.fit-1 .brand-word, .fit-1 .app-version { display: none; }
+.fit-2 .word { display: none; }
+.fit-2 .top-actions .btn:not(.rec-all) { width: var(--bar-btn); padding: 0; }
+.fit-3 #moreBtn { display: inline-flex; }
+.fit-3 #fullBtn, .fit-3 #layoutBtn, .fit-3 #toolsBtn, .fit-3 #camerasBtn { display: none; }
+.fit-4 .rec-all { width: 8em; }
+.fit-4 .rec-time { display: none; }
+.more-menu { position: absolute; top: var(--top); right: 8px; z-index: 14; min-width: 220px; display: flex; flex-direction: column;
+  gap: 4px; padding: 6px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, .6); }
+.more-menu .btn { justify-content: flex-start; min-height: var(--bar-btn); font-size: var(--bar-font); }
 /* The top bar keeps its layout while recording: Mark's place is kept (just not shown) and Record
    all / Stop all is one fixed size, with a timer in fixed-width digits. */
 .rec-time { font-variant-numeric: tabular-nums; font-weight: 500; }
 .rec-time:empty { display: none; }
 .mark-btn { background: var(--warn); color: #000; font-weight: 700; flex: none; }
 .mark-btn.off { visibility: hidden; }
-.top-actions .btn { flex: none; }
 /* Inside the PiPrompter its own bar already says Multicam */
 .in-frame .brand-word, .in-frame .app-version { display: none; }
-/* ... and its own record button (freestyle) is the one to use there */
-.in-frame .rec-all { display: none; }
 .mark-btn:hover { background: #ffc54d; }
 
 /* ---------- grid ---------- */
@@ -414,11 +435,11 @@ html:-webkit-full-screen { background: var(--bg); }
    low and the pictures above it stay in view. Narrower windows stack them. */
 @media (min-width: 1000px) {
   .tools-body { display: flex; align-items: flex-start; }
-  .tools-body .preview-rows { flex: 0 0 40%; padding-bottom: 22px; border-right: 1px solid var(--line); align-self: stretch; }
+  .tools-left { flex: 0 0 40%; padding-bottom: 22px; border-right: 1px solid var(--line); align-self: stretch; }
   .tools-body .monitor-rows { flex: 1; min-width: 0; }
-  .tools-body .preview-rows .tool-row { grid-template-columns: 1fr; gap: 6px; }
-  .tools-body .preview-rows .tool-row b { padding-top: 0; }
-  .tools-body .preview-rows .tool-row .hint { grid-column: 1; }
+  .tools-left .tool-row { grid-template-columns: 1fr; gap: 6px; }
+  .tools-left .tool-row b { padding-top: 0; }
+  .tools-left .tool-row .hint { grid-column: 1; }
   .tools-body .preview-cams { grid-template-columns: auto 1fr; }
   .tools-body .preview-cams .hint { grid-column: 1 / -1; margin-bottom: 4px; }
 }
@@ -429,7 +450,6 @@ html:-webkit-full-screen { background: var(--bg); }
   .setting span.long { font-size: 18px; }
 }
 @media (max-width: 760px) {
-  .brand-name, .top-actions .word { display: none; }
   .topbar { padding-left: 14px; }
   .manager-body { grid-template-columns: 1fr; }
   .tool-row { grid-template-columns: 1fr; gap: 6px; }
@@ -451,11 +471,6 @@ html:-webkit-full-screen { background: var(--bg); }
   #backBtn { padding: 0 18px; }
 }
 @media (max-width: 520px) {
-  .topbar { gap: 6px; }
-  .top-actions { gap: 4px; }
-  .top-actions .btn { padding: 0 10px; }
-  .rec-all { width: 8.5em; }
-  .rec-time { display: none; }
   .sheet, .sheet.wide { height: auto; max-height: min(96vh, 100%); border-radius: 16px 16px 0 0; }
   .manager-body { padding: 8px 14px 18px; gap: 18px; }
   .lan-box .lan-on { grid-template-columns: 1fr; }
@@ -558,7 +573,6 @@ html:-webkit-full-screen { background: var(--bg); }
   .pane-hint, .pane-recent { display: none; }
   .switch-card.pad-on::before { font-size: 12px; padding: 3px 6px; }
 }
-@media (max-width: 520px) { #app.live-on #recAllLabel { display: none; } }
 
 /* Live captions from the PiPrompter: a bar under the pictures, two lines at most */
 :root { --capbar: 84px; }

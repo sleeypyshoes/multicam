@@ -17,7 +17,7 @@ def test_only_its_parent_can_drive_it():
 
 def test_it_says_when_it_is_ready_and_when_it_has_nowhere_to_go():
     # the same contract version as GET /api/ping (docs/prompter.md)
-    assert f'tell({{ ready: true, version: {API_VERSION}, captions: true, switcher: true }});' in PAD
+    assert f'tell({{ ready: true, version: {API_VERSION}, captions: true, switcher: true, recordButton: true }});' in PAD
     assert 'tell({ edge: "up" });' in PAD
     assert 'if (!anyOpen()) { tell({ back: true }); return; }' in PAD
 
@@ -53,8 +53,8 @@ def test_rt_jumps_to_record_all():
     assert 'if (action === "rt") { toRecordAll(); return; }' in PAD
     assert '7: "rt"' in PAD
     assert 'document.getElementById("recAllBtn")' in PAD
-    # Inside the PiPrompter that button isn't there: the press is passed up
-    assert 'if (inFrame) { tell({ action: "record" }); return; }' in PAD
+    # Inside an older PiPrompter that button isn't there: the press is passed up (e2e_pad.py does both)
+    assert 'else if (inFrame) tell({ action: "record" });' in PAD
 
 
 def test_a_tile_is_its_picture_for_moving_about():
@@ -64,6 +64,6 @@ def test_a_tile_is_its_picture_for_moving_about():
 def test_the_top_bar_keeps_its_layout_while_recording():
     css = (Path(__file__).parents[1] / "multicam" / "web" / "style.css").read_text(encoding="utf-8")
     assert ".mark-btn.off { visibility: hidden; }" in css
-    assert ".rec-all { margin-left: 6px; width: 11.5em; flex: none; }" in css
+    assert ".top-actions .rec-all { margin-left: 6px; width: 12em; padding: 0; }" in css
     assert "font-variant-numeric: tabular-nums" in css
     assert 'class="btn mark-btn off" id="markBtn"' in PAGE

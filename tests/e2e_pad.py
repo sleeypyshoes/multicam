@@ -21,6 +21,7 @@ PARENT = """<!DOCTYPE html><html><body style="margin:0;background:#000">
 <script>
   window.msgs = [];
   addEventListener("message", (e) => { if (e.data && e.data.type === "multicam-pad") msgs.push(e.data); });
+  window.say = (state, more) => document.getElementById("f").contentWindow.postMessage({type: "multicam-record-state", state, ...more}, "*");
   window.pad = (action) => document.getElementById("f").contentWindow.postMessage({type: "multicam-pad", action}, "*");
 </script></body></html>""".replace("BASE/", BASE + "/")
 
@@ -67,7 +68,7 @@ def main():
             inner.wait_for_function("(s) => feed.some((m) => m.type === 'recording' && m.state === s)", arg=state)
             ev = inner.evaluate("(s) => feed.find((m) => m.type === 'recording' && m.state === s)", state)
             check(f"the prompter's name comes back when it has {state} the cameras", ev["source"] == "piprompter", ev)
-            inner.wait_for_function("(on) => /^Stop all/.test(document.querySelector('#recAllLabel').textContent) === on", arg=on)
+            inner.wait_for_function("(on) => state.cameras.every((c) => c.state.recording) === on", arg=on)
             check(f"the page in the frame shows it {state}", True)
         frame = page.frame_locator("#f")
         f = page.frames[1]
@@ -152,10 +153,11 @@ def main():
             at = f.evaluate(WHERE)
             check("B closes the picker and returns to the value", at == on, f"{at} vs {on}")
 
-        # ---- In the prompter there is no record button: RT is passed up, whatever is open
+        # ---- A prompter that doesn't say how its recording stands (before multicam 0.13): no record button,
+        # and RT is passed up, whatever is open
         boxes = "() => [...document.querySelectorAll('.top-actions > .btn')].filter(b => b.offsetParent).map(b => { const r = b.getBoundingClientRect(); return [b.id, Math.round(r.left), Math.round(r.top), Math.round(r.width)]; })"
         before = f.evaluate(boxes)
-        check("Record all isn't shown inside the prompter", "recAllBtn" not in [x[0] for x in before], before)
+        check("Record all isn't shown inside an older prompter", "recAllBtn" not in [x[0] for x in before], before)
         check("and leaves no gap at the end of the bar", before[-1][1] + before[-1][3] > 1920 - 20, before[-1])
         records = "msgs.filter((m) => m.action === 'record').length"
         press("down", "rt")
@@ -173,6 +175,7 @@ def main():
             row = f.evaluate(boxes)
             check(f"the bar stays on one row at {width}", len({x[2] for x in row}) == 1 and row[-1][1] + row[-1][3] <= width, row)
         page.evaluate("document.getElementById('f').style.width = '1920px'")
+        page.wait_for_timeout(150)
         f.evaluate("() => api('POST', '/api/record_all', {on: false, source: 'piprompter'})")
         f.wait_for_function("() => document.querySelector('#markBtn').disabled", timeout=8000)
 
@@ -203,6 +206,31 @@ def main():
         press("rt")
         page.wait_for_timeout(100)
         check("RT closes a camera's settings on its way up", page.evaluate(records) == 2 and f.evaluate("() => !state.focusId"))
+
+        # ---- The prompter says how its recording stands: the button is there, and is the prompter's
+        presses = "msgs.filter((m) => m.action === 'record' && m.press === true).length"
+        page.evaluate("say('idle')")
+        page.wait_for_timeout(150)
+        idle = f.evaluate(boxes)
+        check("the record button is shown once the prompter has said idle", idle[-1][0] == "recAllBtn", idle)
+        press("enter", "rt")
+        page.wait_for_timeout(100)
+        check("RT goes to it and presses nothing", f.evaluate(WHERE) == "#recAllBtn" and page.evaluate(records) == 2, f.evaluate(WHERE))
+        press("a")
+        page.wait_for_timeout(300)
+        check("A on it only tells the prompter", page.evaluate(presses) == 1 and
+              not f.evaluate("() => state.cameras.some(c => c.state.recording)"))
+        page.evaluate("say('recording', {started_at: Date.now() - 65000, take_label: 'New freestyle'})")
+        page.wait_for_timeout(150)
+        text = f.evaluate("() => document.querySelector('#recAllBtn').textContent + '|' + document.querySelector('#recAllBtn').title")
+        check("while the prompter records it says Stop all, with the time", text.startswith("Stop all01:0") and text.endswith("|New freestyle"), text)
+        check("nothing in the bar moved", f.evaluate(boxes) == idle, f"{idle} -> {f.evaluate(boxes)}")
+        f.evaluate("() => { state.tab = 'exposure'; openFocus(state.cameras[0].id); }")
+        page.wait_for_timeout(150)
+        press("rt")
+        page.wait_for_timeout(100)
+        check("RT gets to it from a camera's settings", f.evaluate(WHERE) == "#recAllBtn" and f.evaluate("() => !state.focusId"))
+        page.evaluate("say('idle')")
 
         # ---- Y: into the highlighted camera's quick settings and back
         press("enter")

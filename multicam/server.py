@@ -16,6 +16,7 @@ import os
 import re
 import signal
 import sys
+import time
 from pathlib import Path
 
 from aiohttp import WSMsgType, web
@@ -70,6 +71,15 @@ def on_local_network(remote: str | None) -> bool:
     return ip.is_loopback or ip.is_private or ip.is_link_local
 
 
+def frame_gap(fps: str | None) -> float:
+    """Seconds between pictures for a viewer that wants at most ``fps`` a second; 0.0 for all of them."""
+    try:
+        value = float(fps or 0)
+    except ValueError:
+        return 0.0
+    return 1.0 / min(value, 1000.0) if value >= 0.1 else 0.0
+
+
 def make_app(manager: CameraManager, box: dict | None = None, lan=None) -> web.Application:
     """``box``: set on a relay box ({"app_dir": ...}), which may then be updated by a monitor.
     ``lan``: a multicam.lan.LanAccess (phones on the Wi-Fi, with a PIN) on the monitor app."""
@@ -113,29 +123,39 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None) -> web.A
         """Live view over a WebSocket, used by the viewer page: one binary message per new picture,
         a 4-byte big-endian sequence number then the JPEG. Each send waits for the last to go out and
         then takes the newest picture, so a slow viewer gets fewer pictures, never a growing backlog.
+        ``?fps=10`` sends at most that many a second, and the page can change it at any time with the text
+        message ``fps=10`` (``fps=0``: all of them).
 
         The page used to read /stream (multipart MJPEG) with fetch(). Safari on iPhone and iPad splits
         multipart/x-mixed-replace responses itself, so the page never saw the part headers it needs and
         every tile stayed black. A WebSocket reaches the page as is in every browser."""
         cam = cam_or_404(request)
-        ws = web.WebSocketResponse(heartbeat=20, max_msg_size=64 * 1024)
+        # Browsers offer to have messages compressed. JPEGs don't get smaller, and trying took about 30
+        # times the processor time of sending them (2.5 ms against 0.08 ms for an 81 KB picture on a PC).
+        ws = web.WebSocketResponse(heartbeat=20, max_msg_size=64 * 1024, compress=False)
         await ws.prepare(request)
         source, feed = frame_source(cam, request)
 
+        gap = frame_gap(request.query.get("fps"))
+
         async def drain_incoming():
-            async for _msg in ws:   # nothing is expected from the page; this notices it leaving
-                pass
+            nonlocal gap
+            async for msg in ws:   # ends when the page leaves
+                if msg.type == WSMsgType.TEXT and msg.data.startswith("fps="):
+                    gap = frame_gap(msg.data[4:])
 
         reader = asyncio.create_task(drain_incoming())
-        seq = -1
+        seq, due = -1, 0.0
         try:
             while not ws.closed and not reader.done():
                 new_seq, frame = await source.wait_next(seq, timeout=2)
                 if new_seq == seq:
                     continue   # no new picture in 2 s
                 seq = new_seq   # (always: before the first picture this would otherwise spin)
-                if frame is None:
+                now = time.monotonic()
+                if frame is None or now < due - 0.004:
                     continue
+                due = max(due + gap, now) if gap else 0.0
                 await ws.send_bytes((seq & 0xFFFFFFFF).to_bytes(4, "big") + frame)
         except (ConnectionResetError, asyncio.CancelledError):
             pass
@@ -148,7 +168,7 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None) -> web.A
     @routes.get("/stream/{cam_id}")
     async def stream(request: web.Request):
         """MJPEG stream (multipart/x-mixed-replace): works in a plain <img> tag, and relay boxes are read
-        with it (cameras/relay.py)."""
+        with it (cameras/relay.py). ``?fps=10``: at most that many pictures a second."""
         cam = cam_or_404(request)
         resp = web.StreamResponse(headers={
             "Content-Type": f"multipart/x-mixed-replace; boundary={BOUNDARY}",
@@ -158,13 +178,16 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None) -> web.A
         await resp.prepare(request)
         seq = -1
         source, feed = frame_source(cam, request)
+        gap, due = frame_gap(request.query.get("fps")), 0.0
         try:
             while True:
                 # With no new picture the last one is sent again (same X-Seq), so the
                 # viewer can tell "frozen" from "live".
                 seq, frame = await source.wait_next(seq, timeout=5)
-                if frame is None:
+                now = time.monotonic()
+                if frame is None or now < due - 0.004:
                     continue
+                due = max(due + gap, now) if gap else 0.0
                 await resp.write(
                     f"--{BOUNDARY}\r\nContent-Type: image/jpeg\r\nContent-Length: {len(frame)}\r\n"
                     f"X-Seq: {seq}\r\n\r\n".encode()

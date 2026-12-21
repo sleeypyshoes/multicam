@@ -274,6 +274,7 @@ class Player {
     this.abort = null;      // set while connected or connecting
     this.ws = null;
     this.retry = null;
+    this.limit = 0;         // most pictures a second, 0 for all of them
     this.seq = null;
     this.next = null;
     this.decoding = false;
@@ -281,6 +282,12 @@ class Player {
   }
 
   start() { this.wanted = true; this.sync(); }
+  // Fewer pictures a second (0: all). The server leaves the others out, so they cost nothing here either.
+  setLimit(fps) {
+    if (fps === this.limit) return;
+    this.limit = fps;
+    if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(`fps=${fps}`);
+  }
   stop() { this.wanted = false; this.sync(); }
 
   // Play only while wanted and the page can be seen: a hidden tab or a locked iPad uses nothing.
@@ -316,6 +323,7 @@ class Player {
     const ws = new WebSocket(FRAMES_URL + encodeURIComponent(this.id) + (streamLight ? "?q=light" : ""));
     ws.binaryType = "arraybuffer";
     this.ws = ws;
+    ws.onopen = () => { if (this.limit) ws.send(`fps=${this.limit}`); };
     ws.onmessage = (e) => {
       if (signal.aborted || !(e.data instanceof ArrayBuffer) || e.data.byteLength < 5) return;
       const seq = new DataView(e.data).getUint32(0);
@@ -389,12 +397,14 @@ function detachView(canvas) {
 }
 
 // Only stream the cameras on screen. Others keep their last picture but use no CPU.
-function playOnly(ids) {
+// `slow`: ids that get at most SLOW_FPS (the cameras waiting in the live switcher, on the PiPrompter or a phone)
+const SLOW_FPS = 10;
+function playOnly(ids, slow = []) {
   for (const [id, p] of players) {
     if (!ids.includes(id)) p.stop();
     for (const v of p.views) if (!v.canvas.isConnected) p.views.delete(v);
   }
-  for (const id of ids) playerFor(id).start();
+  for (const id of ids) { playerFor(id).setLimit(slow.includes(id) ? SLOW_FPS : 0); playerFor(id).start(); }
 }
 
 // ---------------------------------------------------------------- drawing

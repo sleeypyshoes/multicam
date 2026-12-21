@@ -14,6 +14,8 @@ from test_freestyle import started, until
 async def app(aiohttp_client, tmp_path, monkeypatch):
     monkeypatch.setattr(proxies, "FLUSH_SECONDS", 0.2)
     mgr = await started(2, tmp_path)
+    assert not mgr.pictures.settings["on"]          # off until asked for
+    mgr.pictures.change({"on": True})
     client = await aiohttp_client(make_app(mgr))
     await until(lambda: all(c.state.connected and c.frames.latest for c in mgr.cameras), "pictures")
     return mgr, client
@@ -74,6 +76,17 @@ async def test_pictures_can_be_read_while_recording(app):
         assert r["recording"] and r["cameras"][0]["frames"] > first
         first = r["cameras"][0]["frames"]
     await client.post("/api/record_all", json={"on": False})
+
+
+async def test_off_by_default_and_remembered(tmp_path):
+    from multicam.manager import CameraManager
+    mgr = CameraManager(tmp_path / "config.json")
+    mgr.pictures.start("20261221-100000")
+    assert mgr.pictures.current is None and not mgr.pictures.folder.exists()
+    mgr.pictures.change({"on": True})
+    again = CameraManager(tmp_path / "config.json")
+    again.load()
+    assert again.pictures.settings["on"]
 
 
 async def test_the_setting(app):

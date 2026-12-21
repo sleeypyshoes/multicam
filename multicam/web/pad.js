@@ -26,15 +26,15 @@
 // camera to camera there.
 //
 // RT jumps to Record all / Stop all from anywhere (closing pop-ups first), so stopping is one
-// press away. Inside the PiPrompter that button isn't shown (its freestyle button records), so RT is
-// passed up as {action: "record"}. Live switching: the cameras in the switcher keep their places, so the highlight
+// press away. Inside the PiPrompter that button is the prompter's: pressing it posts {action: "record",
+// press: true}. While it isn't shown (an older prompter), RT is passed up as {action: "record"}. Live switching: the cameras in the switcher keep their places, so the highlight
 // stays on the camera you picked after a cut; A on a camera cuts to it (after the countdown, if
 // one is set). LB/RB move the highlight to the previous or next camera there without cutting;
 // on the grid with live switching off, the first LB/RB turns it on.
 (() => {
   "use strict";
   const PICK = 'button, a[href], select, input:not([type="hidden"]), textarea, .tile';
-  const LAYERS = ["#quick", "#copySheet", "#logSheet", "#toolSheet", "#picker", "#manager", "#focus"];
+  const LAYERS = ["#moreMenu", "#quick", "#copySheet", "#logSheet", "#toolSheet", "#picker", "#manager", "#focus"];
   const DIRS = ["up", "down", "left", "right"];
   const SLACK = 6;   // px two controls may overlap and still count as one beyond the other
   const inFrame = window.parent !== window;
@@ -224,8 +224,11 @@
     for (let i = 0; i < LAYERS.length + 1 && anyOpen(); i++) {
       document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     }
-    if (inFrame) { tell({ action: "record" }); return; }
-    setTimeout(() => { const btn = document.getElementById("recAllBtn"); if (items(document.body).includes(btn)) mark(btn); }, 60);
+    setTimeout(() => {
+      const btn = document.getElementById("recAllBtn");
+      if (items(document.body).includes(btn)) mark(btn);
+      else if (inFrame) tell({ action: "record" });
+    }, 60);
   }
 
   function act(action, amount) {
@@ -293,7 +296,7 @@
     if (e.data.action === "leave") { mark(null); return; }
     act(String(e.data.action || ""), Number(e.data.amount) || 0);
   });
-  tell({ ready: true, version: 2, captions: true, switcher: true });
+  tell({ ready: true, version: 3, captions: true, switcher: true, recordButton: true });
   // For tests: the pure geometry, on rectangles
   window.__padGeometry = { beyond, measure, score };
 

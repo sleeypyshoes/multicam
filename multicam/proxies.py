@@ -2,7 +2,8 @@
 while a take is reviewed (docs/prompter.md, "A camera's picture during a take").
 
 The JPEGs are the live view pictures the app already has, written as they are: nothing is decoded or
-encoded again, so it costs a Pi next to no processor time. Pictures already phone-sized (the Light
+encoded again. Still, on a Pi 4 that is also the prompter it was too much, so it is off until switched on
+(Tools, or Live > Switch log). Pictures already phone-sized (the Light
 preview) are kept at up to 15 a second, larger ones at up to 10.
 
 ``take-pictures/<take id>/<camera id>.mjpg`` is the JPEGs one after another, and ``.idx`` beside it a
@@ -31,7 +32,8 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-DEFAULTS = {"on": True, "keep_days": 7, "min_free_gb": 3}   # keep_days 0: until the space is needed
+# Off unless asked for: writing them (and reading them back while reviewing) slowed the PiPrompter's Pi 4 down
+DEFAULTS = {"on": False, "keep_days": 7, "min_free_gb": 3}   # keep_days 0: until the space is needed
 SAFE_ID = re.compile(r"[\w-]+")
 TAKE_ID = re.compile(r"\d{8}-\d{6}(-\d+)?")
 ENTRY = struct.Struct("<QQI")

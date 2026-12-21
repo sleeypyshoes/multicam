@@ -171,7 +171,7 @@ class FrameBuffer:
     def __init__(self) -> None:
         self._frame: bytes | None = None
         self._seq = 0
-        self._cond = asyncio.Condition()
+        self._waiting: set[asyncio.Future] = set()
         self._times: list[float] = []
 
     @property
@@ -197,22 +197,26 @@ class FrameBuffer:
         self._times.append(now)
         if len(self._times) > 30:
             self._times.pop(0)
-        async with self._cond:
-            self._frame = jpeg
-            self._seq += 1
-            self._cond.notify_all()
+        self._frame = jpeg
+        self._seq += 1
+        waiting, self._waiting = self._waiting, set()
+        for fut in waiting:
+            if not fut.done():
+                fut.set_result(None)
 
     async def wait_next(self, last_seq: int, timeout: float = 5.0) -> tuple[int, bytes | None]:
         """Wait for a frame newer than ``last_seq``. Returns (seq, jpeg)."""
-        async with self._cond:
-            if self._seq == last_seq:
-                try:
-                    await asyncio.wait_for(
-                        self._cond.wait_for(lambda: self._seq != last_seq), timeout
-                    )
-                except asyncio.TimeoutError:
-                    pass
-            return self._seq, self._frame
+        if self._seq == last_seq:
+            loop = asyncio.get_running_loop()
+            fut = loop.create_future()
+            timer = loop.call_later(timeout, lambda: fut.done() or fut.set_result(None))
+            self._waiting.add(fut)
+            try:
+                await fut
+            finally:
+                timer.cancel()
+                self._waiting.discard(fut)
+        return self._seq, self._frame
 
 
 class Camera:

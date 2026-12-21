@@ -29,6 +29,7 @@
   <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
   <symbol id="i-flag" viewBox="0 0 24 24"><path d="M5 21V4M5 4h11l-2 4 2 4H5"/></symbol>
   <symbol id="i-live" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M6.3 6.3a8 8 0 0 0 0 11.4M17.7 6.3a8 8 0 0 1 0 11.4"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="4"/></symbol>
   <symbol id="i-full-exit" viewBox="0 0 24 24"><path d="M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5"/></symbol>
 </svg>
 <div id="app">
@@ -40,14 +41,17 @@
     </div>
     <div class="top-actions">
       <button class="btn quiet square full-btn hidden" id="fullBtn" aria-label="Full screen" title="Full screen"><svg class="icon"><use href="#i-full"/></svg></button>
-      <button class="btn quiet" id="layoutBtn" title="Change layout"><svg class="icon"><use href="#i-grid"/></svg><span id="layoutLabel">Auto</span></button>
+      <button class="btn quiet" id="layoutBtn" title="Change layout"><svg class="icon"><use href="#i-grid"/></svg><span class="word" id="layoutLabel">Auto</span></button>
       <button class="btn quiet live-btn" id="liveBtn" title="Live switching: pick the live camera as you record" aria-pressed="false"><svg class="icon"><use href="#i-live"/></svg><span class="word">Live</span></button>
       <button class="btn quiet" id="toolsBtn" title="Monitoring tools"><svg class="icon"><use href="#i-tools"/></svg><span class="word">Tools</span></button>
       <button class="btn quiet" id="camerasBtn" title="Manage cameras"><svg class="icon"><use href="#i-camera"/></svg><span class="word">Cameras</span></button>
+      <button class="btn quiet square" id="moreBtn" aria-label="More" title="More" aria-haspopup="menu" aria-expanded="false"><svg class="icon"><use href="#i-more"/></svg></button>
       <button class="btn mark-btn off" id="markBtn" title="Mark: that went wrong" disabled><svg class="icon"><use href="#i-flag"/></svg><span class="word">Mark</span></button>
       <button class="btn rec-all" id="recAllBtn"><span class="dot"></span><span id="recAllLabel">Record all</span><span class="rec-time" id="recAllTime"></span></button>
     </div>
   </header>
+  <!-- What the top bar has no room for (fitTopbar in app.js) -->
+  <div id="moreMenu" class="more-menu hidden" role="menu"></div>
 
   <!-- Grid of live views -->
   <main id="grid" class="grid"></main>
@@ -108,7 +112,10 @@
     <div class="sheet wide tools">
       <div class="sheet-head"><span>Monitoring tools</span><button class="btn quiet" id="toolSheetClose">Done</button></div>
       <div class="sheet-body tools-body">
-        <div class="tool-rows preview-rows" id="previewRows"></div>
+        <div class="tools-left">
+          <div class="tool-rows preview-rows" id="previewRows"></div>
+          <div class="tool-rows" id="toolPicRows"></div>
+        </div>
         <div class="tool-rows monitor-rows" id="toolRows"></div>
       </div>
       <input type="file" id="lutFile" accept=".cube" class="hidden">

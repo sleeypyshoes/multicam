@@ -55,6 +55,7 @@ TOPICS = ("cam_expo_param", "cam_image_effect", "camcap_base", "camcap_video_for
           "camcap_shutter", "camcap_color_mode", "camcap_fov", "camcap_eis", "camcap_wb")
 NANO_TABLES = {"camcap_fov": [2, 1, 5], "camcap_eis": [0, 1]}   # until the camera sends its own
 PICTURE_KEY = "picture_path"   # the extra info row saying which path makes the pictures
+LOSSES_KEY = "picture_losses"
 DJI_JPEG_QUALITY = 80   # the JPEG quality of the "Camera's own" choice: what this app always used
 
 FORMAT_KEYS = ("mode", "resolution", "frame_rate", "field_of_view", "stabilisation", "colour")
@@ -106,6 +107,46 @@ def battery_charging(battery: dict[str, Any]) -> bool | None:
     return current > 50
 
 
+class Losses:
+    """Pictures of the live view that lost packets over the last minute, and where: thrown away on this
+    computer (too busy to read or decode them) or, the rest, lost over the Wi-Fi."""
+
+    WINDOW, EVERY = 60.0, 5.0       # seconds counted, and between counts (and changes on the screen)
+
+    def __init__(self) -> None:
+        self._counts: list[tuple[float, int, int, int]] = []     # time, pictures, packets, decoder
+        self._totals: tuple[int, int, int] | None = None
+        self._logged = 0.0
+
+    def new_session(self) -> None:
+        self._totals = None         # its counters start from 0 (the decoder's don't)
+
+    def add(self, now: float, pictures: int, socket_drops, decoder: int) -> None:
+        if self._counts and now - self._counts[-1][0] < self.EVERY:
+            return
+        totals = pictures, socket_drops() or 0, decoder
+        before = self._totals or (0, 0, decoder)
+        self._totals = totals
+        self._counts = [c for c in self._counts if now - c[0] < self.WINDOW]
+        self._counts.append((now, *(max(0, a - b) for a, b in zip(totals, before))))
+
+    def text(self, now: float) -> str | None:
+        """None until there has been one, so the row only shows on cameras it is about."""
+        pictures, packets, decoder = (sum(c[i] for c in self._counts) for i in (1, 2, 3))
+        if not pictures and not decoder:
+            return "None in the last minute" if self._logged else None
+        busy = f", {packets} packets while this computer was busy" if packets else ""
+        late = f", {decoder} not decoded in time" if decoder else ""
+        return f"{pictures} picture{'' if pictures == 1 else 's'} in the last minute{busy}{late}"
+
+    def to_log(self, now: float) -> bool:
+        """Once a minute at most, while there are any."""
+        if now - self._logged < self.WINDOW or not any(c[1] or c[3] for c in self._counts):
+            return False
+        self._logged = now
+        return True
+
+
 class DjiOsmoCamera(Camera):
     driver = "dji_osmo"
     driver_label = "DJI Osmo (Nano, Action) - experimental"
@@ -138,6 +179,8 @@ class DjiOsmoCamera(Camera):
         self._waiting: dict[tuple[int, int], list] = {}
         self._lock = threading.Lock()
         self._command = threading.Lock()
+        self._losses = Losses()
+        self._losses_text: str | None = None
         self._picture_path: str | None = None   # hwdecode.PATH_HARDWARE or PATH_SOFTWARE, once known
         # This app decodes the camera's H.264 live view and makes the JPEGs itself, so the preview
         # quality sets that picture's size, frame rate and JPEG quality. The DJI protocol has no
@@ -274,11 +317,12 @@ class DjiOsmoCamera(Camera):
             self._decoder = self._make_decoder(lib)
             self._decoder.start()
         self._decoder.reset()
-        session = lib.datalink.Datalink(port=port, host=host, on_video=self._decoder.feed,
+        session = lib.datalink.Datalink(port=port, host=host, on_video=self._on_video,
                                         on_message=self._on_message,
                                         liveview=lib.models.liveview_mode(self._model_id),
                                         topics=TOPICS)
         self._session = session
+        self._losses.new_session()
         task = asyncio.ensure_future(asyncio.to_thread(session.run))
         settings = asyncio.ensure_future(self._settings_loop(session))
         watchdog = None
@@ -296,7 +340,9 @@ class DjiOsmoCamera(Camera):
                 if watchdog is None:
                     watchdog = lib.FeedWatchdog(STALL, now, lib.start_wait(quiet))
                 step = watchdog.check(now, session.last_video, self._last_frame, self._video_grace,
-                                      session.frames.truncated if session.frames else 0)
+                                      session.frames.truncated if session.frames else 0,
+                                      session.damaged)
+                self._count_losses(session, now)
                 if step == "keyframe":
                     with contextlib.suppress(OSError):
                         session.request_keyframe()
@@ -311,20 +357,49 @@ class DjiOsmoCamera(Camera):
                 await asyncio.shield(task)
         return bool(session.last_video)
 
+    def _on_video(self, data: bytes, first_packet: float = 0.0, show: bool = True) -> None:
+        """One picture's video from the session's thread, on to the decoder."""
+        decoder, session = self._decoder, self._session
+        if decoder is not None and decoder.feed(data, first_packet, show) is False and session is not None:
+            session.picture_dropped()
+
+    def _count_losses(self, session, now: float) -> None:
+        """Pictures that lost packets, for the Picture losses row and (every LOSS_LOG s with any) the log."""
+        frames, seen = session.frames, self._losses
+        if frames is None:
+            return
+        seen.add(now, frames.truncated, session.socket_drops, getattr(self._decoder, "dropped", 0))
+        text = seen.text(now)
+        if text != self._losses_text:
+            self._losses_text = text
+            self.refresh_preview_extra()
+        if seen.to_log(now):
+            log.info("camera %s: %s; %d packets put back in order, receive buffer %d KB", self.id, text,
+                     session.reorder.saved, session.receive_buffer // 1024)
+
     # ----- the picture path -----------------------------------------------------
     def _make_decoder(self, lib):
         """The Pi 4's hardware where it is there (see hwdecode), else PyAV in software."""
         def software():
-            return lib.VideoDecoder(self._on_frame, self._decoder_stop)
+            decoder = lib.VideoDecoder(self._on_frame, self._decoder_stop)
+            decoder.on_held = self._on_held
+            return decoder
 
         encoder = hwdecode.hardware_encoder()
         if not encoder:
             self._set_picture_path(hwdecode.PATH_SOFTWARE)
             return software()
         self._set_picture_path(hwdecode.PATH_HARDWARE)
-        return hwdecode.HardwareDecoder(self._on_jpeg, software, self._decoder_stop, self._jpeg_settings,
-                                        encoder, request_keyframe=self._want_keyframe,
-                                        on_path=self._set_picture_path)
+        decoder = hwdecode.HardwareDecoder(self._on_jpeg, software, self._decoder_stop, self._jpeg_settings,
+                                           encoder, request_keyframe=self._want_keyframe,
+                                           on_path=self._set_picture_path)
+        decoder.on_held = self._on_held
+        return decoder
+
+    def _on_held(self) -> None:
+        """A picture smeared by a lost packet was left out: the last good one stays on screen. The camera
+        is still sending, so this counts as a picture for the watchdog."""
+        self._last_frame = time.monotonic()
 
     def _jpeg_settings(self) -> tuple[bool, int]:
         """(half size, JPEG quality) the preview quality asks for, as the software path makes them."""
@@ -359,6 +434,9 @@ class DjiOsmoCamera(Camera):
         if self._picture_path:
             self.state.extra.append(extra_setting(PICTURE_KEY, "Picture", PREVIEW_GROUP, "text",
                                                   value=self._picture_path, readonly=True))
+        if self._losses_text:
+            self.state.extra.append(extra_setting(LOSSES_KEY, "Picture losses", PREVIEW_GROUP, "text",
+                                                  value=self._losses_text, readonly=True))
         if notify:
             self.notify()
 

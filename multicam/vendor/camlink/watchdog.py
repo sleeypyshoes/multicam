@@ -43,10 +43,12 @@ class FeedWatchdog:
         self._truncated = 0
         self.keyframes = 0                 # keyframe requests made in this session
 
-    def check(self, now: float, last_packet: float, last_picture: float, grace: float, truncated: int) -> str | None:
+    def check(self, now: float, last_packet: float, last_picture: float, grace: float, truncated: int,
+              damaged: bool = False) -> str | None:
         """'keyframe', 'restart' or None. Times are time.monotonic() values (0 = never)."""
         incomplete = truncated > self._truncated
         self._truncated = truncated
+        incomplete = incomplete or damaged   # multicam-viewer: still smeared from a loss we couldn't ask about then
         if now < grace:
             return None
         if not last_packet:                # no video yet in this session

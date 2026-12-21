@@ -76,7 +76,7 @@ class FakeSession:
     def __init__(self, port, host, on_video, on_message, liveview, topics):
         self.host, self.on_video, self.on_message, self.liveview = host, on_video, on_message, liveview
         self.ready, self.stopped = threading.Event(), threading.Event()
-        self.last_video, self.frames = 0.0, None
+        self.last_video, self.frames, self.damaged = 0.0, None, False
 
     def push(self, cmd_set, cmd_id, payload, flags=0x00):
         self.on_message(Message(1, 2, 0, flags, cmd_set, cmd_id, payload))
