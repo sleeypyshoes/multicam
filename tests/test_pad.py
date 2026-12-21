@@ -14,7 +14,7 @@ def test_only_its_parent_can_drive_it():
 
 
 def test_it_says_when_it_is_ready_and_when_it_has_nowhere_to_go():
-    assert 'tell({ ready: true, version: 1 });' in PAD
+    assert 'tell({ ready: true, version: 1, captions: true, switcher: true });' in PAD
     assert 'tell({ edge: "up" });' in PAD
     assert 'if (!anyOpen()) { tell({ back: true }); return; }' in PAD
 

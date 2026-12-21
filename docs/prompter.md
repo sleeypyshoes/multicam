@@ -147,3 +147,42 @@ take started (or `"on"` when switching was turned on during a take).
 
 The switch log (Live > Switch log) lists every take with its cuts and marks, and downloads each
 as CSV or JSON.
+
+## Captions from the prompter
+
+Inside the PiPrompter's frame, multicam shows the prompter's live captions in a black bar under
+the pictures (two lines at most, the newest words at the bottom, cleared 6 seconds after the last
+message). The prompter posts them to the frame:
+
+```js
+frame.contentWindow.postMessage({type: "multicam-captions",
+  phrases: [{at: 12.4, end: 14.1, text: "Welcome back to the workshop."},
+            {at: 14.3, end: 16.0, text: "Today we are fitting the new bench vice"}]}, "*");
+```
+
+Newest last, a couple a second at most. Multicam shows the text of the last two phrases (`at` and
+`end` are not used). Messages are taken only from the parent window, and only from its origin
+(`location.ancestorOrigins`, else the referrer); they are ignored when multicam is the whole page.
+Monitoring tools has a Captions On button (only inside the frame) to hide them.
+
+The `ready` message multicam sends its parent now says what it can do, so the prompter knows it
+can stop drawing its own captions:
+
+```json
+{"type": "multicam-pad", "ready": true, "version": 1, "captions": true, "switcher": true}
+```
+
+## Controller buttons
+
+The PiPrompter keeps View, Menu, X while recording, and both stick presses for itself. Multicam
+uses:
+
+| Button | Multicam |
+|---|---|
+| A | press the highlighted button |
+| B | close the top layer (as Escape) |
+| D-pad, left stick | move the highlight |
+| Right stick up/down | scroll |
+| LB, RB | one camera's view: the camera before or after. Live switching on: cut |
+| X | mark, only while recording and only when multicam is the whole page |
+| Y, LT, RT | free (Y is meant for the exposure strip, not built yet) |

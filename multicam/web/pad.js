@@ -120,7 +120,7 @@
     if (e.data.action === "leave") { mark(null); return; }
     act(String(e.data.action || ""), Number(e.data.amount) || 0);
   });
-  tell({ ready: true, version: 1 });
+  tell({ ready: true, version: 1, captions: true, switcher: true });
 
   // A controller on this machine, when multicam is the whole page
   if (inFrame || !navigator.getGamepads) return;

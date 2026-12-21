@@ -21,6 +21,7 @@ const tools = {
   peaking: false, peakColour: "Red", peakLevel: "Medium",
   falseColour: false, histogram: false,
   guides: false, thirds: true, centre: false, safe: false, frame: "Off",
+  captions: true,   // the PiPrompter's live captions, when multicam is in its frame
   cams: {},   // camId -> { squeeze: 1, lut: "", lutOn: false }
 };
 try { Object.assign(tools, JSON.parse(localStorage.getItem("multicam.tools") || "{}")); } catch { /* start fresh */ }

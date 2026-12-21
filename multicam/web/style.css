@@ -477,6 +477,18 @@ html:-webkit-full-screen { background: var(--bg); }
 @media (max-width: 520px) { #app.live-on #recAllLabel { display: none; } }
 @media (max-width: 420px) { .tally-now { font-size: 14px; padding: 6px 8px; } .cut-pending { padding: 0 10px; font-size: 14px; } }
 
+/* Live captions from the PiPrompter: a bar under the pictures, two lines at most */
+:root { --capbar: 84px; }
+.captions { position: absolute; left: 0; right: 0; bottom: 0; height: var(--capbar); z-index: 6; display: flex;
+  align-items: center; justify-content: center; padding: 6px 18px; background: #000; color: #fff;
+  font-size: 26px; line-height: 1.25; font-weight: 600; text-align: center; overflow: hidden; }
+/* Newest words at the bottom: a third line pushes the oldest off the top */
+.captions span { max-width: 1100px; max-height: 2.5em; overflow: hidden; display: flex; flex-direction: column;
+  justify-content: flex-end; }
+#app.captions-on .grid, #app.captions-on .focus { bottom: var(--capbar); }
+#app.captions-on .toast { bottom: calc(var(--capbar) + 16px); }
+@media (max-width: 520px), (max-height: 500px) { :root { --capbar: 64px; } .captions { font-size: 19px; } }
+
 /* The switch log */
 .take { display: grid; grid-template-columns: 1fr auto; gap: 4px 8px; align-items: center; border-bottom: 1px solid var(--line);
   padding-bottom: 10px; }

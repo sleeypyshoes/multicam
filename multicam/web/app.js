@@ -793,6 +793,41 @@ function renderLog(takes, events) {
   $("#logRows").replaceChildren(...rows);
 }
 
+// ---------------------------------------------------------------- captions
+// Inside the PiPrompter, the prompter sends what its recogniser hears:
+// {type: "multicam-captions", phrases: [{at, end, text}]}, newest last. Only from the page that holds
+// multicam in its frame; ignored when multicam is the whole page.
+const CAPTION_HOLD_MS = 6000;   // the bar clears this long after the last phrase
+const captions = { text: "", at: 0, timer: null };
+
+function parentOrigin() {
+  try {
+    if (location.ancestorOrigins?.length) return location.ancestorOrigins[0];
+    return document.referrer ? new URL(document.referrer).origin : null;
+  } catch { return null; }
+}
+
+function captionMessage(e) {
+  if (!IN_FRAME || e.source !== window.parent || e.data?.type !== "multicam-captions") return false;
+  const origin = parentOrigin();
+  if (origin && e.origin !== origin) return false;
+  const phrases = Array.isArray(e.data.phrases) ? e.data.phrases : [];
+  const text = phrases.slice(-2).map((p) => String(p?.text ?? "").trim()).filter(Boolean).join(" ").slice(-300);
+  captions.text = text;
+  captions.at = Date.now();
+  clearTimeout(captions.timer);
+  captions.timer = setTimeout(() => { captions.text = ""; renderCaptions(); }, CAPTION_HOLD_MS);
+  renderCaptions();
+  return true;
+}
+
+function renderCaptions() {
+  const show = IN_FRAME && tools.captions && !!captions.text;
+  $("#captions").classList.toggle("hidden", !show);
+  $("#app").classList.toggle("captions-on", show);
+  setText($("#captions span"), show ? captions.text : "");
+}
+
 // ---------------------------------------------------------------- mark
 // "That went wrong". Inside the PiPrompter the prompter is told directly (it logs the mark as it does
 // its own X button), and multicam logs it too, marked "framed" so the prompter can skip that copy.
@@ -915,6 +950,8 @@ function renderTools() {
     optionRow("Frame", Object.keys(FRAME_SHAPES).map((v) =>
       [v, tools.frame === v, set(v === "Off" ? { frame: v } : { frame: v, guides: true })])),
   ];
+  if (IN_FRAME) rows.push(optionRow("Captions", [["On", tools.captions, () => { set({ captions: !tools.captions })(); renderCaptions(); }]],
+    "The PiPrompter's live captions, under the pictures"));
   const cam = state.cameras.find((c) => c.id === state.toolCam);
   if (cam) {
     const mine = camTools(cam.id);
@@ -1669,6 +1706,7 @@ async function init() {
     } catch (e) { toast(e.message, true); }
   };
   $("#markBtn").onclick = doMark;
+  window.addEventListener("message", captionMessage);
   $("#liveBtn").onclick = toggleLive;
   $("#countdownBtn").onclick = toggleCountdown;
   $("#livePending").onclick = () => cutTo({ step: 1 });   // asking again cancels
@@ -1731,7 +1769,9 @@ async function init() {
   });
   setInterval(() => { tickTimers(); markAllFrozen(); }, 500);
   setInterval(() => { if (state.switcher.pending) renderPending(); }, 200);
-  new ResizeObserver(redrawAll).observe($("#app"));
+  const resized = new ResizeObserver(redrawAll);
+  resized.observe($("#app"));
+  resized.observe($("#grid"));   // the live bar and captions change its size, not the window's
   $("#legend").append(...FALSE_BANDS.filter(([, , name]) => name).map(([, c, name]) => el("span", {},
     el("i", { style: `background:rgb(${c.map((v) => Math.round(v * 255)).join(",")})` }), name)));
   connectWs();
