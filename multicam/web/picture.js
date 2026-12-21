@@ -1,7 +1,7 @@
 // Live pictures and monitoring tools (zebra, peaking, false colour, LUTs, guides...).
 //
-// Each camera has one Player that reads its MJPEG stream and keeps the last
-// picture. Views (a <canvas> in a tile or the full view) are drawn from it, so
+// Each camera has one Player that receives its pictures over a WebSocket and keeps
+// the last one. Views (a <canvas> in a tile or the full view) are drawn from it, so
 // the last frame stays up when the camera drops out. The tools run on the GPU
 // (WebGL2). They measure the picture as the camera sends it, before any LUT.
 "use strict";
@@ -237,6 +237,30 @@ gpu.canvas.addEventListener("webglcontextrestored", () => { gpu.gl = null; redra
 // ---------------------------------------------------------------- players
 const players = new Map();   // camId -> Player
 
+// Pictures arrive over a WebSocket (/frames/<id>): one binary message each, a 4-byte sequence
+// number then the JPEG. (The page used to read the multipart /stream with fetch(), which Safari on
+// iPhone and iPad splits up itself, leaving every tile black.)
+const FRAMES_URL = `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/frames/`;
+
+// createImageBitmap is the fast way to decode. If a browser lacks it or keeps failing with it,
+// fall back to a plain image from an object URL (released as soon as it has loaded).
+let bitmapOk = typeof createImageBitmap === "function", bitmapFails = 0;
+function decodeJpeg(bytes) {
+  const blob = new Blob([bytes], { type: "image/jpeg" });
+  if (bitmapOk) {
+    return createImageBitmap(blob).then((bmp) => { bitmapFails = 0; return bmp; }, (err) => {
+      if (++bitmapFails >= 5) bitmapOk = false;
+      throw err;
+    });
+  }
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(blob), img = new Image();
+    img.onload = () => { URL.revokeObjectURL(url); img.close = () => {}; resolve(img); };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error("damaged picture")); };
+    img.src = url;
+  });
+}
+
 class Player {
   constructor(id) {
     this.id = id;
@@ -244,23 +268,32 @@ class Player {
     this.frameAt = 0;       // when the last *new* picture arrived
     this.times = [];        // arrival times of recent pictures, for the frame rate
     this.views = new Set();
-    this.abort = null;
+    this.wanted = false;    // on screen: should be playing (unless the page is hidden)
+    this.abort = null;      // set while connected or connecting
+    this.ws = null;
+    this.retry = null;
     this.seq = null;
     this.next = null;
     this.decoding = false;
     this.dirty = false;
   }
 
-  start() {
-    if (this.abort) return;
-    this.abort = new AbortController();
-    this.frameAt = performance.now();
-    this.run(this.abort.signal);
-  }
+  start() { this.wanted = true; this.sync(); }
+  stop() { this.wanted = false; this.sync(); }
 
-  stop() {
-    if (this.abort) this.abort.abort();
-    this.abort = null;
+  // Play only while wanted and the page can be seen: a hidden tab or a locked iPad uses nothing.
+  sync() {
+    const play = this.wanted && !document.hidden;
+    if (play && !this.abort) {
+      this.abort = new AbortController();
+      this.frameAt = performance.now();
+      this.connect(this.abort.signal);
+    } else if (!play && this.abort) {
+      this.abort.abort();
+      this.abort = null;
+      clearTimeout(this.retry);
+      if (this.ws) { this.ws.onclose = null; this.ws.close(); this.ws = null; }
+    }
   }
 
   fps() {
@@ -275,51 +308,26 @@ class Player {
     players.delete(this.id);
   }
 
-  async run(signal) {
-    while (!signal.aborted) {
-      this.seq = null;
-      try {
-        const res = await fetch(`/stream/${this.id}${streamLight ? "?q=light" : ""}`, { signal, cache: "no-store" });
-        if (res.status === 401) { location.href = "/login"; return; }
-        if (res.ok) await this.read(res.body.getReader(), signal);
-      } catch { /* the app restarted or the network blinked: try again */ }
-      if (!signal.aborted) await new Promise((r) => setTimeout(r, 500));
-    }
-  }
-
-  // Splits the stream into pictures using each part's Content-Length.
-  async read(reader, signal) {
-    const text = new TextDecoder("latin1");
-    let buf = new Uint8Array(0), chunks = [], waiting = 0, need = 1;
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done || signal.aborted) return;
-      chunks.push(value);
-      waiting += value.length;
-      if (buf.length + waiting < need) continue;
-      const joined = new Uint8Array(buf.length + waiting);
-      joined.set(buf);
-      let at = buf.length;
-      for (const c of chunks) { joined.set(c, at); at += c.length; }
-      buf = joined; chunks = []; waiting = 0;
-      for (;;) {
-        const head = text.decode(buf.subarray(0, 400));
-        const end = head.indexOf("\r\n\r\n");
-        if (end < 0) { need = buf.length + 1; break; }
-        const len = Number(/content-length: *(\d+)/i.exec(head)?.[1]);
-        if (!len) throw new Error("bad stream");
-        need = end + 4 + len + 2;
-        if (buf.length < need) break;
-        const seq = /x-seq: *(\d+)/i.exec(head)?.[1];
-        if (seq !== this.seq) {
-          this.seq = seq;
-          this.next = buf.slice(end + 4, end + 4 + len);
-          this.decode(signal);
-        }
-        buf = buf.subarray(need);
-        need = 1;
-      }
-    }
+  connect(signal) {
+    if (signal.aborted) return;
+    this.seq = null;
+    const ws = new WebSocket(FRAMES_URL + encodeURIComponent(this.id) + (streamLight ? "?q=light" : ""));
+    ws.binaryType = "arraybuffer";
+    this.ws = ws;
+    ws.onmessage = (e) => {
+      if (signal.aborted || !(e.data instanceof ArrayBuffer) || e.data.byteLength < 5) return;
+      const seq = new DataView(e.data).getUint32(0);
+      if (seq === this.seq) return;
+      this.seq = seq;
+      this.next = new Uint8Array(e.data, 4);   // newest wins: replaces any picture not yet decoded
+      this.decode(signal);
+    };
+    // The app restarted, the network blinked or the PIN changed (the main connection in app.js
+    // sends the page to the PIN screen): try again shortly.
+    ws.onclose = () => {
+      if (this.ws === ws) this.ws = null;
+      if (!signal.aborted) this.retry = setTimeout(() => this.connect(signal), 1000);
+    };
   }
 
   // Newest picture wins: anything that arrives while decoding replaces the one waiting.
@@ -330,7 +338,7 @@ class Player {
       const jpeg = this.next;
       this.next = null;
       try {
-        const bmp = await createImageBitmap(new Blob([jpeg], { type: "image/jpeg" }));
+        const bmp = await decodeJpeg(jpeg);
         if (signal.aborted) { bmp.close(); break; }
         if (this.bitmap) this.bitmap.close();
         this.bitmap = bmp;
@@ -352,6 +360,8 @@ class Player {
     });
   }
 }
+
+document.addEventListener("visibilitychange", () => { for (const p of players.values()) p.sync(); });
 
 function playerFor(id) {
   if (!players.has(id)) players.set(id, new Player(id));

@@ -189,3 +189,30 @@ def test_firewall_reading(monkeypatch):
     assert lanmod._read_firewall(8080)["state"] == "ask"
     out[("show", "currentprofile")] = "Public Profile Settings: \nState    ON\n"
     assert lanmod._read_firewall(8080)["state"] == "blocked"
+
+
+async def test_frames_over_websocket(aiohttp_client, tmp_path, as_phone):
+    """The viewer page gets its pictures over /frames/<id> (v0.9.2): Safari on iPad can't read the
+    multipart /stream with fetch(). Same PIN gate, same full/light choice, newest picture only."""
+    manager, lan = setup(tmp_path)
+    client = await aiohttp_client(make_app(manager, lan=lan))
+    assert (await client.get("/frames/s1")).status == 401
+    await client.post("/api/login", json={"pin": lan.pin})
+    assert (await client.get("/frames/nope")).status == 404
+
+    async def frames(path, n):
+        out = []
+        async with client.ws_connect(path) as ws:
+            while len(out) < n:
+                msg = await asyncio.wait_for(ws.receive(), 10)
+                assert msg.type.name == "BINARY"
+                out.append((int.from_bytes(msg.data[:4], "big"), msg.data[4:]))
+        return out
+
+    full = await frames("/frames/s1", 3)
+    seqs = [s for s, _ in full]
+    assert seqs == sorted(set(seqs)), "each picture once, in order"
+    assert all(j[:2] == b"\xff\xd8" for _, j in full)
+    assert jpeg_size(full[0][1]) == (960, 540)
+    light = await frames("/frames/s1?q=light", 2)
+    assert jpeg_size(light[0][1]) == (480, 270)

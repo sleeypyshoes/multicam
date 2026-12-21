@@ -177,7 +177,7 @@ class LanAccess:
         async def gate(request: web.Request, handler):
             if self.allowed(request) or request.path in OPEN_PATHS or request.path.startswith(OPEN_PREFIXES):
                 return await handler(request)
-            if request.path.startswith(("/api/", "/ws", "/stream/", "/snapshot/")):
+            if request.path.startswith(("/api/", "/ws", "/stream/", "/frames/", "/snapshot/")):
                 return web.json_response({"ok": False, "error": "Enter the PIN first", "pin": True}, status=401)
             raise web.HTTPFound("/login")
         return gate

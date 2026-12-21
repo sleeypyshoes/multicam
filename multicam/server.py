@@ -95,9 +95,58 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None) -> web.A
         return web.Response(text=html, content_type="text/html", headers={"Cache-Control": "no-cache"})
 
     # ----- live view -----------------------------------------------------------
+    def frame_source(cam, request: web.Request):
+        """The camera's pictures, or for ``?q=light`` (phones) a lighter copy made once for all of them.
+        Returns (FrameBuffer, feed to release when done or None)."""
+        if request.query.get("q") != "light":
+            return cam.frames, None
+        feed = light_feeds.get(cam.id)
+        if feed is None or feed.cam is not cam:
+            feed = light_feeds[cam.id] = LightFeed(cam)
+        feed.acquire()
+        return feed.frames, feed
+
+    @routes.get("/frames/{cam_id}")
+    async def frames_ws(request: web.Request):
+        """Live view over a WebSocket, used by the viewer page: one binary message per new picture,
+        a 4-byte big-endian sequence number then the JPEG. Each send waits for the last to go out and
+        then takes the newest picture, so a slow viewer gets fewer pictures, never a growing backlog.
+
+        The page used to read /stream (multipart MJPEG) with fetch(). Safari on iPhone and iPad splits
+        multipart/x-mixed-replace responses itself, so the page never saw the part headers it needs and
+        every tile stayed black. A WebSocket reaches the page as is in every browser."""
+        cam = cam_or_404(request)
+        ws = web.WebSocketResponse(heartbeat=20, max_msg_size=64 * 1024)
+        await ws.prepare(request)
+        source, feed = frame_source(cam, request)
+
+        async def drain_incoming():
+            async for _msg in ws:   # nothing is expected from the page; this notices it leaving
+                pass
+
+        reader = asyncio.create_task(drain_incoming())
+        seq = -1
+        try:
+            while not ws.closed and not reader.done():
+                new_seq, frame = await source.wait_next(seq, timeout=2)
+                if new_seq == seq:
+                    continue   # no new picture in 2 s
+                seq = new_seq   # (always: before the first picture this would otherwise spin)
+                if frame is None:
+                    continue
+                await ws.send_bytes((seq & 0xFFFFFFFF).to_bytes(4, "big") + frame)
+        except (ConnectionResetError, asyncio.CancelledError):
+            pass
+        finally:
+            reader.cancel()
+            if feed:
+                feed.release()
+        return ws
+
     @routes.get("/stream/{cam_id}")
     async def stream(request: web.Request):
-        """MJPEG stream (multipart/x-mixed-replace): works in a plain <img> tag."""
+        """MJPEG stream (multipart/x-mixed-replace): works in a plain <img> tag, and relay boxes are read
+        with it (cameras/relay.py)."""
         cam = cam_or_404(request)
         resp = web.StreamResponse(headers={
             "Content-Type": f"multipart/x-mixed-replace; boundary={BOUNDARY}",
@@ -106,13 +155,7 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None) -> web.A
         })
         await resp.prepare(request)
         seq = -1
-        source, feed = cam.frames, None
-        if request.query.get("q") == "light":   # phones: a lighter copy, made once for all of them
-            feed = light_feeds.get(cam.id)
-            if feed is None or feed.cam is not cam:
-                feed = light_feeds[cam.id] = LightFeed(cam)
-            feed.acquire()
-            source = feed.frames
+        source, feed = frame_source(cam, request)
         try:
             while True:
                 # With no new picture the last one is sent again (same X-Seq), so the
