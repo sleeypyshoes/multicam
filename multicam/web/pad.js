@@ -36,6 +36,20 @@
     cur.classList.add("pad-on");
     cur.scrollIntoView({ block: "nearest", inline: "nearest" });
   }
+  // Where the highlight starts in a layer: what the page itself focused (a pop-up focuses the
+  // current value), else the first camera on the grid, else the layer's first control
+  function first(scope, list) {
+    const focused = scope !== document.body && document.activeElement;
+    if (focused && list.includes(focused)) return focused;
+    return (scope === document.body && list.find((el) => el.classList.contains("tile"))) || list[0];
+  }
+  // After A or B the top layer may change (a pop-up opens or closes): highlight something in it
+  function settle(scope) {
+    setTimeout(() => {
+      const now = layer(), list = items(now);
+      if (now !== scope || !cur || !list.includes(cur)) mark(first(now, list));
+    }, 60);
+  }
   function centre(el) { const r = el.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; }
 
   // The nearest item that way: distance along the direction, plus twice the distance across it
@@ -61,7 +75,7 @@
     const scope = layer(), list = items(scope);
     if (!cur || !list.includes(cur)) {
       if (action === "b") { back(); return; }
-      mark(list[0]);
+      mark(first(scope, list));
       if (["up", "down", "left", "right"].includes(action)) return;
     }
     if (action === "scroll") { (scope === document.body ? document.scrollingElement : scope).scrollBy(0, amount || 0); return; }
@@ -78,10 +92,10 @@
     }
     if (action === "a" && cur) {
       if (/^(INPUT|TEXTAREA|SELECT)$/.test(cur.tagName)) cur.focus();
-      else cur.click();
+      else { cur.click(); settle(scope); }
       return;
     }
-    if (action === "b") back();
+    if (action === "b") { back(); settle(scope); }
     if (action === "lb" || action === "rb") {
       if (typeof state !== "undefined" && state.focusId && typeof stepFocus === "function") stepFocus(action === "rb" ? 1 : -1);
     }
@@ -94,7 +108,7 @@
   // From the page that holds multicam in a frame
   window.addEventListener("message", (e) => {
     if (e.source !== window.parent || !e.data || e.data.type !== "multicam-pad") return;
-    if (e.data.action === "enter") { const list = items(layer()); mark(cur && list.includes(cur) ? cur : list[0]); return; }
+    if (e.data.action === "enter") { const scope = layer(), list = items(scope); mark(cur && list.includes(cur) ? cur : first(scope, list)); return; }
     if (e.data.action === "leave") { mark(null); return; }
     act(String(e.data.action || ""), Number(e.data.amount) || 0);
   });
