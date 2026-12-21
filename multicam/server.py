@@ -266,7 +266,7 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None) -> web.A
         cam = cam_or_404(request)
         data = await body(request)
         try:
-            await cam.record(bool(data.get("on", not cam.state.recording)))
+            await manager.record_one(cam, bool(data.get("on", not cam.state.recording)))
         except CameraError as exc:
             return json_error(str(exc))
         return web.json_response({"ok": True, "camera": cam.to_dict()})

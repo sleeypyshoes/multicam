@@ -6,7 +6,9 @@ import asyncio
 import json
 import logging
 import tempfile
+import time
 import uuid
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
 
@@ -26,6 +28,11 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "update_repo": "sleeypyshoes/multicam",   # GitHub "owner/name" the app updates from ("" = off)
     "cameras": [],
 }
+
+
+def now_iso(ts: float | None = None) -> str:
+    """A time of day for the prompter and logs: local time with its UTC offset, to the millisecond."""
+    return datetime.fromtimestamp(time.time() if ts is None else ts).astimezone().isoformat(timespec="milliseconds")
 
 
 class CameraManager:
@@ -189,21 +196,52 @@ class CameraManager:
 
         Cameras take different times to react, so the slowest is sent the command
         first and the faster ones are held back by the difference (see
-        ``record_delays``).
+        ``record_delays``). When every camera has answered, a ``recording`` event
+        goes to every listener (see ``recording_event``).
         """
         cams = [c for c in self.cameras if c.state.connected]
         delays = record_delays(cams, recording)
         if any(delays):
             log.info("record %s: holding back %s", "start" if recording else "stop",
                      ", ".join(f"{c.id} {d * 1000:.0f} ms" for c, d in zip(cams, delays)))
+        asked = time.time()
+        confirmed: dict[str, float] = {}
 
         async def one(cam: Camera, delay: float) -> None:
             if delay > 0:
                 await asyncio.sleep(delay)
             await cam.record(recording)
+            confirmed[cam.id] = time.time()
 
         results = await asyncio.gather(*(one(c, d) for c, d in zip(cams, delays)), return_exceptions=True)
-        return {c.id: (str(r) if isinstance(r, Exception) else None) for c, r in zip(cams, results)}
+        errors = {c.id: (str(r) if isinstance(r, Exception) else None) for c, r in zip(cams, results)}
+        self._emit(self.recording_event(recording, asked, cams, confirmed, errors, "all"))
+        return errors
+
+    async def record_one(self, cam: Camera, recording: bool) -> None:
+        """One camera's REC button: as ``Camera.record``, then the same ``recording`` event."""
+        asked = time.time()
+        try:
+            await cam.record(recording)
+        except Exception as exc:
+            self._emit(self.recording_event(recording, asked, [cam], {}, {cam.id: str(exc)}, "camera"))
+            raise
+        self._emit(self.recording_event(recording, asked, [cam], {cam.id: time.time()}, {cam.id: None}, "camera"))
+
+    def recording_event(self, recording: bool, asked: float, cams: list[Camera], confirmed: dict[str, float],
+                        errors: dict[str, str | None], source: str) -> dict[str, Any]:
+        """``{type: "recording", state: "started" | "stopped", at, source, cameras: [...]}``, sent once the
+        cameras have answered. ``at`` is when the command was given; each camera's ``confirmed_at`` is when
+        it said it had started (or stopped), or null with ``ok: false`` and an ``error``."""
+        out = []
+        for c in cams:
+            entry: dict[str, Any] = {"id": c.id, "name": c.name, "ok": not errors.get(c.id),
+                                     "confirmed_at": now_iso(confirmed[c.id]) if c.id in confirmed else None}
+            if errors.get(c.id):
+                entry["error"] = errors[c.id]
+            out.append(entry)
+        return {"type": "recording", "state": "started" if recording else "stopped", "source": source,
+                "at": now_iso(asked), "ts": round(asked * 1000), "cameras": out}
 
     # ----- notifications ------------------------------------------------------
     def add_listener(self, fn: Callable[[dict[str, Any]], None]) -> None:
