@@ -22,6 +22,7 @@ from typing import Any
 
 from .base import KELVIN_KEY, SETTING_LABELS, Camera, CameraError, extra_setting, kelvin_note, snap_kelvin
 from .preview import jpeg_size
+from .runtime import bitrate_from_text, same_storage, storage_info
 
 log = logging.getLogger(__name__)
 
@@ -34,6 +35,15 @@ CONFIG_NAMES = {
 }
 BATTERY_NAMES = ("batterylevel",)
 MOVIE_NAMES = ("movie", "movierecord")
+# Movie recording setting, for the bitrate the card time is worked out at (not offered by the A7 III)
+MOVIE_FORMAT_NAMES = ("moviequality", "movieformat", "videoformat", "recordingformat", "moviesetting")
+SHOTS_NAMES = ("availableshots",)
+# Sony properties libgphoto2 has no name for. Logged when they change, to learn what they hold.
+SONY_PROBE = ("d22e", "d22f", "d230", "d232", "d21d")
+STORAGE_REFRESH = 30.0  # seconds between reads of the card's free space
+# libgphoto2 CameraStorageInformation.fields bits
+SI_MAXCAPACITY, SI_FREESPACEKBYTES, SI_FREESPACEIMAGES = 1 << 6, 1 << 7, 1 << 8
+SI_ST_REMOVABLE_RAM = 4
 CONFIG_REFRESH = 5.0  # seconds between re-reading settings changed on the camera body
 READBACK_WAIT = 4.0   # seconds to wait for the camera to report a changed value (the A7 III takes ~2 s for white balance)
 
@@ -175,6 +185,9 @@ class GPhoto2Camera(Camera):
         self._names: dict[str, str] = {}       # our key -> gphoto2 config name found on this camera
         self._raw: dict[str, list[str]] = {}   # our key -> raw choices, same order as state.options
         self._movie_name: str | None = None
+        self._bitrate: float | None = None   # Mbit/s of the movie setting, if the camera says
+        self._shots: int | None = None
+        self._probe: dict[str, str] = {}
         self._extra: dict[str, dict[str, Any]] = {}  # our key -> {"name", "labels", "raw", "type"}
         self.fps_limit = float(self.options.get("fps", 30))
         # What the box sends to monitors (size, frame rate, JPEG quality). Saved in settings_file if given.
@@ -243,6 +256,20 @@ class GPhoto2Camera(Camera):
         _, bw = self._find(config, BATTERY_NAMES)
         out["battery"] = parse_battery(bw.get_value()) if bw is not None else None
         out["movie"], _ = self._find(config, MOVIE_NAMES)
+        _, fw = self._find(config, MOVIE_FORMAT_NAMES)
+        out["bitrate"] = bitrate_from_text(fw.get_value()) if fw is not None else None
+        _, sw = self._find(config, SHOTS_NAMES)
+        out["shots"] = None
+        if sw is not None:
+            try:
+                out["shots"] = int(float(sw.get_value()))
+            except (TypeError, ValueError):
+                pass
+        out["probe"] = {}
+        for n in SONY_PROBE:
+            _, pw = self._find(config, (n,))
+            if pw is not None:
+                out["probe"][n] = str(pw.get_value())
         out["extra"], out["extra_map"] = self._read_extra(config)
         # The camera only accepts a colour temperature in its Kelvin white balance mode, so typing one
         # switches the mode first (see _set_extra) instead of leaving the setting locked.
@@ -253,6 +280,32 @@ class GPhoto2Camera(Camera):
             if out["settings"].get("white_balance") != "Kelvin" or float(kelvin["value"] or 0) <= 0:
                 kelvin["value"] = None   # not in use: the camera reports 0 or a stale number
         return out
+
+    def _read_storage(self) -> dict[str, Any] | None:
+        """Free space on the card from PTP GetStorageInfo, or None if the camera doesn't list its storage.
+
+        In PC Remote mode the A7 III lists no storage at all, so this gives None there.
+        """
+        try:
+            infos = self._cam.get_storageinfo()
+        except (AttributeError, self._gp.GPhoto2Error) as exc:
+            log.debug("storage info: %s", exc)
+            return None
+        free = total = shots = None
+        for si in infos or []:
+            fields = getattr(si, "fields", 0)
+            stype = getattr(si, "type", None)
+            if stype not in (None, 0, SI_ST_REMOVABLE_RAM):
+                continue        # the camera's own memory, not a card
+            if fields & SI_FREESPACEKBYTES:
+                free = (free or 0) + si.freekbytes * 1024
+            if fields & SI_MAXCAPACITY:
+                total = (total or 0) + si.capacitykbytes * 1024
+            if fields & SI_FREESPACEIMAGES:
+                shots = (shots or 0) + si.freeimages
+        if free is None:
+            return None
+        return {"free": free, "total": total, "shots": shots}
 
     def _choices(self, w) -> list[str]:
         try:
@@ -348,6 +401,27 @@ class GPhoto2Camera(Camera):
         self.state.options.update(cfg["options"])
         if cfg["battery"] is not None:
             self.state.battery = cfg["battery"]
+        self._bitrate = cfg.get("bitrate")
+        if cfg.get("shots") is not None:
+            self._shots = cfg["shots"]
+        probe = cfg.get("probe") or {}
+        if probe and probe != self._probe:
+            log.info("camera %s unnamed Sony values: %s", self.id,
+                     ", ".join(f"{k}={v}" for k, v in sorted(probe.items())))
+            self._probe = probe
+
+    def _apply_storage(self, card: dict[str, Any] | None) -> None:
+        if card is None:
+            new = storage_info(shots=self._shots) if self._shots is not None else \
+                storage_info(note="This camera doesn't report its card over USB")
+        else:
+            new = storage_info(free_bytes=card["free"], total_bytes=card["total"], bitrate_mbps=self._bitrate,
+                               shots=card["shots"] if card["shots"] is not None else self._shots)
+        if not same_storage(new, self.state.storage):
+            if new != self.state.storage:
+                log.info("camera %s card: %s", self.id, new)
+            self.state.storage = new
+            self.notify()
 
     async def _run(self) -> None:
         self.state.note = "Looking for the camera on USB…"
@@ -359,7 +433,8 @@ class GPhoto2Camera(Camera):
             self.state.connecting = False
             self.state.note = None
             self.notify()
-            last_cfg = time.monotonic()
+            self._apply_storage(await self._call(self._read_storage))
+            last_cfg = last_storage = time.monotonic()
             failures = 0
             while True:
                 t0 = time.monotonic()
@@ -383,6 +458,9 @@ class GPhoto2Camera(Camera):
                         self.notify()
                     except self._gp.GPhoto2Error as exc:
                         log.info("config refresh failed: %s", exc)
+                if t0 - last_storage > STORAGE_REFRESH:
+                    last_storage = t0
+                    self._apply_storage(await self._call(self._read_storage))
                 await asyncio.sleep(max(0.0, min_interval - (time.monotonic() - t0)))
         finally:
             await self._call(self._close)

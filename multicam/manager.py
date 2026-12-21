@@ -17,6 +17,7 @@ from .cameras import preview as pv
 log = logging.getLogger(__name__)
 
 MAX_CAMERAS = 4
+TICK_SECONDS = 20   # how often time-based readouts (battery time left) are checked for a change
 
 DEFAULT_CONFIG: dict[str, Any] = {
     "layout": "auto",  # auto | 1 | 2 | 4
@@ -34,6 +35,8 @@ class CameraManager:
         self.cameras: list[Camera] = []
         self.updater = None   # multicam.updater.Updater on the desktop app, if updates are on
         self._listeners: list[Callable[[dict[str, Any]], None]] = []
+        self._ticker: asyncio.Task | None = None
+        self._shown_battery: dict[str, Any] = {}
         # .cube files live next to the config. A demo saves nothing permanently.
         self.lut_dir = (config_path.parent / "luts" if config_path
                         else Path(tempfile.gettempdir()) / "multicam-demo-luts")
@@ -77,8 +80,26 @@ class CameraManager:
     def start(self) -> None:
         for c in self.cameras:
             c.start()
+        if self._ticker is None or self._ticker.done():
+            self._ticker = asyncio.create_task(self._tick(), name="camera-ticker")
+
+    async def _tick(self) -> None:
+        """The battery estimate changes with time alone, so send it again when what it shows has moved."""
+        while True:
+            await asyncio.sleep(TICK_SECONDS)
+            for cam in list(self.cameras):
+                try:
+                    shown = cam.battery_time()
+                except Exception:  # noqa: BLE001
+                    continue
+                if shown != self._shown_battery.get(cam.id):
+                    self._shown_battery[cam.id] = shown
+                    self._on_camera_change(cam)
 
     async def stop(self) -> None:
+        if self._ticker is not None:
+            self._ticker.cancel()
+            self._ticker = None
         await asyncio.gather(*(c.stop() for c in self.cameras), return_exceptions=True)
 
     # ----- camera list editing ----------------------------------------------

@@ -35,6 +35,7 @@ from typing import Any
 
 from .base import KELVIN_KEY, Camera, CameraError, extra_setting, kelvin_note, snap_kelvin
 from .preview import JPEG
+from .runtime import same_storage, storage_info
 
 log = logging.getLogger(__name__)
 
@@ -80,6 +81,26 @@ async def discover(seconds: float = 6.0) -> list[dict[str, Any]]:
     return [{"name": c["name"] or c["model"], "address": c["address"], "model": c["model"],
              "note": c["unsupported"] or ("asleep" if c["power"] == "asleep" else "")}
             for c in sorted(found.values(), key=lambda c: -c["rssi"])]
+
+
+def card_from_status(status: dict[str, Any]) -> dict[str, Any]:
+    """The microSD card from the 02/80 status push: the camera's own seconds of video left, and free MB.
+
+    In photo mode the seconds can read 0 with space free; then the minutes are worked out from the space.
+    """
+    total, free, secs = status.get("total_mb") or 0, status.get("free_mb") or 0, status.get("time_left") or 0
+    if total <= 0:
+        return storage_info(status="No card")
+    return storage_info(seconds=secs if secs > 0 or free < 50 else None, free_bytes=free * 1_000_000,
+                        total_bytes=total * 1_000_000, shots=status.get("shots_left"))
+
+
+def battery_charging(battery: dict[str, Any]) -> bool | None:
+    """0D/02 battery push: the current is negative on battery, positive while charging."""
+    current = battery.get("current")
+    if current is None:
+        return None
+    return current > 50
 
 
 class DjiOsmoCamera(Camera):
@@ -318,10 +339,17 @@ class DjiOsmoCamera(Camera):
                 recording = status["record_state"] in (1, 2)   # starting or recording
                 if recording != self.state.recording:
                     self._loop.call_soon_threadsafe(self._set, "recording", recording)
+                card = card_from_status(status)
+                if not same_storage(card, self.state.storage):
+                    self._loop.call_soon_threadsafe(self._set, "storage", card)
         elif m.command == (0x0D, 0x02):
             battery = osmo.parse_battery(m.payload)
             if battery and battery["percent"] != self.state.battery and 0 <= battery["percent"] <= 100:
                 self._loop.call_soon_threadsafe(self._set, "battery", battery["percent"])
+            if battery:
+                charging = battery_charging(battery)
+                if charging != self.state.charging:
+                    self._loop.call_soon_threadsafe(self._set, "charging", charging)
         elif m.command == (0x00, 0x99):
             topic = osmo.parse_topic(m.payload)
             if topic and topic[0] == "cam_expo_param":

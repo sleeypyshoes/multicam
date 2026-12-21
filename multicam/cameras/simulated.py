@@ -15,6 +15,11 @@ import time
 from PIL import Image, ImageDraw, ImageEnhance, ImageFont
 
 from .base import Camera, CameraError
+from .runtime import storage_info
+
+SIM_CARD_GB = 64
+SIM_CARD_FREE_GB = (48, 21, 6, 1.5)   # by camera index: 64 min, 28 min, 8 min (amber), 2 min (red)
+SIM_BITRATE = 100                     # Mbit/s
 
 ISO_VALUES = ["AUTO", "100", "200", "400", "800", "1600", "3200", "6400", "12800"]
 SHUTTER_VALUES = ["1/25", "1/30", "1/50", "1/60", "1/100", "1/125", "1/250", "1/500", "1/1000"]
@@ -162,6 +167,10 @@ class SimulatedCamera(Camera):
         self.state.model = "Simulated"
         self.state.width, self.state.height = self.width, self.height
         self.state.battery = 100 - self.index * 17
+        # A card per camera that shows each warning level: plenty, plenty, low (amber), nearly full (red)
+        self._card_free = float(self.options.get("card_free_gb", SIM_CARD_FREE_GB[self.index % 4])) * 1e9
+        self._card_seen = time.monotonic()
+        self._update_card()
         self.notify()
         start = time.monotonic()
         last_notify = 0.0
@@ -178,6 +187,7 @@ class SimulatedCamera(Camera):
             if t - last_notify > 10:  # slow battery drain + fps refresh
                 last_notify = t
                 self.state.battery = max(5, (self.state.battery or 100) - 1)
+                self._update_card()
                 self.notify()
             await asyncio.sleep(max(0.0, interval - (time.monotonic() - start - t)))
 
@@ -193,9 +203,19 @@ class SimulatedCamera(Camera):
         self._bg = None
         self.notify()
 
+    def _update_card(self) -> None:
+        """The pretend card fills at SIM_BITRATE while recording."""
+        now = time.monotonic()
+        if self.state.recording:
+            self._card_free = max(0.0, self._card_free - (now - self._card_seen) * SIM_BITRATE * 1e6 / 8)
+        self._card_seen = now
+        self.state.storage = storage_info(free_bytes=self._card_free, total_bytes=SIM_CARD_GB * 1e9,
+                                          bitrate_mbps=SIM_BITRATE)
+
     async def set_recording(self, recording: bool) -> None:
         if not self.state.connected:
             raise CameraError("Camera not connected")
         await asyncio.sleep(0.1)
+        self._update_card()
         self.state.recording = recording
         self.notify()

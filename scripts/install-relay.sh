@@ -20,6 +20,8 @@ python3 -m venv --system-site-packages "$APP_DIR/.venv"
 # Zero W it compiles from source, which can take 15-20 minutes.
 "$APP_DIR/.venv/bin/pip" install --no-deps -e "$APP_DIR"
 "$APP_DIR/.venv/bin/pip" install "gphoto2>=2.5"
+# smbus2 reads a UPS HAT's power monitor (INA219) if one is fitted. The box works without it.
+"$APP_DIR/.venv/bin/pip" install "smbus2>=0.4" || echo "smbus2 not installed: UPS HAT battery readings will use the built-in reader"
 
 echo "==> Naming this box $BOX_NAME (reachable as $BOX_NAME.local)"
 if [ "$(hostname)" != "$BOX_NAME" ]; then

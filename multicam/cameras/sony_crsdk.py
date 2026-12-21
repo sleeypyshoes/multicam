@@ -41,6 +41,7 @@ from pathlib import Path
 from typing import Any
 
 from .base import Camera, CameraError
+from .runtime import same_storage, storage_info
 
 log = logging.getLogger(__name__)
 
@@ -105,6 +106,42 @@ FORMATTERS = {
     "aperture": format_aperture,
     "white_balance": format_wb,
 }
+
+UNTAKEN32 = 0xFFFFFFFF          # the SDK's "no value" for 32-bit readings
+UNTAKEN16 = 0xFFFF
+SLOT_PROBLEMS = {1: "No card", 2: "Card error", 3: "Card locked", 4: "Card needs repair", 5: "Reading card…",
+                 6: "Card locked", 7: "Card needs formatting", 8: "Card is read-only"}
+BATTERY_UNIT_MINUTES = 1        # CrBatteryRemainDisplayUnit_minute: BatteryRemain is in minutes
+USB_POWER = 0x00010000          # CrBatteryLevel_*_PowerSupply: running on USB power
+POWER_SOURCE_BATTERY = 2        # CrPowerSource_Battery (1 = DC, 3 = PoE)
+
+
+def _val(props: dict[str, Any], key: str) -> int | None:
+    p = props.get(key)
+    if not p or p.get("value") is None:
+        return None
+    try:
+        return int(p["value"])
+    except (TypeError, ValueError):
+        return None
+
+
+def card_from_props(props: dict[str, Any]) -> dict[str, Any] | None:
+    """Slot 1 (else slot 2) from MediaSLOTn_Status / _RemainingTime (seconds) / _RemainingNumber."""
+    for slot in ("slot1", "slot2"):
+        status = _val(props, f"{slot}_status")
+        secs = _val(props, f"{slot}_time")
+        shots = _val(props, f"{slot}_shots")
+        if status is None and secs is None:
+            continue
+        if status not in (None, 0, UNTAKEN16):
+            if slot == "slot1" and _val(props, "slot2_status") == 0:
+                continue                       # slot 1 empty, slot 2 has a card
+            return storage_info(status=SLOT_PROBLEMS.get(status, "Card problem"), slot=f"Slot {slot[-1]}")
+        return storage_info(seconds=secs if secs is not None and secs != UNTAKEN32 else None,
+                            shots=shots if shots is not None and shots != UNTAKEN32 else None,
+                            slot=f"Slot {slot[-1]}")
+    return None
 
 
 def read_messages(buf: bytearray) -> list[tuple[str, bytes]]:
@@ -310,9 +347,25 @@ class SonyCrSdkCamera(Camera):
                 raw = [int(v) for v in p["values"]]
                 self._raw_options[key] = raw
                 self.state.options[key] = [fmt(v) for v in raw]
+        minutes_unit = _val(props, "battery_unit") == BATTERY_UNIT_MINUTES
         if "battery" in props and props["battery"].get("value") is not None:
             b = int(props["battery"]["value"])
-            self.state.battery = b if 0 <= b <= 100 else None
+            if minutes_unit:     # some bodies are set to show minutes instead of percent
+                self.state.battery_minutes = b if b != UNTAKEN16 else None
+            else:
+                self.state.battery = b if 0 <= b <= 100 else None
+        mins = _val(props, "battery_minutes")
+        if mins is not None and not minutes_unit:
+            self.state.battery_minutes = mins if mins != UNTAKEN32 else None
+        level, source = _val(props, "battery_level"), _val(props, "power_source")
+        if level is not None and level < 0xFFFFFFF0:
+            self.state.charging = bool(level & USB_POWER)
+        elif source is not None:
+            self.state.charging = source != POWER_SOURCE_BATTERY
+        if any(k.startswith("slot") for k in props):
+            card = card_from_props(props)
+            if not same_storage(card, self.state.storage):
+                self.state.storage = card
         if "recording" in props:
             self.state.recording = int(props["recording"].get("value", 0)) == 1
         if "width" in props:

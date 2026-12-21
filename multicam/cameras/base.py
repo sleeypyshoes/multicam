@@ -15,6 +15,8 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
+from .runtime import BatteryEstimator
+
 log = logging.getLogger(__name__)
 
 FIRST_RETRY = 0.2  # seconds before reconnecting after a working link drops
@@ -85,6 +87,14 @@ class CameraState:
     model: str | None = None
     recording: bool = False
     battery: int | None = None  # percent, None if unknown
+    # Minutes of battery left as the camera itself reports them (most don't: see Camera.battery_time)
+    battery_minutes: int | None = None
+    # True while the camera says it is charging or on external power, None if it doesn't say
+    charging: bool | None = None
+    # The memory card: see runtime.storage_info. None if the camera doesn't say.
+    storage: dict[str, Any] | None = None
+    # The relay box's own power (relay boxes only): see boxpower.BoxPower.read
+    box_power: dict[str, Any] | None = None
     # Current value of each setting, as a display string, e.g. {"iso": "800"}
     settings: dict[str, str] = field(default_factory=dict)
     # Allowed values for each setting, e.g. {"iso": ["AUTO", "100", ...]}
@@ -111,6 +121,10 @@ class CameraState:
             "model": self.model,
             "recording": self.recording,
             "battery": self.battery,
+            "battery_minutes": self.battery_minutes,
+            "charging": self.charging,
+            "storage": dict(self.storage) if self.storage else None,
+            "box_power": self.box_power,
             "settings": dict(self.settings),
             "options": {k: list(v) for k, v in self.options.items()},
             "fps": round(self.fps, 1),
@@ -208,6 +222,29 @@ class Camera:
         self.record_times: dict[bool, list[float]] = {True: [], False: []}
         # Called when the driver changes its own options (e.g. the preview quality), to save them
         self.on_options_changed: Callable[[], None] | None = None
+        self.battery_est = BatteryEstimator()
+
+    # ----- battery and card ---------------------------------------------------
+    def sample_battery(self, now: float | None = None) -> None:
+        """Feed the battery estimate. Called on every state change, so drivers needn't."""
+        if self.state.connected and self.state.battery is not None:
+            self.battery_est.add(time.monotonic() if now is None else now, self.state.battery,
+                                 self.state.charging)
+
+    def battery_time(self, now: float | None = None) -> dict[str, Any] | None:
+        """{"minutes", "state"} for the screen: the camera's own minutes if it gives them, else the estimate.
+
+        state: "native" (the camera's figure), "estimate", "estimating", "steady" (not falling) or "charging".
+        """
+        s = self.state
+        if not s.connected or (s.battery is None and s.battery_minutes is None):
+            return None
+        if s.battery_minutes is not None and s.battery_minutes >= 0:
+            return {"minutes": int(s.battery_minutes), "state": "native"}
+        est = self.battery_est.estimate(time.monotonic() if now is None else now)
+        if est["minutes"] is not None:
+            est["minutes"] = int(round(est["minutes"]))
+        return est
 
     # ----- preview quality ---------------------------------------------------
     def enable_preview(self, saves: str, default: str = "Full", throttle: bool = True,
@@ -354,6 +391,7 @@ class Camera:
         self._listeners.append(fn)
 
     def notify(self) -> None:
+        self.sample_battery()
         for fn in list(self._listeners):
             try:
                 fn(self)
@@ -370,7 +408,7 @@ class Camera:
             "driver": self.driver,
             "driver_label": self.driver_label,
             "options": {k: v for k, v in self.options.items() if k not in ("password",)},
-            "state": self.state.to_dict(),
+            "state": {**self.state.to_dict(), "battery_time": self.battery_time()},
         }
 
 

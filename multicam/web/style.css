@@ -93,6 +93,19 @@ canvas { display: block; }
 .badge.rec { background: var(--rec); }
 .badge.rec .dot { background: #fff; width: 10px; height: 10px; }
 .badge.batt.low { background: var(--warn); color: #000; }
+.badge.card .icon { width: 1em; height: 1em; }
+.badge.card.low { background: var(--warn); color: #000; }
+.badge.card.critical, .badge.power { background: var(--rec); color: #fff; }
+.top-right { flex-wrap: wrap; justify-content: flex-end; max-width: 64%; }
+/* Small tiles (2x2 on a phone): smaller badges so name, REC, card and battery still fit. */
+@container (max-width: 380px) {
+  .badge { font-size: 13px; padding: 4px 7px; gap: 5px; }
+  .top-left, .top-right { top: 6px; gap: 4px; }
+  .top-left { left: 6px; max-width: 44%; } .top-right { right: 6px; max-width: 54%; }
+}
+.meta-line { display: block; color: var(--muted); font-size: 13px; }
+.meta-line.warn { color: var(--warn); font-weight: 600; }
+.meta-line.bad { color: #ff6b63; font-weight: 600; }
 /* Readouts sit on solid black under the picture, so a bright scene can't wash them out. */
 .bottom { display: flex; justify-content: space-between; gap: 12px; background: #000; padding: 6px 16px 9px;
   font-size: clamp(18px, 4.2cqw, 34px); line-height: 1.2; font-weight: 600; font-variant-numeric: tabular-nums; }

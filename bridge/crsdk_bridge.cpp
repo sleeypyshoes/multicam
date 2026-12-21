@@ -137,6 +137,17 @@ static const PropMap PROPS[] = {
     {"white_balance", CrDevicePropertyCode::CrDeviceProperty_WhiteBalance},
     {"battery", CrDevicePropertyCode::CrDeviceProperty_BatteryRemain},
     {"recording", CrDevicePropertyCode::CrDeviceProperty_RecordingState},
+    // Read only: battery and memory card, for the time-left readouts
+    {"battery_level", CrDevicePropertyCode::CrDeviceProperty_BatteryLevel},
+    {"battery_unit", CrDevicePropertyCode::CrDeviceProperty_BatteryRemainDisplayUnit},
+    {"battery_minutes", CrDevicePropertyCode::CrDeviceProperty_BatteryRemainingInMinutes},
+    {"power_source", CrDevicePropertyCode::CrDeviceProperty_PowerSource},
+    {"slot1_status", CrDevicePropertyCode::CrDeviceProperty_MediaSLOT1_Status},
+    {"slot1_time", CrDevicePropertyCode::CrDeviceProperty_MediaSLOT1_RemainingTime},
+    {"slot1_shots", CrDevicePropertyCode::CrDeviceProperty_MediaSLOT1_RemainingNumber},
+    {"slot2_status", CrDevicePropertyCode::CrDeviceProperty_MediaSLOT2_Status},
+    {"slot2_time", CrDevicePropertyCode::CrDeviceProperty_MediaSLOT2_RemainingTime},
+    {"slot2_shots", CrDevicePropertyCode::CrDeviceProperty_MediaSLOT2_RemainingNumber},
 };
 
 static long long read_raw(const CrInt8u* p, CrDataType type, size_t idx) {

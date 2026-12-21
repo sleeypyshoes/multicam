@@ -79,6 +79,28 @@ records as normal. The choice is saved in `~/.config/multicam-relay/settings.jso
 The monitor shows each box's version under the camera's name, in amber if it
 differs from the monitor's own version (update the box to match).
 
+## Box power
+
+The box reports its own power on its camera's tile and in its page:
+
+- **Every Pi**: the firmware's under-voltage flags (`vcgencmd get_throttled`). A battery HAT
+  without a fuel gauge (for example Waveshare's Li-ion Battery HAT) gives no other sign of a
+  flat battery, so the tile shows **Low power** while the supply dips too low, and for a
+  minute after. The single-camera view also says if it dipped earlier since the box started.
+- **A UPS HAT with an INA219 power monitor** (for example Waveshare UPS HAT (C), at I2C
+  address 0x43): battery %, time left and charging. Turn on I2C (`sudo raspi-config` >
+  Interface Options > I2C). The box looks at addresses 0x40-0x45. For a battery that isn't
+  1000 mAh, or a HAT with a 0.01 ohm shunt (UPS HAT (A)/(B)), add `--ups-mah 2000` or
+  `--ups-shunt 0.01` to the service's `ExecStart` line.
+
+## Battery and card time left
+
+Each tile shows the camera's battery with an estimated time left (worked out from how fast
+the percentage fell over the last 15 minutes; it says "estimating" for the first few
+minutes) and how much recording time is left on the card. The card turns amber under
+10 minutes and red under 3. If a camera only reports free space, the minutes are worked out
+at its recording bitrate, or at 100 Mbit/s (marked with ≈) when it doesn't say.
+
 ## Troubleshooting
 
 ```bash
@@ -96,5 +118,4 @@ gphoto2 --capture-preview           # can it grab a live view frame?
 
 ## Not done yet
 
-- Battery level of the relay box itself (depends on the UPS HAT model).
 - Lower-bandwidth stream options for very busy networks.

@@ -25,6 +25,22 @@ from . import __version__, selfupdate
 
 APP_DIR = Path(__file__).resolve().parent.parent
 TRIAL_OK_AFTER = 30   # seconds a new version must run before it's kept
+POWER_EVERY = 5.0     # seconds between reads of the box's own power
+
+
+async def watch_power(manager, power) -> None:
+    """Put the box's own power on its camera, for the monitor and this box's page (see boxpower.py)."""
+    while True:
+        try:
+            info = await asyncio.to_thread(power.read)
+        except Exception:  # noqa: BLE001 - power readings are a nice-to-have
+            logging.getLogger(__name__).exception("box power read failed")
+            info = None
+        for cam in manager.cameras:
+            if cam.state.box_power != info:
+                cam.state.box_power = info
+                cam.notify()
+        await asyncio.sleep(POWER_EVERY)
 
 
 def main() -> None:
@@ -45,6 +61,10 @@ def main() -> None:
     ap.add_argument("--simulate", action="store_true", help="use a test pattern instead of a USB camera")
     ap.add_argument("--settings", default=None,
                     help="where this box keeps its settings (default ~/.config/multicam-relay/settings.json)")
+    ap.add_argument("--ups-mah", type=float, default=None,
+                    help="capacity of the box's battery in mAh, for its time left (default 1000, Waveshare UPS HAT (C))")
+    ap.add_argument("--ups-shunt", type=float, default=None,
+                    help="the INA219 power monitor's shunt resistor in ohms (default 0.1; UPS HAT (A)/(B): 0.01)")
     ap.add_argument("-v", "--verbose", action="store_true")
     args = ap.parse_args()
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
@@ -64,11 +84,16 @@ def main() -> None:
 
     app = make_app(manager, box={"app_dir": str(APP_DIR), "state_file": state_file})
 
+    from .boxpower import DEFAULT_CAPACITY_MAH, DEFAULT_SHUNT_OHMS, BoxPower
+
+    power = BoxPower(capacity_mah=args.ups_mah or DEFAULT_CAPACITY_MAH, shunt_ohms=args.ups_shunt or DEFAULT_SHUNT_OHMS)
+
     async def keep_after_a_while(_app):
         async def later():
             await asyncio.sleep(TRIAL_OK_AFTER)
             selfupdate.box_trial_ok(state_file)
         _app["trial"] = asyncio.create_task(later())
+        _app["power"] = asyncio.create_task(watch_power(manager, power))
 
     app.on_startup.append(keep_after_a_while)
     print(f"Relay box '{name}' (v{__version__}) serving on http://{args.host}:{args.port}/")

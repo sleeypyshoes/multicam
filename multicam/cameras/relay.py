@@ -85,6 +85,12 @@ class RelayCamera(Camera):
         self.base = ""
         # The box's app version: "" for a box from before v0.7.2 (which doesn't say), None until reached
         self.box_version: str | None = None
+        self._remote_battery_time: dict[str, Any] | None = None
+
+    def battery_time(self, now: float | None = None) -> dict[str, Any] | None:
+        if self.state.connected and self._remote_battery_time is not None:
+            return dict(self._remote_battery_time)
+        return super().battery_time(now)
 
     async def _post(self, path: str, body: dict) -> dict:
         if not self._session or not self._remote_id:
@@ -107,6 +113,12 @@ class RelayCamera(Camera):
         self.state.options = {k: list(v) for k, v in (s.get("options") or {}).items()}
         self.state.extra = [dict(e) for e in (s.get("extra") or [])]
         self.state.battery = s.get("battery")
+        self.state.battery_minutes = s.get("battery_minutes")
+        self.state.charging = s.get("charging")
+        self.state.storage = s.get("storage")
+        self.state.box_power = s.get("box_power")
+        # The box has watched the battery longer than this monitor may have: use its estimate (v0.9.5+)
+        self._remote_battery_time = s.get("battery_time") if "battery_time" in s else None
         self.state.recording = bool(s.get("recording"))
         self.state.width, self.state.height = s.get("width"), s.get("height")
         self.state.box_version = self.box_version

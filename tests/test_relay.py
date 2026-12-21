@@ -441,3 +441,32 @@ async def test_relay_kelvin_and_note(monkeypatch, unused_tcp_port):
     finally:
         await cam.stop()
         await runner.cleanup()
+
+
+async def test_gphoto2_card_space(monkeypatch):
+    """Free space from PTP storage info, turned into minutes at the default 100 Mbit/s (the A7 III
+    doesn't say its bitrate). A camera that lists no storage (A7 III in PC Remote) shows nothing."""
+    install_fake_gphoto2(monkeypatch)
+    info = types.SimpleNamespace(fields=(1 << 6) | (1 << 7) | (1 << 8), type=4,
+                                 freekbytes=int(45e9 / 1024), capacitykbytes=int(64e9 / 1024), freeimages=2100)
+    monkeypatch.setattr(FakeCamera, "get_storageinfo", lambda self: [info], raising=False)
+    cam = GPhoto2Camera("usb", "A7 III", {"fps": 20})
+    cam.start()
+    try:
+        await wait_for(lambda: cam.state.connected and cam.state.storage)
+        c = cam.state.storage
+        assert c["approx"] and c["bitrate_mbps"] == 100 and c["free_gb"] == 45.0 and c["total_gb"] == 64.0
+        assert c["minutes"] == 60.0 and c["shots"] == 2100
+    finally:
+        await cam.stop()
+
+    install_fake_gphoto2(monkeypatch)
+    monkeypatch.setattr(FakeCamera, "get_storageinfo", lambda self: [], raising=False)
+    cam = GPhoto2Camera("usb", "A7 III", {"fps": 20})
+    cam.start()
+    try:
+        await wait_for(lambda: cam.state.connected and cam.state.storage)
+        assert cam.state.storage["minutes"] is None and cam.state.storage["level"] is None
+        assert "USB" in cam.state.storage["note"]
+    finally:
+        await cam.stop()

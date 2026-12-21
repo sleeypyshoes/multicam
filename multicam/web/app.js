@@ -219,6 +219,87 @@ function gridCount() {
   return 4;
 }
 
+// ---------------------------------------------------------------- battery, card, box power
+// "45m", "1h 12m": short enough for a tile.
+function fmtMinutes(m) {
+  if (m == null) return "";
+  m = Math.max(0, Math.floor(m));
+  if (m < 60) return `${m}m`;
+  if (m >= 100 * 60) return "99h+";
+  return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, "0")}m`;
+}
+
+// The battery badge on a tile: "82% · 45m", with a bolt while charging.
+function batteryShort(s) {
+  const bt = s.battery_time;
+  const pct = s.battery != null ? `${s.battery}%` : "";
+  if (bt?.state === "charging") return `⚡ ${pct}`.trim();
+  if (bt?.minutes != null) return pct ? `${pct} · ${fmtMinutes(bt.minutes)}` : fmtMinutes(bt.minutes);
+  return pct;
+}
+
+// The single-camera view: "Battery 82% · about 45 min left".
+function batteryLong(s) {
+  const bt = s.battery_time;
+  if (s.battery == null && bt?.minutes == null) return null;
+  const pct = s.battery != null ? `Battery ${s.battery}%` : "Battery";
+  if (!s.connected || !bt) return pct;
+  const more = {
+    charging: "charging / on power",
+    estimating: "estimating time left…",
+    steady: "not draining, time left —",
+  }[bt.state];
+  if (more) return `${pct} · ${more}`;
+  const exact = bt.state === "native";
+  return `${pct} · ${exact ? "" : "about "}${fmtMinutes(bt.minutes)} left`;
+}
+
+const batteryLow = (s) => (s.battery != null && s.battery <= 20) ||
+  (s.battery_time?.minutes != null && s.battery_time.minutes < 15 && s.battery_time.state !== "charging");
+
+// The card badge on a tile: "1h 12m", "≈38m", or a problem such as "No card".
+function cardShort(s) {
+  const c = s.storage;
+  if (!c) return null;
+  if (c.status) return c.status;
+  if (c.minutes != null) return `${c.approx ? "≈" : ""}${fmtMinutes(c.minutes)}`;
+  if (c.free_gb != null) return `${c.free_gb} GB`;
+  if (c.shots != null) return `${c.shots} shots`;
+  return null;
+}
+
+function cardLong(s) {
+  const c = s.storage;
+  if (!c) return null;
+  const slot = c.slot ? ` (${c.slot})` : "";
+  if (c.status) return `Card${slot}: ${c.status}`;
+  if (c.note && c.minutes == null && c.free_gb == null && c.shots == null) return `Card time: ${c.note.charAt(0).toLowerCase()}${c.note.slice(1)}`;
+  const parts = [];
+  if (c.minutes != null) parts.push(`${c.approx ? "about " : ""}${fmtMinutes(c.minutes)} of recording left`);
+  if (c.free_gb != null) parts.push(`${c.free_gb} GB free${c.total_gb ? ` of ${c.total_gb} GB` : ""}`);
+  if (c.shots != null && c.minutes == null) parts.push(`${c.shots} photos left`);
+  if (c.approx && c.bitrate_mbps) parts.push(`at ${c.bitrate_mbps} Mbit/s`);
+  return parts.length ? `Card${slot}: ${parts.join(" · ")}` : null;
+}
+
+// A relay box's own power: "Box battery 78% · 2h 10m", "Supply voltage too low", ...
+function boxPowerLong(s) {
+  const p = s.box_power;
+  if (!p) return null;
+  const bits = [];
+  const ups = p.ups;
+  if (ups) {
+    const time = ups.charging ? "charging" : ups.minutes != null ? `${fmtMinutes(ups.minutes)} left` : null;
+    bits.push(`Box battery ${ups.percent}%${time ? ` · ${time}` : ""}`);
+  }
+  const th = p.throttled;
+  if (p.low && p.message) bits.push(`Low power: ${p.message}`);
+  else if (th?.under_voltage_since_boot) bits.push("Box power dipped too low since it started (OK now)");
+  else if (!ups && th) bits.push("Box power OK");
+  if (th?.throttled_now || th?.freq_capped_now) bits.push("box slowed down to save power or heat");
+  return bits.join(" · ") || null;
+}
+
 function statusOf(cam) {
   const s = cam.state;
   if (s.connected) return ["ok", "Live"];
@@ -297,6 +378,8 @@ function buildTile(cam) {
         el("span", { class: "badge name" }, el("span", { class: "status" }), el("span", { class: "label" }))),
       el("div", { class: "top-right" },
         el("span", { class: "badge rec hidden" }, el("span", { class: "dot" }), el("span", { class: "timer" }, "00:00")),
+        el("span", { class: "badge power hidden" }, "Low power"),
+        el("span", { class: "badge card hidden" }, icon("card"), el("span", { class: "card-text" })),
         el("span", { class: "badge batt hidden" }))),
     el("div", { class: "bottom" }));
   fillTile(tile, cam);
@@ -315,9 +398,20 @@ function fillTile(tile, cam) {
   markFrozen(tile.querySelector(".pic"), cam);
   tile.querySelector(".badge.rec").classList.toggle("hidden", !s.recording);
   const batt = tile.querySelector(".badge.batt");
-  batt.classList.toggle("hidden", s.battery == null || !s.connected);
-  batt.classList.toggle("low", s.battery != null && s.battery <= 20);
-  setText(batt, s.battery != null ? `${s.battery}%` : "");
+  const battText = s.connected ? batteryShort(s) : "";
+  batt.classList.toggle("hidden", !battText);
+  batt.classList.toggle("low", batteryLow(s));
+  setText(batt, battText);
+  const card = tile.querySelector(".badge.card");
+  const cardText = s.connected ? cardShort(s) : null;
+  card.classList.toggle("hidden", !cardText);
+  card.classList.toggle("low", s.storage?.level === "low");
+  card.classList.toggle("critical", s.storage?.level === "critical");
+  card.title = cardLong(s) || "";
+  setText(card.querySelector(".card-text"), cardText || "");
+  const power = tile.querySelector(".badge.power");
+  power.classList.toggle("hidden", !s.box_power?.low);
+  power.title = boxPowerLong(s) || "";
   const bottom = tile.querySelector(".bottom");
   bottom.classList.toggle("stale", !s.connected);
   const readouts = SETTING_ORDER.filter((k) => s.settings[k] !== undefined);
@@ -410,11 +504,18 @@ function renderFocus() {
   $("#prevCam").classList.toggle("hidden", !multi);
   $("#nextCam").classList.toggle("hidden", !multi);
 
-  const about = [s.model || cam.driver_label, s.connected ? null : text,
-    s.battery != null ? `Battery ${s.battery}%` : null].filter(Boolean).join(" · ");
+  const about = [s.model || cam.driver_label, s.connected ? null : text].filter(Boolean).join(" · ");
+  const battLine = batteryLong(s);
+  const cardLine = s.connected ? cardLong(s) : null;
+  const powerLine = boxPowerLong(s);
   const box = boxVersion(cam);
-  fill($("#focusMeta"), [about, s.connected, box, state.boxUpdating[cam.id]], () => [about,
+  const lv = s.storage?.level;
+  fill($("#focusMeta"), [about, s.connected, box, state.boxUpdating[cam.id], battLine, cardLine, lv, powerLine,
+    batteryLow(s), s.box_power?.low], () => [about,
     s.connected ? el("span", { id: "focusFps" }, fpsText()) : null,
+    battLine ? el("span", { class: "meta-line" + (batteryLow(s) ? " warn" : "") }, battLine) : null,
+    cardLine ? el("span", { class: "meta-line" + (lv === "critical" ? " bad" : lv === "low" ? " warn" : "") }, cardLine) : null,
+    powerLine ? el("span", { class: "meta-line" + (s.box_power?.low ? " bad" : "") }, powerLine) : null,
     box ? el("span", { class: "box-version" + (box.warn ? " warn" : "") }, box.text) : null,
     boxUpdateButton(cam, box)]);
 

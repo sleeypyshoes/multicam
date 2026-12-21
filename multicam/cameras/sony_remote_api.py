@@ -30,6 +30,7 @@ from typing import Any
 import aiohttp
 
 from .base import Camera, CameraError
+from .runtime import same_storage, storage_info
 
 log = logging.getLogger(__name__)
 
@@ -335,6 +336,7 @@ class SonyRemoteApiCamera(Camera):
 
                 log.info("camera %s offers: %s", self.id, ", ".join(sorted(self._api_list)))
                 await self._refresh_settings()
+                await self._read_storage()
                 await self._read_lv_sizes()
                 lv_url = await self._start_liveview()
                 self.state.connected = True
@@ -445,6 +447,11 @@ class SonyRemoteApiCamera(Camera):
                     if num >= 0 and den > 0:
                         self.state.battery = round(100 * num / den)
                         changed = True
+                    if "additionalStatus" in info:
+                        self.state.charging = info.get("additionalStatus") == "charging"
+                elif t == "storageInformation":
+                    changed |= self._apply_storage(items)
+                    break
                 elif t == "isoSpeedRate":
                     changed |= self._set_current("iso", d.get("currentIsoSpeedRate"),
                                                  d.get("isoSpeedRateCandidates"))
@@ -460,6 +467,40 @@ class SonyRemoteApiCamera(Camera):
                                                  WB_LABELS.get(d.get("currentWhiteBalanceMode"),
                                                                d.get("currentWhiteBalanceMode")), None)
         return changed
+
+    def _apply_storage(self, entries: list[Any]) -> bool:
+        """getEvent / getStorageInformation: recordableTime is minutes of movie left (-1 = unknown)."""
+        infos = [e for e in entries if isinstance(e, dict)]
+        if not infos:
+            return False
+        info = next((e for e in infos if e.get("recordTarget")), infos[0])
+        sid = str(info.get("storageID") or "")
+        shots = info.get("numberOfRecordableImages")
+        mins = info.get("recordableTime")
+        if sid == "No Media" or not sid:
+            new = storage_info(status="No card")
+        else:
+            new = storage_info(seconds=mins * 60 if isinstance(mins, (int, float)) and mins >= 0 else None,
+                               shots=shots if isinstance(shots, int) else None,
+                               slot=info.get("storageDescription") or None)
+            if new["minutes"] is None and new["shots"] is None:
+                return False
+        if same_storage(new, self.state.storage):
+            return False
+        self.state.storage = new
+        return True
+
+    async def _read_storage(self) -> None:
+        if "getStorageInformation" not in self._api_list:
+            return
+        try:
+            res = await self.call("getStorageInformation")
+        except (CameraError, asyncio.TimeoutError) as exc:
+            log.info("camera %s: getStorageInformation: %s", self.id, exc)
+            return
+        if res and isinstance(res[0], list):
+            self._apply_storage(res[0])
+            log.info("camera %s card: %s", self.id, self.state.storage)
 
     def _set_current(self, key: str, value: Any, candidates: list | None) -> bool:
         if value is None:
