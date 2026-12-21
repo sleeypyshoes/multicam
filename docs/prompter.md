@@ -13,14 +13,14 @@ in milliseconds since 1970 (UTC). Both are from multicam's clock, not the phone'
 `GET /api/ping` answers:
 
 ```json
-{"app": "multicam-viewer", "version": "0.12.0", "api": 1, "pid": 1062}
+{"app": "multicam-viewer", "version": "0.12.0", "api": 2, "pid": 1062}
 ```
 
 `version` is the app's. `api` is the version of what this document describes, and is the same number
 as `version` in the page's `ready` message (see "Captions from the prompter"). It goes up whenever
 something here is added or changed, so a newer prompter can tell what an older multicam can do.
 Multicam 0.11.0 and earlier don't send `api`, although their `ready` already says 1: they also ignore
-the `source` of `/api/record_all`.
+the `source` of `/api/record_all`. `api` 2 added a camera's picture during a take, and RT passed up as `record`.
 
 ## Starting and stopping every camera
 
@@ -111,6 +111,29 @@ send `{type: "multicam-pad", action: "mark"}` to press multicam's Mark button.
 
 Takes are kept in a `takes` folder next to multicam's config (the newest 200).
 
+### A camera's picture during a take
+
+While anything records, multicam keeps a small copy of every connected camera's live picture, so a
+take can be looked back at with a camera beside its sound. Pictures only, no sound. They are the
+live view JPEGs as they come, never encoded again: up to 15 a second when the preview is phone-sized
+(the Light preview), up to 10 when it is larger. Every time is `ts` as above, so to line one up with
+a sound recording: `ts` = when the sound started + the position in it.
+
+| Address | Gives |
+|---|---|
+| `GET /api/takes/<take_id>/cameras` | `{"ok": true, "take_id", "started", "ended", "recording", "cameras": [{"id", "name", "first_ts", "last_ts", "frames", "bytes"}]}`. Only cameras with pictures are listed, so an older take gives an empty list |
+| `GET /api/takes/<take_id>/cameras/<camera_id>/proxy` | `{"ok": true, "take_id", "camera_id", "times": [1798047194215, ...]}`: when each picture was taken, in order. 404 if there are none |
+| `GET /api/takes/<take_id>/cameras/<camera_id>/proxy/frame?ts=1798047200000` | the JPEG on screen at that moment (the nearest end, outside the take). `X-Frame-Ts` and `X-Frame-N` say which |
+| `GET /api/takes/<take_id>/cameras/<camera_id>/proxy/frame?n=120` | picture number 120, counted from 0. May be cached, so better for playing |
+| `GET /api/take_pictures` | the setting: `{"ok": true, "on": true, "keep_days": 7, "min_free_gb": 3, "paused": false, "used_bytes": 0}` |
+| `POST /api/take_pictures` | changes `on`, `keep_days` (0: until the space is needed) or `min_free_gb` |
+
+Pictures are written about once a second, so they can be read while the take is still going. They are
+deleted after `keep_days`, and sooner, oldest first, if the disk has less than `min_free_gb` free. If
+that isn't enough no more are saved (`paused`). They are in `take-pictures` next to multicam's config.
+The setting is in Live > Switch log. A page from another address can show the pictures in an `<img>`,
+but its scripts can't read the JSON (the browser stops that), so read the lists from a server.
+
 ## Live switching
 
 For a pre-recorded show cut as it is recorded. Nothing is mixed: a cut only notes the time and
@@ -122,7 +145,8 @@ badge; on the right (below it on a phone) is the switcher: every camera in a fix
 its number, the countdown length, the last few cuts and **Back to grid**. To cut: tap a camera
 in the switcher, press its number key (1 to 4), or with a controller move the highlight onto it
 (d-pad, or LB / RB for the camera before or after) and press A. The highlight stays on that
-camera after the cut. Tapping the live picture focuses there, on cameras that can; its ⋯ button opens its settings.
+camera after the cut. Under each camera, live or waiting, are its quick settings (ISO, shutter, aperture,
+white balance, exposure compensation, focus, ⋯ for all): tap a value, or press Y. Tapping the live picture focuses there, on cameras that can; its ⋯ button opens its settings.
 
 With a countdown set (Off, 2, 3, 5, 10 s, or any length from 0.5 to 60 s, kept between runs),
 a cut happens that long after it is asked for: the camera about to go live gets an amber border
@@ -203,7 +227,7 @@ The `ready` message multicam sends its parent now says what it can do, so the pr
 can stop drawing its own captions:
 
 ```json
-{"type": "multicam-pad", "ready": true, "version": 1, "captions": true, "switcher": true}
+{"type": "multicam-pad", "ready": true, "version": 2, "captions": true, "switcher": true}
 ```
 
 ## Controller buttons
@@ -214,13 +238,14 @@ uses:
 | Button | Multicam |
 |---|---|
 | A | press the highlighted button. On a camera's picture: focus in the middle, and again to let go (⋯ in the strip under it opens its settings) |
-| B | close the top layer (as Escape) |
+| B | close the top layer (as Escape). In a camera's quick settings: back to its picture |
 | D-pad, left stick | move the highlight |
 | Right stick up/down | scroll |
-| LB, RB | one camera's view: the camera before or after. Otherwise: the camera before or after in the live switcher (A cuts to it), turning live switching on first if it is off |
-| RT | straight to Record all / Stop all, closing anything open over the page (then A) |
+| LB, RB | a camera's settings (⋯): the tab before or after. Otherwise: the camera before or after in the live switcher (A cuts to it), turning live switching on first if it is off |
+| RT | straight to Record all / Stop all, closing anything open over the page (then A). In the prompter's frame that button isn't shown: multicam closes what is open and posts `{type: "multicam-pad", action: "record"}` to its parent |
 | X | mark, only while recording and only when multicam is the whole page |
-| Y, LT | free (Y is meant for the exposure strip, not built yet) |
+| Y | into the highlighted camera's quick settings (on the grid, the live picture or a camera in the switcher), and again to come back |
+| LT | free |
 
 How the highlight moves: to the nearest control wholly in the direction pressed, and one in line
 with the current control always wins over one off to the side. A camera tile counts as its

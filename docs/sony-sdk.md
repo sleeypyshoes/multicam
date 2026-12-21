@@ -53,7 +53,7 @@ If the aperture can be read but not changed, turn the lens's aperture ring to **
 
 ## Touch to focus
 
-Tap the picture, in the grid or in the large view (⋯ opens the camera's settings).
+Tap the picture, in the grid, or the small one in the camera's settings (⋯).
 What a tap does is the camera's own setting, *When you tap*, in the focus button's panel and the Focus tab:
 
 - **Touch tracking**: follows what you tap until you press *Cancel touch focus*.

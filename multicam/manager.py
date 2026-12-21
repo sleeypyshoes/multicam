@@ -16,6 +16,7 @@ from . import __version__
 from .cameras import DRIVERS, Camera, CameraError
 from .cameras import preview as pv
 from .switcher import Switcher
+from .proxies import TakePictures
 from .takes import TakeLog, now_iso, stamp, summary
 
 log = logging.getLogger(__name__)
@@ -48,6 +49,8 @@ class CameraManager:
         # The marks (and live switches) of each recording, for the edit
         self.takes = TakeLog(config_path.parent / "takes" if config_path
                              else Path(tempfile.gettempdir()) / "multicam-demo-takes")
+        self.pictures = TakePictures(self, self.takes.folder.parent / (
+            "take-pictures" if config_path else "multicam-demo-take-pictures"))
         self._rolling = False   # any camera recording
         self._commands: list[tuple[bool, str]] = []   # record commands being carried out: (start?, source)
         self.switcher = Switcher(self)
@@ -95,6 +98,7 @@ class CameraManager:
     def start(self) -> None:
         for c in self.cameras:
             c.start()
+        self.pictures.launch()
         if self._ticker is None or self._ticker.done():
             self._ticker = asyncio.create_task(self._tick(), name="camera-ticker")
 
@@ -115,6 +119,7 @@ class CameraManager:
         if self._ticker is not None:
             self._ticker.cancel()
             self._ticker = None
+        await self.pictures.close()
         await asyncio.gather(*(c.stop() for c in self.cameras), return_exceptions=True)
 
     # ----- camera list editing ----------------------------------------------
@@ -313,8 +318,10 @@ class CameraManager:
         if rolling:
             take = self.takes.start([{"id": c.id, "name": c.name} for c in self.cameras], source=source)
             self.switcher.take_started()
+            self.pictures.start(take["id"])
             log.info("take %s started", take["id"])
         else:
+            self.pictures.finish()
             take = self.takes.stop(source=source)
             log.info("take %s ended", take and take["id"])
         self._emit({"type": "take", "take": summary(take, recording=rolling) if take else None})

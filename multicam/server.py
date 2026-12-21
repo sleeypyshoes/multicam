@@ -355,6 +355,64 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None) -> web.A
             return web.Response(text=to_csv(take), content_type="text/csv", charset="utf-8", headers=headers)
         return web.json_response(take, headers=headers)
 
+    # ----- a camera's picture during a take (proxies.py) -----------------------------------
+    def take_or_404(request: web.Request) -> dict:
+        take = manager.takes.load(request.match_info["take_id"])
+        if not take:
+            raise web.HTTPNotFound(text="No such take")
+        return take
+
+    @routes.get(r"/api/takes/{take_id:[\w-]+}/cameras")
+    async def take_cameras(request: web.Request):
+        take = take_or_404(request)
+        cams = await asyncio.to_thread(manager.pictures.cameras, take)
+        return web.json_response({"ok": True, "take_id": take["id"], "started": take["started"], "ended": take["ended"],
+                                  "recording": manager.pictures.current == take["id"], "cameras": cams})
+
+    @routes.get(r"/api/takes/{take_id:[\w-]+}/cameras/{cam_id:[\w-]+}/proxy")
+    async def take_proxy(request: web.Request):
+        take_id, cam_id = request.match_info["take_id"], request.match_info["cam_id"]
+        times = await asyncio.to_thread(manager.pictures.times, take_id, cam_id)
+        if not times:
+            raise web.HTTPNotFound(text="No pictures of this camera for this take")
+        return web.json_response({"ok": True, "take_id": take_id, "camera_id": cam_id, "times": times},
+                                 headers={"Cache-Control": "no-cache"})
+
+    @routes.get(r"/api/takes/{take_id:[\w-]+}/cameras/{cam_id:[\w-]+}/proxy/frame")
+    async def take_frame(request: web.Request):
+        """``?ts=`` (ms since 1970): the picture on screen at that time, or ``?n=``: picture number n."""
+        try:
+            want = {k: int(float(request.query[k])) for k in ("ts", "n") if k in request.query}
+        except (ValueError, OverflowError):
+            raise web.HTTPBadRequest(text="ts and n are numbers")
+        if len(want) != 1:
+            raise web.HTTPBadRequest(text="Send ts or n")
+        found = await asyncio.to_thread(manager.pictures.frame, request.match_info["take_id"],
+                                        request.match_info["cam_id"], **want)
+        if not found:
+            raise web.HTTPNotFound(text="No such picture")
+        n, ts, jpeg = found
+        return web.Response(body=jpeg, content_type="image/jpeg", headers={
+            "X-Frame-N": str(n), "X-Frame-Ts": str(ts),
+            "Cache-Control": "private, max-age=3600" if "n" in want else "no-cache"})
+
+    async def pictures_state() -> dict:
+        return {"ok": True, **manager.pictures.settings, "paused": manager.pictures.full,
+                "used_bytes": await asyncio.to_thread(manager.pictures.used)}
+
+    @routes.get("/api/take_pictures")
+    async def get_take_pictures(_request):
+        return web.json_response(await pictures_state())
+
+    @routes.post("/api/take_pictures")
+    async def set_take_pictures(request: web.Request):
+        """{on?, keep_days? (0: until the space is needed), min_free_gb?}; for the next take."""
+        try:
+            manager.pictures.change(await body(request))
+        except (TypeError, ValueError) as exc:
+            return json_error(str(exc))
+        return web.json_response(await pictures_state())
+
     # ----- LUTs ------------------------------------------------------------------
     def lut_path(name: str) -> Path:
         if not LUT_NAME.fullmatch(name):

@@ -133,7 +133,6 @@ const state = {
   previewPresets: [],
   maxCameras: 4,
   focusId: null,
-  drawer: false,      // its settings are open beside the grid, not with the large picture
   drivers: [],
   recStart: {},   // camId -> ms timestamp when recording started (for timers)
   editingId: null,
@@ -367,7 +366,7 @@ function syncPlayers() {
     const cam = state.cameras.find((c) => c.id === id);
     if (!cam || !hasPicture(cam)) players.get(id).destroy();
   }
-  const shown = largeView() ? [focusCam()] : liveOn() ? liveOrder() : state.cameras.slice(0, gridCount());
+  const shown = state.focusId ? [focusCam()] : liveOn() ? liveOrder() : state.cameras.slice(0, gridCount());
   playOnly(shown.filter((c) => c && hasPicture(c)).map((c) => c.id));
   for (const tile of document.querySelectorAll(".tile[data-id]")) {
     const cam = state.cameras.find((c) => c.id === tile.dataset.id);
@@ -401,8 +400,8 @@ function markAllFrozen() {
   if ($("#focusFps")) $("#focusFps").textContent = fpsText();
   for (const cam of state.cameras) {
     const tile = document.querySelector(`.tile[data-id="${cam.id}"] .pic`);
-    if (tile && !largeView()) markFrozen(tile, cam);
-    if (largeView() && state.focusId === cam.id) markFrozen($(".focus-view"), cam);
+    if (tile && !state.focusId) markFrozen(tile, cam);
+    if (state.focusId === cam.id) markFrozen($(".focus-view"), cam);
   }
 }
 
@@ -440,7 +439,6 @@ function fillTile(tile, cam) {
   fill(off, [cam.name, text], () => [el("b", {}, cam.name), el("span", {}, text)]);
   markFrozen(tile.querySelector(".pic"), cam);
   fillTouch(tile.querySelector(".pic canvas"), tile.querySelector(".focus-reset"), cam);
-  tile.classList.toggle("editing", !!state.drawer && state.focusId === cam.id);
   const batt = tile.querySelector(".badge.batt");
   const battText = s.connected ? batteryShort(s) : "";
   batt.classList.toggle("hidden", !battText);
@@ -468,7 +466,8 @@ function fillTile(tile, cam) {
 function updateCamera(cam) {
   const tile = document.querySelector(`.tile[data-id="${cam.id}"]`);
   if (tile) fillTile(tile, cam);
-  else if (!largeView()) renderGrid();
+  else if (!state.focusId) renderGrid();
+  fillCardStrip(cam);
   if (state.quick?.camId === cam.id) renderQuick();
   syncPlayers();
   if (state.focusId === cam.id) renderFocus();
@@ -520,44 +519,23 @@ function tickTimers() {
 // ---------------------------------------------------------------- focus view
 function focusCam() { return state.cameras.find((c) => c.id === state.focusId); }
 
-// ⋯ opens a camera's settings beside the pictures, which stay where they are (a "drawer", on the side away
-// from that camera). "Large picture", and small or upright screens, give the camera the whole window.
-const largeView = () => !!state.focusId && !state.drawer;
-const roomForDrawer = () => innerWidth >= 900 && innerWidth > innerHeight;
-
-function openFocus(id, large = false) {
-  if (!large && state.drawer && state.focusId === id) return closeFocus();   // ⋯ again
+// ⋯ opens a camera's settings over the whole app, on every device: the grid is for looking, this is for
+// changing things. A small live picture stays in its corner (large on the Monitor tab, whose tools draw on it).
+function openFocus(id) {
   closeQuick();
   state.focusId = id;
-  state.drawer = !large && roomForDrawer();
   closePicker();
-  placeDrawer();
   $("#focus").classList.remove("hidden");
+  $(".panel-body").scrollTop = 0;
   renderFocus();
-  refreshTiles();
-}
-
-function placeDrawer() {
-  const box = $("#focus"), tile = document.querySelector(`.tile[data-id="${state.focusId}"]`)?.getBoundingClientRect();
-  box.classList.toggle("drawer", state.drawer);
-  box.classList.toggle("at-left", state.drawer && !!tile && tile.left + tile.width / 2 > innerWidth * 0.55);
-}
-
-function refreshTiles() {
-  for (const tile of document.querySelectorAll(".tile[data-id]")) {
-    const cam = state.cameras.find((c) => c.id === tile.dataset.id);
-    if (cam) fillTile(tile, cam);
-  }
 }
 
 function closeFocus() {
   state.focusId = null;
-  state.drawer = false;
   closePicker();
   detachView($("#focusImg"));
   $("#focus").classList.add("hidden");
   renderGrid();
-  refreshTiles();
 }
 
 function stepFocus(dir) {
@@ -566,16 +544,14 @@ function stepFocus(dir) {
   const next = state.cameras[(i + dir + state.cameras.length) % state.cameras.length];
   state.focusId = next.id;
   closePicker();
-  placeDrawer();
   renderFocus();
-  refreshTiles();
 }
 
 function renderFocus() {
   const cam = focusCam();
   if (!cam) return closeFocus();
   const s = cam.state;
-  if (hasPicture(cam) && !state.drawer) attachView($("#focusImg"), cam.id, $("#histogram")); else detachView($("#focusImg"));
+  if (hasPicture(cam)) attachView($("#focusImg"), cam.id, $("#histogram")); else detachView($("#focusImg"));
   syncPlayers();   // the other cameras' streams pause here, which saves CPU on the Pi
   markFrozen($(".focus-view"), cam);
   const [, text] = statusOf(cam);
@@ -629,7 +605,23 @@ function renderFocus() {
   renderToolButtons();
 }
 
+function openTab(tab) {
+  state.tab = tab;
+  $(".panel-body").scrollTop = 0;
+  renderFocus();
+  $("#tabs .on")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+}
+
+// LB / RB on a controller: the tab before or after
+function stepTab(dir) {
+  const tabs = [...$("#tabs").children].filter((b) => !b.classList.contains("hidden"));
+  const i = tabs.findIndex((b) => b.classList.contains("on"));
+  closePicker();
+  openTab(tabs[(i + dir + tabs.length) % tabs.length].dataset.tab);
+}
+
 function showTab(tab, hasRecording) {
+  $("#focus").classList.toggle("monitoring", tab === "monitor");
   for (const b of $("#tabs").children) {
     b.classList.toggle("on", b.dataset.tab === tab);
     if (b.dataset.tab === "recording") b.classList.toggle("hidden", !hasRecording);
@@ -848,7 +840,7 @@ function renderLiveGrid() {
   fill(main, [live.id], () => [old?.dataset.id === live.id ? old : buildTile(live)]);
   fillTile(main.querySelector(".tile[data-id]"), live);
   renderPane();
-  if (state.quick && !grid.querySelector(`.tile.on-air[data-id="${state.quick.camId}"]`)) closeQuick();
+  if (state.quick && !grid.querySelector(stripOf(state.quick))) closeQuick();
   syncPlayers();
 }
 
@@ -870,13 +862,15 @@ function renderPane() {
   const s = state.switcher, cams = state.cameras.slice(0, state.maxCameras);
   const cards = $("#switchCards");
   if (!cards) return;
-  fill(cards, cams.map((c) => c.id), () => cams.map((cam, i) => el("button", { class: "switch-card", id: `switch-${cam.id}`,
+  fill(cards, cams.map((c) => c.id), () => cams.map((cam, i) => el("div", { class: "switch-item", "data-cam": cam.id }, el("button", { class: "switch-card", id: `switch-${cam.id}`,
     "data-cam": cam.id, onclick: () => cardTap(cam.id) },
   el("div", { class: "card-pic" }, el("canvas"), el("span", { class: "card-num" }, String(i + 1)), el("span", { class: "card-state" })),
-  el("div", { class: "card-label" }, el("b", {}), el("span", { class: "card-sub" })))));
-  for (const card of cards.children) {
-    const cam = cams.find((c) => c.id === card.dataset.cam);
+  el("div", { class: "card-label" }, el("b", {}), el("span", { class: "card-sub" }))),
+  el("div", { class: "bottom card-strip" }))));
+  for (const item of cards.children) {
+    const cam = cams.find((c) => c.id === item.dataset.cam), card = item.querySelector(".switch-card");
     if (!cam) continue;
+    fillCardStrip(cam);
     const live = cam.id === s.camera_id, next = s.pending?.camera_id === cam.id;
     card.classList.toggle("live", live);
     card.classList.toggle("next", next);
@@ -904,6 +898,14 @@ function renderPane() {
   fill($("#recentCuts"), recent.map((c) => c.ts), () => recent.length
     ? recent.map((c) => el("li", {}, el("span", { class: "t" }, clock(c)), el("span", {}, c.camera_name), c.countdown ? el("span", { class: "c" }, "after the countdown") : null))
     : [el("li", { class: "hint" }, "No cuts yet")]);
+}
+// The quick settings under a camera in the switcher: the live one or one that is waiting
+function fillCardStrip(cam) {
+  const item = document.querySelector(`.switch-item[data-cam="${cam.id}"]`);
+  if (!item) return;
+  const strip = item.querySelector(".card-strip");
+  strip.classList.toggle("stale", !cam.state.connected);
+  fillStrip(strip, cam, true);
 }
 const fmtSeconds = (n) => `${Number(n) % 1 ? Number(n).toFixed(1) : Number(n)} s`;
 
@@ -933,8 +935,7 @@ function renderLive() {
   btn.setAttribute("aria-pressed", on ? "true" : "false");
   btn.disabled = !state.cameras.length;
   renderPending();
-  if (!largeView()) renderGrid();
-  if (state.focusId) renderFocus();
+  if (state.focusId) renderFocus(); else renderGrid();
 }
 
 // The countdown, in the switcher and on the camera that is about to go live
@@ -971,7 +972,19 @@ async function setCountdown(seconds) {
 function openLog() { $("#logSheet").classList.remove("hidden"); loadLog(); }
 function closeLog() { $("#logSheet").classList.add("hidden"); }
 
+// The small copy of each camera's picture kept with a take, for looking back at it in the PiPrompter
+function renderPictures(p) {
+  const set = (change) => () => api("POST", "/api/take_pictures", change).then(renderPictures).catch((e) => toast(e.message, true));
+  const used = p.used_bytes >= 1e9 ? `${(p.used_bytes / 1e9).toFixed(1)} GB` : `${Math.ceil(p.used_bytes / 1e6)} MB`;
+  $("#picRows").replaceChildren(
+    optionRow("Save camera pictures with each take", [["On", p.on, set({ on: true })], ["Off", !p.on, set({ on: false })]],
+      p.paused ? `Paused: less than ${p.min_free_gb} GB free on this computer` : `Small copies for reviewing takes, not your recordings. Using ${used}`),
+    ...(p.on ? [optionRow("Delete them after", [[1, "1 day"], [7, "7 days"], [30, "30 days"], [0, "Only when space runs low"]]
+      .map(([d, text]) => [text, p.keep_days === d, set({ keep_days: d })]))] : []));
+}
+
 async function loadLog() {
+  api("GET", "/api/take_pictures").then(renderPictures).catch(() => {});
   try {
     const r = await api("GET", "/api/takes");
     let events = null;
@@ -1160,7 +1173,7 @@ function renderTools() {
       ...Object.keys(PEAK_COLOURS).map((v) => [v, tools.peakColour === v, set({ peakColour: v, peaking: true })])],
     "A guide only: the preview is small, so check critical focus on the camera"),
     optionRow("Exposure", [flip("falseColour", "False colour"), flip("histogram", "Histogram")],
-      "The histogram shows in the single-camera view"),
+      "The histogram shows in a camera's settings (⋯), on the Monitor tab"),
     optionRow("Focus boxes", [flip("focusBoxes")], "The camera's own frames, where it sends them: green is in focus"),
     optionRow("Guides", [flip("guides"), ...[["thirds", "Thirds"], ["centre", "Centre"], ["safe", "Safe area"]]
       .map(([k, label]) => [label, tools[k], set({ [k]: !tools[k], guides: true })])]),
@@ -1327,6 +1340,7 @@ function refreshCam(camId) {
   const cam = state.cameras.find((c) => c.id === camId);
   const tile = cam && document.querySelector(`.tile[data-id="${camId}"]`);
   if (tile) fillTile(tile, cam);
+  if (cam) fillCardStrip(cam);
   if (state.focusId === camId) renderFocus();
 }
 
@@ -1374,7 +1388,8 @@ function quickLock(cam, item) {
   return null;
 }
 
-function fillStrip(bottom, cam) {
+// pane: in the live switcher, where there is less room: without AF and REC
+function fillStrip(bottom, cam, pane = false) {
   const s = cam.state, now = Date.now();
   const items = QUICK_READOUTS.map((k) => quickItem(cam, k)).filter(Boolean).map((it) => {
     const asked = state.pending[`${cam.id}/${it.key}`];
@@ -1386,12 +1401,12 @@ function fillStrip(bottom, cam) {
   const area = focus && quickItem(cam, "focus_area");
   if (area) area.shown = state.pending[`${cam.id}/focus_area`] ?? area.value;
   if (focus && focusSections(cam).length) focus.lock = null;   // something in the focus panel can be changed
-  const af = s.connected ? extraOf(cam, "autofocus") : null;
+  const af = s.connected && !pane ? extraOf(cam, "autofocus") : null;
   const afBusy = state.pending[`${cam.id}/autofocus`] !== undefined;
   const afLock = af && (af.readonly ? "The camera won't autofocus right now"
     : focus && isManualFocus(focus.shown) ? "Focus mode is MF: switch to an AF mode first" : null);
   const armed = state.recArm?.camId === cam.id && state.recArm.until > now;
-  const open = state.quick?.camId === cam.id ? state.quick.key : null;
+  const open = state.quick?.camId === cam.id && state.quick.pane === pane ? state.quick.key : null;
   const shows = [items.map((i) => [i.key, i.shown, i.pending, i.lock]), focus && [focus.shown, focus.pending, focus.lock],
     area && area.shown,
     af && [afBusy, afLock], s.connected, s.recording, armed, open, state.recBusy[cam.id]];
@@ -1415,7 +1430,7 @@ function fillStrip(bottom, cam) {
     if (af) actions.push(el("button", { class: "chip af" + (afBusy ? " pending" : ""), "data-key": "autofocus",
       title: afLock || "Focus now (one-shot autofocus)", "aria-label": "Autofocus now", ...(afLock ? { "aria-disabled": "true" } : {}),
       onclick: (e) => { e.stopPropagation(); if (!afLock && !afBusy) quickAutofocus(cam); } }, afBusy ? "AF…" : "AF"));
-    if (s.connected) {
+    if (s.connected && !pane) {
       const busy = state.recBusy[cam.id];
       const label = armed ? (s.recording ? "Tap to stop" : "Tap to record") : s.recording ? null : "REC";
       actions.push(el("button", { class: "chip rec-btn" + (s.recording ? " on" : "") + (armed ? " armed" : "") + (busy ? " pending" : ""),
@@ -1426,7 +1441,7 @@ function fillStrip(bottom, cam) {
       el("span", { class: "dot" }), s.recording && !armed ? el("span", { class: "timer" },
         state.recStart[cam.id] ? fmtTimer(now - state.recStart[cam.id]) : "00:00") : el("span", { class: "rec-word" }, label)));
     }
-    actions.push(el("button", { class: "chip more", title: "All settings for this camera", "aria-label": `All settings for ${cam.name}`,
+    actions.push(el("button", { class: "chip more", "data-key": "more", title: "All settings for this camera", "aria-label": `All settings for ${cam.name}`,
       onclick: (e) => { e.stopPropagation(); openFocus(cam.id); } }, "⋯"));
     return [el("div", { class: "readouts" }, readouts), el("div", { class: "quick-actions" }, actions)];
   });
@@ -1471,9 +1486,13 @@ const quickSections = (cam, key) => {
 // One tap sets the value; it closes once the camera confirms, or shows the camera's error and stays open.
 const quickAsSheet = () => innerWidth < 600 || innerHeight < 420;
 
+// Which strip a picker belongs to: under the camera's picture, or in the live switcher (pane)
+const stripOf = ({ camId, pane }) => `${pane ? `.switch-item[data-cam="${camId}"]` : `.tile[data-id="${camId}"]`} .bottom`;
+
 function openQuick(camId, key, anchor) {
-  if (state.quick?.camId === camId && state.quick.key === key) return closeQuick(true);
-  state.quick = { camId, key, asked: null, error: null };
+  const pane = !!anchor.closest(".card-strip");
+  if (state.quick?.camId === camId && state.quick.key === key && state.quick.pane === pane) return closeQuick(true);
+  state.quick = { camId, key, pane, asked: null, error: null };
   const pop = $("#quick");
   pop.classList.toggle("sheet-mode", quickAsSheet());
   $("#quickBackdrop").classList.toggle("dim", quickAsSheet());
@@ -1490,12 +1509,12 @@ function openQuick(camId, key, anchor) {
 
 function closeQuick(returnFocus = false) {
   if (!state.quick) return;
-  const { camId, key } = state.quick;
+  const { camId, key } = state.quick, strip = stripOf(state.quick);
   state.quick = null;
   $("#quick").classList.add("hidden");
   $("#quickBackdrop").classList.add("hidden");
   refreshCam(camId);
-  if (returnFocus) document.querySelector(`.tile[data-id="${camId}"] .bottom [data-key="${key}"]`)?.focus({ preventScroll: true });
+  if (returnFocus) document.querySelector(`${strip} [data-key="${key}"]`)?.focus({ preventScroll: true });
 }
 
 function placeQuick(anchor) {
@@ -1598,7 +1617,7 @@ async function quickApply(camId, key, value) {
     renderQuick();
   } else if (r.ok) {
     closeQuick(true);
-    flashReadout(camId, key === KELVIN_KEY ? "white_balance" : key);
+    flashReadout(stripOf(q), key === KELVIN_KEY ? "white_balance" : key);
   } else {
     q.asked = null;
     q.error = r.error;
@@ -1606,8 +1625,8 @@ async function quickApply(camId, key, value) {
   }
 }
 
-function flashReadout(camId, key) {
-  const b = document.querySelector(`.tile[data-id="${camId}"] .bottom [data-key="${key}"]`);
+function flashReadout(strip, key) {
+  const b = document.querySelector(`${strip} [data-key="${key}"]`);
   if (!b) return;
   b.classList.remove("confirmed");
   void b.offsetWidth;
@@ -1966,11 +1985,6 @@ async function init() {
   $("#focusRecBtn").onclick = () => { const c = focusCam(); if (c) toggleRecord(c); };
   $("#focusImg").onclick = (e) => { if (state.focusId) focusAt(state.focusId, e.currentTarget, e.clientX, e.clientY); };
   $("#focusReset").onclick = () => { if (state.focusId) applySetting(state.focusId, "focus_reset", "1"); };
-  $("#largeBtn").onclick = () => openFocus(state.focusId, true);
-  addEventListener("resize", () => {
-    if (!state.drawer) return;
-    if (roomForDrawer()) placeDrawer(); else openFocus(state.focusId, true);
-  });
   $("#toolsBtn").onclick = () => openTools();
   $("#updateBtn").onclick = onUpdateClick;
   $("#toolSheetClose").onclick = closeTools;
@@ -1978,7 +1992,7 @@ async function init() {
   $("#lutFile").onchange = uploadLut;
   $("#tabs").onclick = (e) => {
     const tab = e.target.dataset.tab;
-    if (tab) { state.tab = tab; renderFocus(); }
+    if (tab) openTab(tab);
   };
   $("#copyBtn").onclick = openCopy;
   $("#copyClose").onclick = closeCopy;

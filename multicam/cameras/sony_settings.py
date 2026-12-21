@@ -108,7 +108,9 @@ class Setting:
         return self.prop or self.key
 
     def text(self, raw: int) -> str:
-        return self.labels.get(raw, f"0x{raw:X}") if isinstance(self.labels, dict) else self.labels(raw)
+        if not isinstance(self.labels, dict):
+            return self.labels(raw)
+        return self.labels.get(raw, f"0x{raw:X}" if raw else "—")   # 0: the camera has nothing to say
 
 
 _AF_ONLY = "Needs an autofocus mode (AF-S or AF-C), or isn't available in the camera's current mode"

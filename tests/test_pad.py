@@ -53,6 +53,8 @@ def test_rt_jumps_to_record_all():
     assert 'if (action === "rt") { toRecordAll(); return; }' in PAD
     assert '7: "rt"' in PAD
     assert 'document.getElementById("recAllBtn")' in PAD
+    # Inside the PiPrompter that button isn't there: the press is passed up
+    assert 'if (inFrame) { tell({ action: "record" }); return; }' in PAD
 
 
 def test_a_tile_is_its_picture_for_moving_about():

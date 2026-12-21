@@ -31,6 +31,8 @@ WHERE = """() => {
   if (el.id) return '#' + el.id;
   if (tile && el === tile) return 'tile:' + tile.dataset.id;
   if (tile && el.dataset.key) return 'strip:' + tile.dataset.id + ':' + el.dataset.key;
+  const item = el.closest('.switch-item');
+  if (item) return 'card:' + item.dataset.cam + ':' + el.dataset.key;
   if (tile) return 'strip:' + tile.dataset.id + ':' + (el.className.split(' ')[1] || el.className);
   return el.tagName + '.' + el.className + ':' + el.textContent.trim().slice(0, 20);
 }"""
@@ -150,33 +152,65 @@ def main():
             at = f.evaluate(WHERE)
             check("B closes the picker and returns to the value", at == on, f"{at} vs {on}")
 
-        # ---- Top bar stays put while recording; RT reaches Stop all
-        boxes = "() => [...document.querySelectorAll('.top-actions > .btn')].filter(b => !b.classList.contains('hidden')).map(b => { const r = b.getBoundingClientRect(); return [b.id, Math.round(r.left), Math.round(r.width)]; })"
+        # ---- In the prompter there is no record button: RT is passed up, whatever is open
+        boxes = "() => [...document.querySelectorAll('.top-actions > .btn')].filter(b => b.offsetParent).map(b => { const r = b.getBoundingClientRect(); return [b.id, Math.round(r.left), Math.round(r.top), Math.round(r.width)]; })"
         before = f.evaluate(boxes)
-        at = press("down", "rt")
+        check("Record all isn't shown inside the prompter", "recAllBtn" not in [x[0] for x in before], before)
+        check("and leaves no gap at the end of the bar", before[-1][1] + before[-1][3] > 1920 - 20, before[-1])
+        records = "msgs.filter((m) => m.action === 'record').length"
+        press("down", "rt")
         page.wait_for_timeout(100)
-        check("RT jumps to Record all", f.evaluate(WHERE) == "#recAllBtn")
-        press("a")
-        f.wait_for_function("() => document.querySelector('#recAllBtn').classList.contains('recording')", timeout=8000)
-        page.wait_for_timeout(1300)
-        during = f.evaluate(boxes)
-        check("top bar buttons keep their place and size while recording", before == during, f"{before} -> {during}")
-        check("Stop all shows a timer", bool(f.evaluate("() => document.querySelector('#recAllTime').textContent")))
-        check("Mark is there to press while recording", f.evaluate("() => !document.querySelector('#markBtn').disabled"))
+        check("RT is passed up to the prompter", page.evaluate(records) == 1 and
+              not f.evaluate("() => state.cameras.some(c => c.state.recording)"))
+        f.evaluate("() => api('POST', '/api/record_all', {on: true, source: 'piprompter'})")
+        f.wait_for_function("() => !document.querySelector('#markBtn').disabled", timeout=8000)
+        page.wait_for_timeout(300)
+        check("top bar buttons keep their place and size while recording", before == f.evaluate(boxes), f"{before} -> {f.evaluate(boxes)}")
         shot("recording")
-        # From inside one camera's view, RT still reaches Stop all
-        press("left", "left", "left", "left", "left", "left", "down")
+        for width in (1920, 1280, 1024):
+            page.evaluate("(w) => { document.getElementById('f').style.width = w + 'px'; }", width)
+            page.wait_for_timeout(150)
+            row = f.evaluate(boxes)
+            check(f"the bar stays on one row at {width}", len({x[2] for x in row}) == 1 and row[-1][1] + row[-1][3] <= width, row)
+        page.evaluate("document.getElementById('f').style.width = '1920px'")
+        f.evaluate("() => api('POST', '/api/record_all', {on: false, source: 'piprompter'})")
+        f.wait_for_function("() => document.querySelector('#markBtn').disabled", timeout=8000)
+
+        # ---- A camera's settings: LB/RB for the tabs, d-pad inside, B closes, RT from anywhere
+        f.evaluate("() => { state.tab = 'exposure'; openFocus(state.cameras[0].id); }")
+        page.wait_for_timeout(200)
+        press("down")
+        check("the highlight starts in the settings", f.evaluate("() => !!document.querySelector('.tab.on .pad-on')"), f.evaluate(WHERE))
+        tab = "() => document.querySelector('#tabs .on').textContent"
+        press("rb")
+        t1 = f.evaluate(tab)
+        inside = f.evaluate("() => !!document.querySelector('.tab.on .pad-on')")
+        press("lb")
+        check("RB and LB go through the tabs, into their settings", t1 != "Exposure" and inside and f.evaluate(tab) == "Exposure", t1)
+        here = f.evaluate(WHERE)
+        check("the d-pad moves through the settings", press("right") != here)
+        press("a")
+        page.wait_for_timeout(350)
+        check("A opens a setting's values", f.evaluate("() => !!document.querySelector('#picker:not(.hidden) .pad-on')"))
+        press("b")
+        page.wait_for_timeout(350)
+        check("B closes the values, not the settings", f.evaluate("() => !!state.focusId && !state.picking"))
+        press("b")
+        page.wait_for_timeout(350)
+        check("B again closes the settings", f.evaluate("() => !state.focusId"))
         f.evaluate("() => openFocus(state.cameras[0].id)")
         page.wait_for_timeout(150)
-        press("down")
-        at = press("rt")
-        page.wait_for_timeout(150)
-        check("RT from one camera's view closes it and lands on Stop all",
-              f.evaluate(WHERE) == "#recAllBtn" and f.evaluate("() => !state.focusId"), at)
-        press("a")
-        f.wait_for_function("() => !document.querySelector('#recAllBtn').classList.contains('recording')", timeout=8000)
-        page.wait_for_timeout(300)
-        check("and the bar is the same again after stopping", f.evaluate(boxes) == before)
+        press("rt")
+        page.wait_for_timeout(100)
+        check("RT closes a camera's settings on its way up", page.evaluate(records) == 2 and f.evaluate("() => !state.focusId"))
+
+        # ---- Y: into the highlighted camera's quick settings and back
+        press("enter")
+        while not (at := f.evaluate(WHERE) or "").startswith("tile:"):
+            press("down")
+        check("Y goes to the camera's strip", press("y").startswith("strip:" + at[5:]), f.evaluate(WHERE))
+        check("and Y again back to its picture", press("y") == at)
+        check("B in the strip goes back to its picture too", press("y", "b") == at)
 
         # ---- Live switching: LB turns it on; the highlight picks a camera, A cuts, and stays put
         f.evaluate("() => { if (state.switcher.on) toggleLive(); }")
@@ -212,6 +246,32 @@ def main():
         check("left from the switcher goes to the live picture", at and at.startswith("tile:"), at)
         at = press("right")
         check("and right comes back to the camera you were on", at == f"#switch-{ids[0]}", at)
+        # Y: the quick settings of a camera that is waiting, without cutting to it
+        wait_id = next(i for i in ids if i != f.evaluate("() => state.switcher.camera_id"))
+        while f.evaluate(WHERE) != f"#switch-{wait_id}":
+            press("rb")
+        live_before = f.evaluate("() => state.switcher.camera_id")
+        at = press("y")
+        check("Y on a waiting camera goes to its quick settings", at == f"card:{wait_id}:iso", at)
+        iso = f"() => state.cameras.find(c => c.id === {wait_id!r}).state.settings.iso"
+        was = f.evaluate(iso)
+        press("a")
+        page.wait_for_timeout(350)
+        shot("live-quick")
+        # as slow to confirm as a camera on Wi-Fi: the highlight still has to find its way back
+        f.evaluate("() => { const real = window.fetch; window.fetch = async (...a) => { const r = await real(...a); if (String(a[0]).endsWith('/setting')) await new Promise(d => setTimeout(d, 700)); return r; }; }")
+        press("right", "a")
+        f.wait_for_function(f"() => !state.quick && state.cameras.find(c => c.id === {wait_id!r}).state.settings.iso !== {was!r}", timeout=4000)
+        page.wait_for_timeout(200)
+        check("A changes it there", True)
+        check("the highlight is still on that value", f.evaluate(WHERE) == f"card:{wait_id}:iso", f.evaluate(WHERE))
+        check("right goes along the values", press("right") == f"card:{wait_id}:shutter", f.evaluate(WHERE))
+        check("B goes back to the camera, and nothing was cut", press("b") == f"#switch-{wait_id}"
+              and f.evaluate("() => state.switcher.camera_id") == live_before, f.evaluate(WHERE))
+        f.evaluate("([id, v]) => applySetting(id, 'iso', v)", [wait_id, was])
+        keys = f.evaluate(f"() => [...document.querySelectorAll('.switch-item[data-cam=\"{wait_id}\"] .bottom [data-key]')].filter(b => b.offsetParent).map(b => b.dataset.key)")
+        check("ISO to exposure compensation, focus and all settings are there",
+              keys == ["iso", "shutter", "aperture", "white_balance", "exposure_comp", "focus_mode", "more"], keys)
         # Countdown: set 3 s, A starts it, the card shows NEXT, A again cancels
         f.evaluate("() => setCountdown(3)")
         page.wait_for_timeout(300)
