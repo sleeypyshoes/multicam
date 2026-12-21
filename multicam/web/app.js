@@ -144,7 +144,10 @@ const state = {
   quick: null,    // the quick picker under a tile: { camId, key, asked, error }
   recArm: null,   // a tile's REC button after its first tap: { camId, until, timer }
   recBusy: {},    // camId -> true while a tile's record command is on its way
+  ws: null,       // the /ws connection, for sending marks
+  take: null,     // the take (recording) in progress: { id, started, switches, marks }
 };
+const IN_FRAME = window.parent !== window;   // shown inside the PiPrompter
 
 // ---------------------------------------------------------------- API
 async function api(method, path, body) {
@@ -170,6 +173,7 @@ function toast(msg, isError = false, ms = 0) {
 // ---------------------------------------------------------------- live updates
 function connectWs() {
   const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`);
+  state.ws = ws;
   ws.onmessage = (ev) => {
     const msg = JSON.parse(ev.data);
     if (msg.type === "snapshot") {
@@ -180,8 +184,13 @@ function connectWs() {
       state.previewQuality = msg.preview_quality || "";
       state.previewPresets = msg.preview_presets || [];
       state.update = msg.update || null;
+      state.take = msg.take || null;
       state.cameras.forEach(trackRec);
       renderAll();
+    } else if (msg.type === "freestyle_mark") {
+      toast(msg.take_id ? "Marked" : "Marked (nothing is recording)");
+    } else if (msg.type === "take") {
+      state.take = msg.take?.recording ? msg.take : null;
     } else if (msg.type === "update") {
       state.update = msg.update;
       renderUpdate();
@@ -449,6 +458,7 @@ function renderTop() {
   btn.classList.toggle("recording", recording > 0);
   $("#recAllLabel").textContent = recording > 0 ? "Stop all" : "Record all";
   btn.disabled = live === 0;
+  $("#markBtn").classList.toggle("hidden", !state.cameras.some((c) => c.state.recording));
   $("#layoutLabel").textContent = { auto: "Auto", "1": "1", "2": "1×2", "4": "2×2" }[state.layout] || "Auto";
 }
 
@@ -623,6 +633,16 @@ function renderSettings(box, cam, keys) {
     el("button", { class: "setting" + (pending ? " pending" : ""), onclick: () => openPicker(cam.id, k),
       ...(locked ? { disabled: "" } : {}) },
     el("small", {}, SETTING_LABELS[k] || k), el("span", { class: value.length > 7 ? "long" : "" }, value))));
+}
+
+// ---------------------------------------------------------------- mark
+// "That went wrong". Inside the PiPrompter the prompter is told directly (it logs the mark as it does
+// its own X button), and multicam logs it too, marked "framed" so the prompter can skip that copy.
+function doMark() {
+  if (IN_FRAME) window.parent.postMessage({ type: "multicam-pad", mark: true, at: new Date().toISOString() }, "*");
+  const msg = { type: "freestyle_mark", framed: IN_FRAME };
+  if (state.ws?.readyState === WebSocket.OPEN) state.ws.send(JSON.stringify(msg));
+  else api("POST", "/api/mark", msg).then(() => toast("Marked")).catch((e) => toast(`Couldn't mark: ${e.message}`, true));
 }
 
 async function toggleRecord(cam) {
@@ -1492,6 +1512,7 @@ async function init() {
       void r;
     } catch (e) { toast(e.message, true); }
   };
+  $("#markBtn").onclick = doMark;
   $("#camerasBtn").onclick = openManager;
   $("#managerClose").onclick = closeManager;
   $("#layoutBtn").onclick = cycleLayout;

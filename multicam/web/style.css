@@ -60,6 +60,8 @@ button, input, select { font: inherit; color: inherit; }
 .summary { color: var(--muted); font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .top-actions { display: flex; gap: 4px; }
 .rec-all { margin-left: 6px; }
+.mark-btn { background: var(--warn); color: #000; font-weight: 700; }
+.mark-btn:hover { background: #ffc54d; }
 
 /* ---------- grid ---------- */
 .grid { position: absolute; top: var(--top); left: 0; right: 0; bottom: 0; display: grid; gap: 6px;

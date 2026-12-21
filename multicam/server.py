@@ -30,6 +30,7 @@ from .cameras.sony_remote_api import discover as sony_discover
 from .wifi_list import networks as wifi_networks
 from .copy_settings import COPY_KEYS, copy_settings
 from .manager import CameraManager
+from .takes import to_csv
 
 log = logging.getLogger(__name__)
 
@@ -211,6 +212,15 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None) -> web.A
             "settings": SETTING_LABELS,
         })
 
+    def from_page(text: str) -> None:
+        """What a viewer may send on /ws: {type: "freestyle_mark", framed?}."""
+        try:
+            data = json.loads(text)
+        except ValueError:
+            return
+        if isinstance(data, dict) and data.get("type") == "freestyle_mark":
+            manager.mark(str(data.get("source") or "page")[:20], bool(data.get("framed")))
+
     @routes.get("/ws")
     async def ws_handler(request: web.Request):
         ws = web.WebSocketResponse(heartbeat=20)
@@ -236,6 +246,8 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None) -> web.A
             async for msg in ws:
                 if msg.type == WSMsgType.ERROR:
                     break
+                if msg.type == WSMsgType.TEXT:
+                    from_page(msg.data)
         finally:
             pump_task.cancel()
             manager.remove_listener(listener)
@@ -284,6 +296,30 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None) -> web.A
             return json_error(f"{source.name} is offline, so its settings may be out of date")
         results = await asyncio.gather(*(copy_settings(source, t, keys) for t in targets))
         return web.json_response({"ok": True, "results": {t.id: r for t, r in zip(targets, results)}})
+
+    # ----- marks and takes --------------------------------------------------------------
+    @routes.post("/api/mark")
+    async def mark(request: web.Request):
+        """"That went wrong", from a page or the prompter: logged in the take and sent on /ws."""
+        data = await body(request)
+        msg = manager.mark(str(data.get("source") or "api")[:20], bool(data.get("framed")))
+        return web.json_response({"ok": True, "mark": msg})
+
+    @routes.get("/api/takes")
+    async def takes(_request):
+        return web.json_response({"ok": True, "takes": manager.takes.list()})
+
+    @routes.get(r"/api/takes/{take_id:[\w-]+}.{fmt:json|csv}")
+    async def take_file(request: web.Request):
+        take_id, fmt = request.match_info["take_id"], request.match_info["fmt"]
+        take = manager.takes.load(take_id)
+        if not take:
+            raise web.HTTPNotFound(text="No such take")
+        name = f"multicam-take-{take_id}.{fmt}"
+        headers = {"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-cache"}
+        if fmt == "csv":
+            return web.Response(text=to_csv(take), content_type="text/csv", charset="utf-8", headers=headers)
+        return web.json_response(take, headers=headers)
 
     # ----- LUTs ------------------------------------------------------------------
     def lut_path(name: str) -> Path:

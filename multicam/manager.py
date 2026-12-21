@@ -8,13 +8,13 @@ import logging
 import tempfile
 import time
 import uuid
-from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
 
 from . import __version__
 from .cameras import DRIVERS, Camera, CameraError
 from .cameras import preview as pv
+from .takes import TakeLog, now_iso, stamp, summary
 
 log = logging.getLogger(__name__)
 
@@ -30,11 +30,6 @@ DEFAULT_CONFIG: dict[str, Any] = {
 }
 
 
-def now_iso(ts: float | None = None) -> str:
-    """A time of day for the prompter and logs: local time with its UTC offset, to the millisecond."""
-    return datetime.fromtimestamp(time.time() if ts is None else ts).astimezone().isoformat(timespec="milliseconds")
-
-
 class CameraManager:
     def __init__(self, config_path: Path | None):
         self.config_path = config_path
@@ -47,6 +42,10 @@ class CameraManager:
         # .cube files live next to the config. A demo saves nothing permanently.
         self.lut_dir = (config_path.parent / "luts" if config_path
                         else Path(tempfile.gettempdir()) / "multicam-demo-luts")
+        # The marks (and live switches) of each recording, for the edit
+        self.takes = TakeLog(config_path.parent / "takes" if config_path
+                             else Path(tempfile.gettempdir()) / "multicam-demo-takes")
+        self._rolling = False   # any camera recording
 
     # ----- config ---------------------------------------------------------
     def load(self) -> None:
@@ -260,6 +259,7 @@ class CameraManager:
             "preview_presets": list(pv.PRESETS),
             "update": self.updater.state() if self.updater else None,
             "max_cameras": MAX_CAMERAS,
+            "take": summary(self.takes.current, recording=True) if self.takes.current else None,
             "cameras": [c.to_dict() for c in self.cameras],
         }
 
@@ -275,6 +275,37 @@ class CameraManager:
 
     def _on_camera_change(self, cam: Camera) -> None:
         self._emit({"type": "camera", "camera": cam.to_dict()})
+        self._check_take()
+
+    # ----- takes and marks ----------------------------------------------------------
+    def _check_take(self) -> None:
+        """A take starts when the first camera starts recording and ends when the last one stops."""
+        rolling = any(c.state.recording for c in self.cameras)
+        if rolling == self._rolling:
+            return
+        self._rolling = rolling
+        if rolling:
+            take = self.takes.start([{"id": c.id, "name": c.name} for c in self.cameras])
+            self._on_take_started()
+            log.info("take %s started", take["id"])
+        else:
+            take = self.takes.stop()
+            log.info("take %s ended", take and take["id"])
+        self._emit({"type": "take", "take": summary(take, recording=rolling) if take else None})
+
+    def _on_take_started(self) -> None:
+        """Hook for the live switcher: log which camera is live as the take starts."""
+
+    def mark(self, source: str = "page", framed: bool = False) -> dict[str, Any]:
+        """"That went wrong": ``{type: "freestyle_mark", at, ts, take_id, source, framed}`` to every listener.
+        ``framed``: pressed in multicam's page inside the PiPrompter, which was also told by postMessage."""
+        take = self.takes.current
+        entry = {**stamp(), "source": source, "framed": framed}
+        self.takes.add("mark", entry)
+        msg = {"type": "freestyle_mark", **entry, "take_id": take["id"] if take else None}
+        log.info("mark from %s%s", source, " (in the prompter)" if framed else "")
+        self._emit(msg)
+        return msg
 
     def _broadcast_list(self) -> None:
         self._emit(self.snapshot())
