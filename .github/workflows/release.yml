@@ -46,6 +46,12 @@ jobs:
       - name: Build app, portable zip and installer
         run: python scripts/build-windows.py
 
+      - name: Test the installer (fresh install, update over a running app, uninstall)
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem dist -Filter "MulticamViewer-Setup-*.exe" | Select-Object -First 1
+          python scripts/test-installer.py $setup.FullName
+
       - uses: actions/upload-artifact@v4
         with:
           name: multicam-windows

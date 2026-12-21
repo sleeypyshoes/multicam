@@ -18,7 +18,7 @@ import sys
 from pathlib import Path
 
 from .manager import CameraManager
-from .server import make_app
+from .server import WEB_DIR, make_app
 from .lan import LanAccess
 from .window import run_in_window, run_server
 
@@ -88,6 +88,29 @@ def show_running_app(default_port: int, timeout: float = 30.0) -> bool:
             pass
         time.sleep(0.5)
     return True   # it's there but not answering: don't start a second copy beside it
+
+
+def repair_install() -> None:
+    """The installed app's own files are incomplete (an update stopped halfway, as v0.9.8's could):
+    say so and run the last downloaded installer again, or open the download page."""
+    import ctypes
+    import subprocess
+    import webbrowser
+
+    setups = sorted((HOME / "update").glob("MulticamViewer-Setup-*.exe"), key=lambda p: p.stat().st_mtime)
+    if setups:
+        msg = ("Some of Multicam Viewer's files are missing, most likely because an update didn't finish.\n\n"
+               "Press OK to install it again. Your cameras and settings are kept.")
+    else:
+        msg = ("Some of Multicam Viewer's files are missing, most likely because an update didn't finish.\n\n"
+               "Press OK to open the download page, then run the Setup file. Your cameras and settings are kept.")
+    if ctypes.windll.user32.MessageBoxW(None, msg, "Multicam Viewer", 0x41) != 1:   # MB_OKCANCEL|ICONINFO
+        return
+    if setups:
+        subprocess.Popen([str(setups[-1]), "/SILENT", "/SUPPRESSMSGBOXES", "/CLOSEAPPLICATIONS", "/NORESTART"],
+                         close_fds=True)
+    else:
+        webbrowser.open("https://github.com/sleeypyshoes/multicam/releases/latest")
 
 
 def selftest(out: Path) -> int:
@@ -177,6 +200,9 @@ def main() -> None:
     args = ap.parse_args()
     if args.selftest:
         sys.exit(selftest(args.selftest))
+    if FROZEN and sys.platform == "win32" and not (WEB_DIR / "index.html").is_file():
+        repair_install()
+        return
     if FROZEN and not args.no_window:
         args.window = True
     if args.window:

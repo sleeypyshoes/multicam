@@ -44,10 +44,6 @@ VersionInfoProductName={#AppName}
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
-[InstallDelete]
-; files of the previous version that the new one doesn't have
-Type: filesandordirs; Name: "{app}\_internal"
-
 [Files]
 Source: "..\dist\Multicam Viewer\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
@@ -57,11 +53,22 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; AppUserModelID: "
 
 [Run]
 ; Not skipped when silent: after an update from inside the app, this starts the new version.
-Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall
+; /NOLAUNCH=1 (the build's install test) leaves it closed.
+Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall; Check: ShouldLaunch
 
 [Code]
 const
   AppMutex = 'MulticamViewerRunning';
+
+var
+  { the previous version's files, moved aside until the new ones are in (see PrepareToInstall) }
+  OldFiles: String;
+  Installed: Boolean;
+
+function ShouldLaunch(): Boolean;
+begin
+  Result := ExpandConstant('{param:NOLAUNCH|0}') <> '1';
+end;
 
 { Wait for a running Multicam (it holds AppMutex) to quit. After an update from inside the app it
   is closing its window as this starts. Returns False if the user gave up. }
@@ -94,6 +101,67 @@ end;
 function InitializeSetup(): Boolean;
 begin
   Result := WaitForApp(60, WizardSilent);
+end;
+
+{ Move the previous version's _internal folder aside. Windows refuses while any copy of the app is
+  still running (its DLLs are in there), so this is also the test that the app has really gone:
+  v0.9.8's update deleted the old files first, then found the exe still in use and stopped halfway,
+  leaving an app that couldn't start. Now nothing is touched until the old app is gone: ask it to
+  close, then end it, and if it still won't go, stop here with everything as it was. }
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Internal: String;
+  I, Code: Integer;
+begin
+  Result := '';
+  Internal := ExpandConstant('{app}\_internal');
+  OldFiles := Internal + '.old';
+  if not DirExists(Internal) then
+    Exit;
+  if DirExists(OldFiles) then
+    DelTree(OldFiles, True, True, True);
+  for I := 0 to 119 do
+  begin
+    if RenameFile(Internal, OldFiles) then
+    begin
+      Log('Moved the previous version aside to ' + OldFiles);
+      Exit;
+    end;
+    if I = 0 then
+      Exec(ExpandConstant('{sys}\taskkill.exe'), '/IM "{#AppExe}"', '', SW_HIDE, ewWaitUntilTerminated, Code);
+    if I = 60 then
+    begin
+      Log('The app is still running after 30 seconds: ending it');
+      Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM "{#AppExe}"', '', SW_HIDE, ewWaitUntilTerminated, Code);
+    end;
+    Sleep(500);
+  end;
+  OldFiles := '';
+  Result := 'Multicam Viewer is still running, or another program is using its files. Restart the PC, then run this installer again. Nothing was changed.';
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if (CurStep = ssPostInstall) and FileExists(ExpandConstant('{app}\_internal\multicam\web\index.html')) then
+  begin
+    Installed := True;
+    if (OldFiles <> '') and DirExists(OldFiles) then
+      DelTree(OldFiles, True, True, True);
+  end;
+end;
+
+{ Stopped partway: put the previous version back so it still starts }
+procedure DeinitializeSetup();
+var
+  Internal: String;
+begin
+  if Installed or (OldFiles = '') or not DirExists(OldFiles) then
+    Exit;
+  Internal := ExpandConstant('{app}\_internal');
+  Log('Setup did not finish: putting the previous version back');
+  if DirExists(Internal) then
+    DelTree(Internal, True, True, True);
+  RenameFile(OldFiles, Internal);
 end;
 
 function InitializeUninstall(): Boolean;
