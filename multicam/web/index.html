@@ -96,10 +96,12 @@
 
   <!-- Monitoring tool options. No dark backdrop, so you can see the effect. -->
   <div id="toolSheet" class="sheet-backdrop clear hidden">
-    <div class="sheet wide short">
+    <div class="sheet wide tools">
       <div class="sheet-head"><span>Monitoring tools</span><button class="btn quiet" id="toolSheetClose">Done</button></div>
-      <div class="tool-rows preview-rows" id="previewRows"></div>
-      <div class="tool-rows" id="toolRows"></div>
+      <div class="sheet-body tools-body">
+        <div class="tool-rows preview-rows" id="previewRows"></div>
+        <div class="tool-rows monitor-rows" id="toolRows"></div>
+      </div>
       <input type="file" id="lutFile" accept=".cube" class="hidden">
     </div>
   </div>

@@ -673,8 +673,7 @@ function renderPreviewRows() {
         el("b", {}, c.name),
         el("span", { class: "q" }, q ? q.value : "—"),
         el("span", { class: "hint" }, s ? s.value
-          : q ? "" : (c.state.connected ? "No preview quality setting" : "Not connected"))])),
-      el("h3", {}, "Monitoring")];
+          : q ? "" : (c.state.connected ? "No preview quality setting" : "Not connected"))]))];
   });
 }
 
@@ -718,6 +717,7 @@ function renderTools() {
   };
   const flip = (key, label = "On") => [label, tools[key], set({ [key]: !tools[key] })];
   const rows = [
+    el("h3", {}, "Monitoring"),
     optionRow("Zebra", [flip("zebra"), ...[70, 80, 90, 95, 100].map((v) =>
       [`${v}%`, tools.zebraLevel === v, set({ zebraLevel: v, zebra: true })])], "Stripes on anything this bright or brighter"),
     optionRow("Peaking", [flip("peaking"),
