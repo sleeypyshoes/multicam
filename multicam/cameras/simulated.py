@@ -14,7 +14,8 @@ import time
 
 from PIL import Image, ImageDraw, ImageEnhance, ImageFont
 
-from .base import KELVIN_KEY, Camera, CameraError, extra_setting, kelvin_note, snap_kelvin
+from .base import (FOCUS_POINT, FOCUS_RESET, KELVIN_KEY, Camera, CameraError, extra_setting, kelvin_note,
+                   parse_point, snap_kelvin)
 from .runtime import storage_info
 
 SIM_CARD_GB = 64
@@ -29,6 +30,7 @@ WB_VALUES = ["Auto", "Daylight", "Shade", "Cloudy", "Tungsten", "Fluorescent", "
 EV_VALUES = ["-3.0", "-2.0", "-1.7", "-1.3", "-1.0", "-0.7", "-0.3", "0", "+0.3", "+0.7", "+1.0", "+1.3", "+1.7",
              "+2.0", "+3.0"]
 FOCUS_MODES = ["Manual", "Automatic", "AF-C", "DMF"]
+FOCUS_AREAS = ["Wide", "Zone", "Centre Fix", "Spot M", "Tracking: Wide", "Tracking: Spot M"]
 KELVIN_RANGE = (2500, 9900, 100)
 
 PALETTES = [
@@ -111,6 +113,8 @@ class SimulatedCamera(Camera):
         self._kelvin = 5600
         self._ev = "0"
         self._focus = "AF-C"
+        self._area = "Wide"
+        self._point: list[float] | None = None
         self._refresh_extra()
         self._rec_started: float | None = None
         self._bg: Image.Image | None = None
@@ -187,6 +191,7 @@ class SimulatedCamera(Camera):
         self._card_free = float(self.options.get("card_free_gb", SIM_CARD_FREE_GB[self.index % 4])) * 1e9
         self._card_seen = time.monotonic()
         self._update_card()
+        self._refresh_extra()
         self.notify()
         start = time.monotonic()
         last_notify = 0.0
@@ -215,8 +220,20 @@ class SimulatedCamera(Camera):
             extra_setting(KELVIN_KEY, "Kelvin", "Exposure", "range", value=str(self._kelvin) if kelvin_on else None,
                           min=lo, max=hi, step=step, hint="Setting this switches white balance to Kelvin"),
             extra_setting("focus_mode", "Focus mode", "Focus", "choice", value=self._focus, options=FOCUS_MODES),
+            extra_setting("focus_area", "Focus area", "Focus", "choice", value=self._area, options=FOCUS_AREAS,
+                          readonly=self._focus == "Manual",
+                          hint="Needs an autofocus mode" if self._focus == "Manual" else None),
             extra_setting("autofocus", "Autofocus", "Focus", "button", options=["Focus now"]),
         ]
+        manual = self._focus == "Manual"
+        self.state.touch = {
+            "available": not manual, "how": "touch", "point": self._point,
+            "reason": "The camera is on manual focus. Switch to AF-C or AF-S first" if manual else None,
+            "reset": "Cancel touch focus" if self._point else None}
+        x, y = self._point or (0.5, 0.5)
+        self.set_focus_boxes([] if manual or not self.state.connected else
+                             [{"kind": "tracking" if self._area.startswith("Tracking") else "focus", "state": "focused",
+                               "x": round(x - 0.05, 4), "y": round(y - 0.08, 4), "w": 0.1, "h": 0.16}])
         self.state.extra = mine + [e for e in self.state.extra if e.get("group") == "Preview"]
 
     async def set_setting(self, key: str, value: str) -> str | None:
@@ -230,6 +247,18 @@ class SimulatedCamera(Camera):
             if value not in FOCUS_MODES:
                 raise CameraError(f"{value} is not a valid focus mode")
             self._focus = value
+            if value == "Manual":
+                self._point = None
+        elif key == "focus_area":
+            if value not in FOCUS_AREAS:
+                raise CameraError(f"{value} is not a focus area")
+            self._area = value
+        elif key == FOCUS_POINT:
+            if self._focus == "Manual":
+                raise CameraError("The camera is on manual focus. Switch to AF-C or AF-S first")
+            self._point = list(parse_point(value))
+        elif key == FOCUS_RESET:
+            self._point = None
         elif key == "autofocus":
             if self._focus == "Manual":
                 raise CameraError("Autofocus needs an AF focus mode (the camera is on manual focus)")

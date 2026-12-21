@@ -32,21 +32,40 @@ https://support.d-imaging.sony.co.jp/app/sdk/en/index.html
    This makes `bridge/build/multicam-crsdk-bridge`, which the app finds
    automatically.
 
-**Status (SDK v2.02.00):** builds and runs on Windows 11, but has not been tested
-with a real camera yet. Not yet built on Linux or a Pi. The Python side is tested against
-a fake helper (`tools/fake_crsdk_bridge.py`) that speaks the same protocol.
+**Status (SDK v2.02.00):** works on Windows 11 with a real A7 IV over Wi-Fi (December 2026):
+1024 x 576 live view at just under 30 fps, 70 or so settings, touch to focus and tracking, battery and card
+time. Recording hasn't been tried from the app yet. Not yet built on Linux or a Pi. The Python side is
+also tested against a fake helper (`tools/fake_crsdk_bridge.py`) that speaks the same protocol.
 
 ## Camera setup (A7 IV)
 
 1. *Menu › Network › Wi-Fi › Access Point Set.*: join the same Wi-Fi as the Pi.
 2. *Menu › Network › Remote Shoot › PC Remote*: **On**, connection method
-   **Access Point** (Wi-Fi), and turn **PC Remote Cnct Method** to
-   *User Authentication* if you want SSH login (newer firmware may require it).
+   **Access Point** (Wi-Fi). FTP isn't needed and can stay off.
 3. Note the camera's IP (shown in *Network › Wi-Fi › IP address*, or set a fixed
    one in your router).
 4. In the app: **Cameras › Add**, type *Sony (Camera Remote SDK)*, enter the IP
-   and, if set, the user/password. The camera may ask you to confirm the
-   connection the first time.
+   and the camera's user name and password. They're on the camera under *Menu › Network ›
+   Network Option › Access Authen. Settings › Access Authen. Info* (not needed if
+   Access Authentication is off).
+
+If the aperture can be read but not changed, turn the lens's aperture ring to **A**.
+
+## Touch to focus
+
+In the single-camera view, tap the picture. In the grid, press and hold it (a tap still opens the camera).
+What a tap does is the camera's own setting, *Focus › Touching the picture*:
+
+- **Touch tracking**: follows what you tap until you press *Cancel touch focus*.
+- **Off**: moves the focus area to where you tap (switching to Spot M first if needed). *Back to ...* undoes it.
+
+Neither works in manual focus. The frames on the picture are the camera's own (*Monitoring tools › Focus boxes*);
+green is in focus.
+
+## Settings
+
+The app shows every setting in `multicam/cameras/sony_settings.py` that the camera reports, and greys out what it
+won't change at the moment. To see everything a camera has, send the helper `{"cmd":"dump","req":1}` once connected.
 
 Values (ISO, shutter, ...) are converted from the SDK's raw codes in
 `multicam/cameras/sony_crsdk.py`.

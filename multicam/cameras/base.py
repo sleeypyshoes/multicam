@@ -23,7 +23,7 @@ FIRST_RETRY = 0.2  # seconds before reconnecting after a working link drops
 MAX_RETRY = 4.0    # longest wait between tries while a camera can't be reached
 
 # Groups that extra, camera-specific settings are shown under (as tabs).
-EXTRA_GROUPS = ("Exposure", "Focus", "Image", "Still", "Preview", "Other")
+EXTRA_GROUPS = ("Exposure", "Focus", "Image", "Movie", "Still", "Preview", "Other")
 EXTRA_TYPES = ("choice", "toggle", "range", "button", "text")
 
 
@@ -44,6 +44,20 @@ def extra_setting(key: str, label: str, group: str = "Other", type: str = "choic
 
 # The extra setting cameras use for a colour temperature typed in, in kelvin.
 KELVIN_KEY = "kelvin"
+
+# Tapping the picture: set to "x,y" (0..1 from the top left) to focus there, and FOCUS_RESET to undo that.
+# They go the same way as any setting, so a relay box passes them on. See ``CameraState.touch``.
+FOCUS_POINT, FOCUS_RESET = "focus_point", "focus_reset"
+
+
+def parse_point(value: str) -> tuple[float, float]:
+    try:
+        x, y = (float(v) for v in str(value).split(","))
+    except ValueError:
+        raise CameraError(f"{value} isn't a point on the picture") from None
+    if not (0 <= x <= 1 and 0 <= y <= 1):
+        raise CameraError(f"{value} is outside the picture")
+    return x, y
 
 
 def snap_kelvin(value: float, lo: float, hi: float, step: float | None) -> int:
@@ -107,6 +121,11 @@ class CameraState:
     has_frame: bool = False
     # Camera-specific settings beyond the main ones, see ``extra_setting``
     extra: list[dict[str, Any]] = field(default_factory=list)
+    # Touch to focus: {"available", "reason" (why not), "how", "point" ([x, y] or None), "reset" (the undo
+    # button's label, or None if there is nothing to undo)}. None if the camera has no such thing.
+    touch: dict[str, Any] | None = None
+    # The frames the camera draws: [{"kind": focus|face|tracking, "state", "x", "y", "w", "h"}], all 0..1
+    focus_boxes: list[dict[str, Any]] = field(default_factory=list)
     # How long the last record commands took to be acknowledged, in ms
     record_latency_ms: int | None = None
     # App version of the relay box this camera is reached through (relay driver only)
@@ -132,6 +151,8 @@ class CameraState:
             "height": self.height,
             "has_frame": self.has_frame,
             "extra": [dict(e) for e in self.extra],
+            "touch": dict(self.touch) if self.touch else None,
+            "focus_boxes": list(self.focus_boxes),
             "record_latency_ms": self.record_latency_ms,
             "box_version": self.box_version,
         }
@@ -223,6 +244,14 @@ class Camera:
         # Called when the driver changes its own options (e.g. the preview quality), to save them
         self.on_options_changed: Callable[[], None] | None = None
         self.battery_est = BatteryEstimator()
+        # Called when only the focus frames moved (many times a second, so apart from ``notify``)
+        self.on_boxes: Callable[[Camera], None] | None = None
+
+    def set_focus_boxes(self, boxes: list[dict[str, Any]]) -> None:
+        if boxes != self.state.focus_boxes:
+            self.state.focus_boxes = boxes
+            if self.on_boxes:
+                self.on_boxes(self)
 
     # ----- battery and card ---------------------------------------------------
     def sample_battery(self, now: float | None = None) -> None:
@@ -314,6 +343,7 @@ class Camera:
         self.state.connected = False
         self.state.connecting = False
         self.state.recording = False
+        self.state.focus_boxes = []
         self.notify()
 
     async def _supervise(self) -> None:
@@ -340,6 +370,7 @@ class Camera:
             # the camera recording. Drivers refresh it when they reconnect.
             self.state.connected = False
             self.state.connecting = False
+            self.state.focus_boxes = []
             self.notify()
             await asyncio.sleep(delay)
             delay = min(max(delay * 2, 1.0), MAX_RETRY)

@@ -38,7 +38,7 @@ const SETTING_SHORT = { iso: "ISO", shutter: "", aperture: "", white_balance: "W
 const KELVIN_KEY = "kelvin";   // the typed colour temperature, an extra setting on some cameras
 let SETTING_LABELS = { iso: "ISO", shutter: "Shutter", aperture: "Aperture", white_balance: "White balance" };
 // Camera-specific extra settings (state.extra) get a tab per group. "Exposure" ones join the Exposure tab.
-const EXTRA_TABS = ["Focus", "Image", "Still", "Preview", "Other"];
+const EXTRA_TABS = ["Focus", "Image", "Movie", "Still", "Preview", "Other"];
 const extraOf = (cam, key) => (cam?.state.extra || []).find((e) => e.key === key);
 const labelOf = (cam, key) => extraOf(cam, key)?.label || SETTING_LABELS[key] || key;
 // A relay box's app version, and a warning if it isn't the same as this app's.
@@ -191,6 +191,7 @@ function connectWs() {
       state.take = msg.take || null;
       setSwitcher(msg.switcher);
       state.cameras.forEach(trackRec);
+      state.cameras.forEach((c) => setFocusBoxes(c.id, c.state.focus_boxes));
       renderAll();
     } else if (msg.type === "freestyle_mark") {
       toast(msg.take_id ? "Marked" : "Marked (nothing is recording)");
@@ -207,7 +208,10 @@ function connectWs() {
     } else if (msg.type === "update") {
       state.update = msg.update;
       renderUpdate();
+    } else if (msg.type === "focus_boxes") {
+      setFocusBoxes(msg.camera_id, msg.boxes);
     } else if (msg.type === "camera") {
+      setFocusBoxes(msg.camera.id, msg.camera.state.focus_boxes);
       const i = state.cameras.findIndex((c) => c.id === msg.camera.id);
       if (i >= 0) state.cameras[i] = msg.camera; else state.cameras.push(msg.camera);
       trackRec(msg.camera);
@@ -403,7 +407,7 @@ function markAllFrozen() {
 
 function buildTile(cam) {
   const tile = el("div", { class: "tile", "data-id": cam.id, onclick: () => tileTap(cam.id) },
-    el("div", { class: "pic" },
+    holdToFocus(el("div", { class: "pic" },
       el("canvas"),
       el("div", { class: "offline" }),
       el("div", { class: "frozen hidden" }),
@@ -415,7 +419,7 @@ function buildTile(cam) {
         el("span", { class: "badge rec hidden" }, el("span", { class: "dot" }), el("span", { class: "timer" }, "00:00")),
         el("span", { class: "badge power hidden" }, "Low power"),
         el("span", { class: "badge card hidden" }, icon("card"), el("span", { class: "card-text" })),
-        el("span", { class: "badge batt hidden" }))),
+        el("span", { class: "badge batt hidden" }))), cam.id),
     el("div", { class: "bottom" }));
   fillTile(tile, cam);
   return tile;
@@ -584,7 +588,8 @@ function renderFocus() {
   const groups = EXTRA_TABS.filter((g) => extra.some((e) => e.group === g));
   syncExtraTabs(groups);
   for (const g of groups) renderExtra(document.querySelector(`.tab[data-tab="x-${g}"] .settings`), cam,
-    extra.filter((e) => e.group === g));
+    [...(g === "Focus" ? touchItems(cam) : []), ...extra.filter((e) => e.group === g)]);
+  renderTouch(cam);
   const tabs = ["exposure", "monitor", ...(recordingKeys.length ? ["recording"] : []), ...groups.map((g) => `x-${g}`)];
   showTab(tabs.includes(state.tab) ? state.tab : "exposure", recordingKeys.length > 0);
   $("#copyBtn").classList.toggle("hidden", !multi);
@@ -650,7 +655,7 @@ function renderExtra(box, cam, items) {
       return el("div", { class: cls + " wide range" }, head, entry, input, hint);
     }
     const big = el("span", { class: value.length > 7 ? "long" : "" }, value);
-    if (e.type === "text") return el("button", { class: "setting", disabled: "" }, head, big);
+    if (e.type === "text") return el("button", { class: "setting" + (hint ? " wide" : ""), disabled: "" }, head, big, hint);
     const toggle = e.type === "toggle";
     return el("button", { class: cls + (toggle ? " toggle" + (value === "On" ? " on" : "") : ""),
       onclick: toggle ? () => applySetting(cam.id, e.key, value === "On" ? "Off" : "On") : () => openPicker(cam.id, e.key),
@@ -669,6 +674,67 @@ function renderSettings(box, cam, keys) {
     el("button", { class: "setting" + (pending ? " pending" : ""), onclick: () => openPicker(cam.id, k),
       ...(locked ? { disabled: "" } : {}) },
     el("small", {}, SETTING_LABELS[k] || k), el("span", { class: value.length > 7 ? "long" : "" }, value))));
+}
+
+// ---------------------------------------------------------------- touch to focus
+// Tap the picture in the single-camera view, or press and hold it in the grid (where a tap opens or
+// picks the camera). Cameras without it (cam.state.touch is null) ignore both.
+const HOLD_MS = 500, HOLD_MOVE = 12;
+
+async function focusAt(camId, canvas, clientX, clientY) {
+  const cam = state.cameras.find((c) => c.id === camId), touch = cam?.state.touch;
+  if (!touch || !cam.state.connected) return;
+  const r = canvas.getBoundingClientRect();
+  const x = (clientX - r.left) / r.width, y = (clientY - r.top) / r.height;
+  if (!(x >= 0 && x <= 1 && y >= 0 && y <= 1)) return;   // the black beside the picture
+  if (!touch.available) { markTap(camId, x, y, "error"); toast(`${cam.name}: ${touch.reason}`, true); return; }
+  markTap(camId, x, y, "asking");
+  const result = await applySetting(camId, "focus_point", `${x.toFixed(4)},${y.toFixed(4)}`);
+  const last = tapMarks.get(camId);
+  if (last && last.x === x && last.y === y) markTap(camId, x, y, result.ok ? "ok" : "error");
+}
+
+function holdToFocus(pic, camId) {
+  let timer = null, from = null, held = false;
+  const stop = () => { clearTimeout(timer); timer = null; };
+  pic.addEventListener("pointerdown", (e) => {
+    held = false;
+    stop();
+    if (e.button !== 0 || !e.isPrimary) return;
+    from = [e.clientX, e.clientY];
+    timer = setTimeout(() => {
+      timer = null;
+      if (!state.cameras.find((c) => c.id === camId)?.state.touch) return;
+      held = true;
+      focusAt(camId, pic.querySelector("canvas"), ...from);
+    }, HOLD_MS);
+  });
+  pic.addEventListener("pointermove", (e) => {
+    if (timer && Math.hypot(e.clientX - from[0], e.clientY - from[1]) > HOLD_MOVE) stop();
+  });
+  for (const type of ["pointerup", "pointercancel", "pointerleave"]) pic.addEventListener(type, stop);
+  pic.addEventListener("click", (e) => { if (held) { held = false; e.stopPropagation(); } });   // not also a tap
+  pic.addEventListener("contextmenu", (e) => e.preventDefault());
+  return pic;
+}
+
+// The top of the Focus tab: whether a tap works now, and the way back
+function touchItems(cam) {
+  const t = cam.state.touch;
+  if (!t) return [];
+  const items = [{ key: "touch_info", label: "Touch to focus", type: "text", options: [],
+    value: t.available ? (t.how === "tracking" ? "Tap the picture to track" : "Tap the picture") : "Not now",
+    hint: t.available ? null : t.reason }];
+  if (t.reset) items.push({ key: "focus_reset", label: "Focus point", type: "button", options: [t.reset] });
+  return items;
+}
+
+function renderTouch(cam) {
+  const t = cam.state.connected ? cam.state.touch : null, btn = $("#focusReset");
+  $("#focusImg").classList.toggle("can-focus", !!t?.available);
+  btn.classList.toggle("hidden", !t?.reset);
+  btn.disabled = state.pending[`${cam.id}/focus_reset`] !== undefined;
+  setText(btn, t?.reset || "");
 }
 
 // ---------------------------------------------------------------- live switching
@@ -1020,6 +1086,7 @@ function renderTools() {
     "A guide only: the preview is small, so check critical focus on the camera"),
     optionRow("Exposure", [flip("falseColour", "False colour"), flip("histogram", "Histogram")],
       "The histogram shows in the single-camera view"),
+    optionRow("Focus boxes", [flip("focusBoxes")], "The camera's own frames, where it sends them: green is in focus"),
     optionRow("Guides", [flip("guides"), ...[["thirds", "Thirds"], ["centre", "Centre"], ["safe", "Safe area"]]
       .map(([k, label]) => [label, tools[k], set({ [k]: !tools[k], guides: true })])]),
     optionRow("Frame", Object.keys(FRAME_SHAPES).map((v) =>
@@ -1197,6 +1264,8 @@ const QUICK_SHORT = { ...SETTING_SHORT, exposure_comp: "EV" };
 const FOCUS_SHORT = { Manual: "MF", "Manual Focus": "MF", Automatic: "AF-S", "Automatic Continuous": "AF-C",
   "Single AF": "AF-S", "Continuous AF": "AF-C", "Preset Focus": "PF" };
 const focusShort = (v) => FOCUS_SHORT[v] || String(v ?? "—");
+const areaShort = (v) => String(v ?? "—").replace("Tracking: ", "Track ").replace("Expand Flexible Spot", "Expand")
+  .replace("Flexible Spot: ", "Spot ");
 const isManualFocus = (v) => focusShort(v) === "MF";
 const REC_ARM_MS = 3000;
 
@@ -1222,7 +1291,7 @@ function quickLock(cam, item) {
   if (item.extra?.readonly) {
     return item.key === "exposure_comp"
       ? "The camera won't change exposure compensation in its current mode (for example M with a fixed ISO)"
-      : `The camera won't change ${item.label.toLowerCase()} right now`;
+      : item.extra.hint || `The camera won't change ${item.label.toLowerCase()} right now`;
   }
   if (!item.options.length) {
     return item.key === "aperture" ? "Fixed on this camera, or set on the lens" : `${item.label} can't be changed from here on this camera`;
@@ -1239,6 +1308,9 @@ function fillStrip(bottom, cam) {
   const focus = s.connected ? quickItem(cam, "focus_mode") : null;
   if (focus) Object.assign(focus, { shown: state.pending[`${cam.id}/focus_mode`] ?? focus.value,
     pending: state.pending[`${cam.id}/focus_mode`] !== undefined, lock: quickLock(cam, focus) });
+  const area = s.connected ? quickItem(cam, "focus_area") : null;
+  if (area) Object.assign(area, { shown: state.pending[`${cam.id}/focus_area`] ?? area.value,
+    pending: state.pending[`${cam.id}/focus_area`] !== undefined, lock: quickLock(cam, area) });
   const af = s.connected ? extraOf(cam, "autofocus") : null;
   const afBusy = state.pending[`${cam.id}/autofocus`] !== undefined;
   const afLock = af && (af.readonly ? "The camera won't autofocus right now"
@@ -1246,6 +1318,7 @@ function fillStrip(bottom, cam) {
   const armed = state.recArm?.camId === cam.id && state.recArm.until > now;
   const open = state.quick?.camId === cam.id ? state.quick.key : null;
   const shows = [items.map((i) => [i.key, i.shown, i.pending, i.lock]), focus && [focus.shown, focus.pending, focus.lock],
+    area && [area.shown, area.pending, area.lock],
     af && [afBusy, afLock], s.connected, s.recording, armed, open, state.recBusy[cam.id]];
   fill(bottom, shows, () => {
     const readouts = items.map((it) => {
@@ -1263,6 +1336,11 @@ function fillStrip(bottom, cam) {
       "aria-label": `Focus mode ${focus.shown}`, "aria-haspopup": "dialog", ...(focus.lock ? { "aria-disabled": "true" } : {}),
       onclick: (e) => { e.stopPropagation(); if (!focus.lock) openQuick(cam.id, "focus_mode", e.currentTarget); } },
     focusShort(focus.shown)));
+    if (area) actions.push(el("button", { class: "chip q focus_area" + (area.pending ? " pending" : "") + (open === "focus_area" ? " open" : ""),
+      "data-key": "focus_area", title: area.lock || `Focus area: ${area.shown}. Tap to change`,
+      "aria-label": `Focus area ${area.shown}`, "aria-haspopup": "dialog", ...(area.lock ? { "aria-disabled": "true" } : {}),
+      onclick: (e) => { e.stopPropagation(); if (!area.lock) openQuick(cam.id, "focus_area", e.currentTarget); } },
+    areaShort(area.shown)));
     if (af) actions.push(el("button", { class: "chip af" + (afBusy ? " pending" : ""), "data-key": "autofocus",
       title: afLock || "Focus now (one-shot autofocus)", "aria-label": "Autofocus now", ...(afLock ? { "aria-disabled": "true" } : {}),
       onclick: (e) => { e.stopPropagation(); if (!afLock && !afBusy) quickAutofocus(cam); } }, afBusy ? "AF…" : "AF"));
@@ -1792,6 +1870,8 @@ async function init() {
   $("#prevCam").onclick = () => stepFocus(-1);
   $("#nextCam").onclick = () => stepFocus(1);
   $("#focusRecBtn").onclick = () => { const c = focusCam(); if (c) toggleRecord(c); };
+  $("#focusImg").onclick = (e) => { if (state.focusId) focusAt(state.focusId, e.currentTarget, e.clientX, e.clientY); };
+  $("#focusReset").onclick = () => { if (state.focusId) applySetting(state.focusId, "focus_reset", "1"); };
   $("#toolsBtn").onclick = () => openTools();
   $("#updateBtn").onclick = onUpdateClick;
   $("#toolSheetClose").onclick = closeTools;

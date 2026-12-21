@@ -20,7 +20,8 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
-from .base import KELVIN_KEY, SETTING_LABELS, Camera, CameraError, extra_setting, kelvin_note, snap_kelvin
+from .base import (FOCUS_POINT, FOCUS_RESET, KELVIN_KEY, SETTING_LABELS, Camera, CameraError, extra_setting,
+                   kelvin_note, parse_point, snap_kelvin)
 from .preview import jpeg_size
 from .runtime import bitrate_from_text, same_storage, storage_info
 
@@ -40,6 +41,15 @@ MOVIE_FORMAT_NAMES = ("moviequality", "movieformat", "videoformat", "recordingfo
 SHOTS_NAMES = ("availableshots",)
 # Sony properties libgphoto2 has no name for. Logged when they change, to learn what they hold.
 SONY_PROBE = ("d22e", "d22f", "d230", "d232", "d21d")
+# Touch to focus on the A7 III: where its Flexible Spot is, as x << 16 | y on a 640 x 360 grid. The camera
+# only uses it in the Flexible Spot focus areas, and keeps the whole spot inside the picture.
+SPOT_POSITION = "d232"
+SPOT_GRID = (640, 360)
+SPOT_LIMITS = {   # focus area -> (x from, x to, y from, y to), measured on the camera
+    "Flexible Spot: S": (65, 575, 20, 340), "Expand Flexible Spot": (65, 575, 20, 340),
+    "Flexible Spot: M": (80, 560, 30, 330), "Flexible Spot: L": (95, 545, 40, 320),
+}
+SPOT_FOR_TOUCH = "Flexible Spot: M"
 STORAGE_REFRESH = 30.0  # seconds between reads of the card's free space
 # libgphoto2 CameraStorageInformation.fields bits
 SI_MAXCAPACITY, SI_FREESPACEKBYTES, SI_FREESPACEIMAGES = 1 << 6, 1 << 7, 1 << 8
@@ -166,6 +176,22 @@ def same_value(a: Any, b: Any) -> bool:
         return str(a).strip() == str(b).strip()
 
 
+def spot_value(area: str, x: float, y: float) -> int:
+    """The camera's number for a point on the picture (0..1), kept where that spot size can go."""
+    x0, x1, y0, y1 = SPOT_LIMITS[area]
+    px = min(x1, max(x0, round(x * SPOT_GRID[0])))
+    py = min(y1, max(y0, round(y * SPOT_GRID[1])))
+    return px << 16 | py
+
+
+def spot_point(raw: Any) -> list[float] | None:
+    try:
+        v = int(float(raw))
+    except (TypeError, ValueError):
+        return None
+    return [round((v >> 16) / SPOT_GRID[0], 4), round((v & 0xFFFF) / SPOT_GRID[1], 4)]
+
+
 def parse_battery(raw: Any) -> int | None:
     try:
         return max(0, min(100, int(float(str(raw).strip().rstrip("%")))))
@@ -189,6 +215,7 @@ class GPhoto2Camera(Camera):
         self._shots: int | None = None
         self._probe: dict[str, str] = {}
         self._extra: dict[str, dict[str, Any]] = {}  # our key -> {"name", "labels", "raw", "type"}
+        self._area_before: str | None = None         # focus area before a tap switched it to a spot
         self.fps_limit = float(self.options.get("fps", 30))
         # What the box sends to monitors (size, frame rate, JPEG quality). Saved in settings_file if given.
         # The frame rate is kept by fetching fewer frames from the camera, so the shaper doesn't drop any.
@@ -405,10 +432,62 @@ class GPhoto2Camera(Camera):
         if cfg.get("shots") is not None:
             self._shots = cfg["shots"]
         probe = cfg.get("probe") or {}
+        self._refresh_touch(probe.get(SPOT_POSITION))
         if probe and probe != self._probe:
             log.info("camera %s unnamed Sony values: %s", self.id,
                      ", ".join(f"{k}={v}" for k, v in sorted(probe.items())))
             self._probe = probe
+
+    def _refresh_touch(self, spot: Any) -> None:
+        """What a tap on the picture can do now. None on cameras without a spot this driver knows how to move."""
+        area = self.state.get_extra("focus_area")
+        if spot is None or area is None or SPOT_FOR_TOUCH not in area["options"]:
+            self.state.touch = None
+            return
+        mode = (self.state.get_extra("focus_mode") or {}).get("value")
+        on_spot = area["value"] in SPOT_LIMITS
+        if not on_spot:
+            self._area_before = None
+        reason = None
+        if mode in ("Manual", "MF"):
+            reason = "The camera is on manual focus. Switch to AF-C or AF-S first"
+        elif area["readonly"] and not on_spot:
+            reason = "The camera won't change its focus area right now"
+        self.state.touch = {
+            "available": reason is None, "reason": reason, "how": "spot",
+            "point": spot_point(spot) if on_spot else None,
+            "reset": f"Back to {self._area_before or 'Wide'}" if on_spot and not area["readonly"] else None}
+
+    async def _focus_at(self, x: float, y: float) -> None:
+        touch = self.state.touch
+        if touch is None:
+            raise CameraError("This camera can't focus where you tap")
+        if not touch["available"]:
+            raise CameraError(touch["reason"])
+        area = self.state.get_extra("focus_area")["value"]
+        if area not in SPOT_LIMITS:
+            before, area = area, SPOT_FOR_TOUCH
+            await self._set_extra("focus_area", area)
+            self._area_before = before
+        raw = spot_value(area, x, y)
+        try:
+            now = await self._call(self._set, SPOT_POSITION, str(raw), True)
+            if (self.state.get_extra("focus_mode") or {}).get("value") in ("Automatic", "AF-S"):
+                await self._call(self._press, "autofocus", 1)   # AF-C moves by itself, AF-S has to be asked
+        except Exception as exc:  # noqa: BLE001 - gphoto2 errors are worth showing
+            raise CameraError(f"Camera refused the focus point: {exc}") from exc
+        if not same_value(now, raw):
+            raise CameraError("The camera didn't move its focus point. Try again, or check its focus area")
+        self._refresh_touch(raw)
+        self.notify()
+
+    async def _focus_reset(self) -> None:
+        if self.state.touch is None:
+            raise CameraError("This camera can't focus where you tap")
+        await self._set_extra("focus_area", self._area_before or "Wide")
+        self._area_before = None
+        self._refresh_touch(0)
+        self.notify()
 
     def _apply_storage(self, card: dict[str, Any] | None) -> None:
         if card is None:
@@ -475,8 +554,16 @@ class GPhoto2Camera(Camera):
         if self.handles_preview(key):
             await self.set_preview(key, value)
             return None
+        if key == FOCUS_POINT:
+            return await self._focus_at(*parse_point(value))
+        if key == FOCUS_RESET:
+            return await self._focus_reset()
         if key in self._extra:
-            return await self._set_extra(key, value)
+            note = await self._set_extra(key, value)
+            if key in ("focus_area", "focus_mode") and self.state.touch is not None:
+                self._refresh_touch(self._probe.get(SPOT_POSITION, 0))
+                self.notify()
+            return note
         name = self._names.get(key)
         labels = self.state.options.get(key, [])
         raws = self._raw.get(key, [])

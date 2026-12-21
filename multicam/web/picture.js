@@ -21,6 +21,7 @@ const tools = {
   peaking: false, peakColour: "Red", peakLevel: "Medium",
   falseColour: false, histogram: false,
   guides: false, thirds: true, centre: false, safe: false, frame: "Off",
+  focusBoxes: true,   // the camera's own focus, face and tracking frames
   captions: true,   // the PiPrompter's live captions, when multicam is in its frame
   cams: {},   // camId -> { squeeze: 1, lut: "", lutOn: false }
 };
@@ -413,6 +414,7 @@ function drawView(view, player) {
   const needsGpu = tools.zebra || tools.peaking || tools.falseColour || lut;
   if (!needsGpu || !gpu.draw(ctx, bmp, w, h, lut, scale)) ctx.drawImage(bmp, 0, 0, w, h);
   if (tools.guides) drawGuides(ctx, w, h, scale);
+  drawFocus(ctx, view.camId, w, h, scale);
 
   if (view.hist) {
     view.hist.classList.toggle("hidden", !tools.histogram);
@@ -449,6 +451,45 @@ function drawGuides(ctx, w, h, scale) {
   // dark edge under a light line, so it shows on any picture
   ctx.strokeStyle = "rgba(0,0,0,.55)"; ctx.lineWidth = 3 * scale; ctx.stroke(lines);
   ctx.strokeStyle = "rgba(255,255,255,.85)"; ctx.lineWidth = scale; ctx.stroke(lines);
+}
+
+// ---------------------------------------------------------------- focus frames and taps
+const focusBoxes = new Map();   // camId -> [{ kind, state, x, y, w, h }] as the camera draws them, 0..1
+const tapMarks = new Map();     // camId -> { x, y, at, state: "asking" | "ok" | "error" }: the last tap to focus
+const TAP_SHOWS_MS = 1500;
+const BOX_COLOURS = { focused: "#3ecf72", searching: "#ffb020", moving: "#ffb020" };
+
+function setFocusBoxes(id, boxes) {
+  focusBoxes.set(id, boxes || []);
+  if (tools.focusBoxes) players.get(id)?.redraw();
+}
+
+function markTap(id, x, y, how) {
+  tapMarks.set(id, { x, y, at: performance.now(), state: how });
+  players.get(id)?.redraw();
+  // drawn once more when it's over, so it goes away on a still picture too
+  if (how !== "asking") setTimeout(() => players.get(id)?.redraw(), TAP_SHOWS_MS + 50);
+}
+
+// Corner brackets, dark-edged like the guides
+function bracket(ctx, x, y, w, h, colour, scale) {
+  const c = Math.min(w, h) * 0.3, p = new Path2D();
+  for (const [cx, cy, sx, sy] of [[x, y, 1, 1], [x + w, y, -1, 1], [x, y + h, 1, -1], [x + w, y + h, -1, -1]]) {
+    p.moveTo(cx + c * sx, cy); p.lineTo(cx, cy); p.lineTo(cx, cy + c * sy);
+  }
+  ctx.strokeStyle = "rgba(0,0,0,.6)"; ctx.lineWidth = 4.5 * scale; ctx.stroke(p);
+  ctx.strokeStyle = colour; ctx.lineWidth = 2 * scale; ctx.stroke(p);
+}
+
+function drawFocus(ctx, id, w, h, scale) {
+  if (tools.focusBoxes) for (const b of focusBoxes.get(id) || [])
+    bracket(ctx, b.x * w, b.y * h, b.w * w, b.h * h, BOX_COLOURS[b.state] || "#fff", scale);
+  const tap = tapMarks.get(id);
+  if (!tap || (tap.state !== "asking" && performance.now() - tap.at > TAP_SHOWS_MS)) return;
+  const r = Math.max(18 * scale, Math.min(w, h) * 0.05), ring = new Path2D();
+  ring.arc(tap.x * w, tap.y * h, r, 0, Math.PI * 2);
+  ctx.strokeStyle = "rgba(0,0,0,.6)"; ctx.lineWidth = 5 * scale; ctx.stroke(ring);
+  ctx.strokeStyle = tap.state === "error" ? "#ff5a50" : "#f2b84b"; ctx.lineWidth = 2.5 * scale; ctx.stroke(ring);
 }
 
 const sampler = document.createElement("canvas");

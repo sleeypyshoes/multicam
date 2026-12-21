@@ -13,9 +13,13 @@
 //   {"cmd":"liveview","req":2,"on":true,"fps":30}
 //   {"cmd":"set","req":3,"prop":"iso","value":800}
 //   {"cmd":"record","req":4,"on":true}
+//   {"cmd":"touch","req":5,"x":0.5,"y":0.5}     touch the picture there (0..1), as on the camera's own screen
+//   {"cmd":"press","req":6,"button":"s1","on":true}   s1 (half-press), tracking_af_on, cancel_touch
+//   {"cmd":"dump","req":7}                      every property the camera has, for working out new settings
 //   {"cmd":"quit"}
 // Every command with "req" gets a reply: {"req":N,"ok":true,...} or {"req":N,"ok":false,"error":"..."}
-// Unprompted events: {"event":"props","props":{...}}, {"event":"disconnected","reason":"..."}
+// Unprompted events: {"event":"props","props":{...}}, {"event":"disconnected","reason":"..."},
+//   {"event":"boxes","boxes":[{"kind":"focus","state":2,"x":0.4,"y":0.4,"w":0.1,"h":0.1}]}  (0..1, top left)
 //
 // Builds on Windows and Linux against Camera Remote SDK v2.02: see docs/sony-sdk.md.
 
@@ -107,6 +111,7 @@ struct Cmd {
     std::map<std::string, std::string> v;
     std::string str(const std::string& k, const std::string& d = "") const { auto i = v.find(k); return i == v.end() ? d : i->second; }
     long long num(const std::string& k, long long d = 0) const { auto i = v.find(k); return i == v.end() ? d : atoll(i->second.c_str()); }
+    double real(const std::string& k, double d = 0) const { auto i = v.find(k); return i == v.end() ? d : atof(i->second.c_str()); }
     bool flag(const std::string& k) const { auto i = v.find(k); return i != v.end() && (i->second == "true" || i->second == "1"); }
 };
 
@@ -130,25 +135,73 @@ static Cmd parse_cmd(const std::string& line) {
 // Property mapping: app name <-> SDK property code
 // --------------------------------------------------------------------------
 struct PropMap { const char* name; CrInt32u code; };
+#define P(name, sony) {name, CrDevicePropertyCode::CrDeviceProperty_##sony}
 static const PropMap PROPS[] = {
-    {"iso", CrDevicePropertyCode::CrDeviceProperty_IsoSensitivity},
-    {"shutter", CrDevicePropertyCode::CrDeviceProperty_ShutterSpeed},
-    {"aperture", CrDevicePropertyCode::CrDeviceProperty_FNumber},
-    {"white_balance", CrDevicePropertyCode::CrDeviceProperty_WhiteBalance},
-    {"battery", CrDevicePropertyCode::CrDeviceProperty_BatteryRemain},
-    {"recording", CrDevicePropertyCode::CrDeviceProperty_RecordingState},
+    P("iso", IsoSensitivity), P("shutter", ShutterSpeed), P("aperture", FNumber), P("white_balance", WhiteBalance),
+    P("kelvin", Colortemp), P("exposure_comp", ExposureBiasCompensation), P("exposure_mode", ExposureProgramMode),
+    P("metering", MeteringMode), P("recording", RecordingState), P("priority_key", PriorityKeySettings),
+    P("liveview_quality", LiveView_Image_Quality),
     // Read only: battery and memory card, for the time-left readouts
-    {"battery_level", CrDevicePropertyCode::CrDeviceProperty_BatteryLevel},
-    {"battery_unit", CrDevicePropertyCode::CrDeviceProperty_BatteryRemainDisplayUnit},
-    {"battery_minutes", CrDevicePropertyCode::CrDeviceProperty_BatteryRemainingInMinutes},
-    {"power_source", CrDevicePropertyCode::CrDeviceProperty_PowerSource},
-    {"slot1_status", CrDevicePropertyCode::CrDeviceProperty_MediaSLOT1_Status},
-    {"slot1_time", CrDevicePropertyCode::CrDeviceProperty_MediaSLOT1_RemainingTime},
-    {"slot1_shots", CrDevicePropertyCode::CrDeviceProperty_MediaSLOT1_RemainingNumber},
-    {"slot2_status", CrDevicePropertyCode::CrDeviceProperty_MediaSLOT2_Status},
-    {"slot2_time", CrDevicePropertyCode::CrDeviceProperty_MediaSLOT2_RemainingTime},
-    {"slot2_shots", CrDevicePropertyCode::CrDeviceProperty_MediaSLOT2_RemainingNumber},
+    P("battery", BatteryRemain), P("battery_level", BatteryLevel), P("battery_unit", BatteryRemainDisplayUnit),
+    P("battery_minutes", BatteryRemainingInMinutes), P("power_source", PowerSource),
+    P("slot1_status", MediaSLOT1_Status), P("slot1_time", MediaSLOT1_RemainingTime),
+    P("slot1_shots", MediaSLOT1_RemainingNumber),
+    P("slot2_status", MediaSLOT2_Status), P("slot2_time", MediaSLOT2_RemainingTime),
+    P("slot2_shots", MediaSLOT2_RemainingNumber),
+    // Focus
+    P("focus_mode", FocusMode), P("focus_area", FocusArea), P("focus_indication", FocusIndication),
+    P("s1", S1), P("subject_recognition", SubjectRecognitionInAF), P("face_eye_af", SubjectRecognitionAF),
+    P("recognition_target", RecognitionTarget), P("eye_select", RightLeftEyeSelect),
+    P("registered_face_priority", SubjectRecognitionPriorityOnRegisteredFace),
+    P("face_frame_display", FaceEyeFrameDisplay),
+    P("af_transition_speed", AFTransitionSpeed), P("af_subject_shift", AFSubjShiftSens),
+    P("af_tracking_sensitivity", AFTrackingSensitivity), P("af_assist", AFAssist),
+    P("af_priority_s", PrioritySetInAF_S), P("af_priority_c", PrioritySetInAF_C),
+    P("aperture_drive_af", ApertureDriveInAF), P("af_with_shutter", AFWithShutter), P("pre_af", PreAF),
+    P("af_illuminator", AFIlluminator), P("push_af", PushAutoFocus),
+    P("near_far", NearFar), P("focus_position", FocusPositionSetting),
+    P("focus_position_now", FocusPositionCurrentValue), P("focus_driving", FocusDrivingStatus),
+    P("magnifier", Focus_Magnifier_Setting), P("magnifier_time", FocusMagnificationTime),
+    P("magnifier_initial", InitialFocusMagnifier), P("magnifier_af", AFInFocusMagnifier), P("focus_map", FocusMap),
+    P("af_position", AF_Area_Position), P("touch_operation", TouchOperation),
+    P("touch_function", FunctionOfTouchOperation), P("touch_function_mf", TouchFunctionInMF),
+    P("remote_touch_function", FunctionOfRemoteTouchOperation), P("remote_touch", RemoteTouchOperation),
+    P("remote_touch_enabled", RemoteTouchOperationEnableStatus),
+    P("cancel_touch_enabled", CancelRemoteTouchOperationEnableStatus),
+    P("tracking_af_on_enabled", TrackingOnAndAFOnEnableStatus),
+    P("focus_tracking_status", FocusTrackingStatus), P("focus_spot_status", FocusTouchSpotStatus),
+    // Exposure
+    P("ae_lock", AEL), P("wb_lock", AWBL), P("wb_priority", PrioritySetInAWB), P("wb_shift_ab", ColorTuningAB),
+    P("wb_shift_gm", ColorTuningGM), P("auto_slow_shutter", AutoSlowShutter),
+    P("face_metering", FacePriorityInMultiMetering), P("iso_auto_min", IsoAutoRangeLimitMin),
+    P("iso_auto_max", IsoAutoRangeLimitMax),
+    // Image
+    P("picture_profile", PictureProfile), P("creative_look", CreativeLook), P("look_contrast", CreativeLook_Contrast),
+    P("look_highlights", CreativeLook_Highlights), P("look_shadows", CreativeLook_Shadows),
+    P("look_fade", CreativeLook_Fade), P("look_saturation", CreativeLook_Saturation),
+    P("look_sharpness", CreativeLook_Sharpness), P("look_clarity", CreativeLook_Clarity), P("dro", DRO),
+    P("soft_skin", SoftSkinEffect), P("lens_shading", LensCompensationShading),
+    P("lens_chromatic", LensCompensationChromaticAberration), P("lens_distortion", LensCompensationDistortion),
+    P("lens_breathing", LensCompensationBreathing), P("gamma_assist", GammaDisplayAssist),
+    P("gamma_assist_type", GammaDisplayAssistType),
+    // Movie
+    P("movie_format", Movie_File_Format), P("movie_frame_rate", Movie_Recording_FrameRateSetting),
+    P("movie_setting", Movie_Recording_Setting), P("steadyshot", Movie_ImageStabilizationSteadyShot),
+    P("aps_c", APS_C_S35), P("sq_record_rate", SQRecordingFrameRateSetting), P("sq_frame_rate", SQFrameRate),
+    P("movie_media", Movie_RecordingMedia), P("auto_switch_media", AutoSwitchMedia),
+    P("proxy_recording", RecorderControlProxySetting), P("proxy_format", Movie_ProxyFileFormat),
+    P("audio_recording", AudioRecording), P("audio_level", AudioInputMasterLevel), P("wind_noise", WindNoiseReduct),
+    P("timecode_run", TimeCodeRun), P("timecode_make", TimeCodeMake), P("userbit_time", UserBitTimeRec),
+    // Other
+    P("hdmi_resolution", Movie_HDMIOutputResolution), P("hdmi_info", MonitoringOutputDisplayHDMI),
+    P("hdmi_timecode", Movie_HDMIOutputTimeCode), P("hdmi_audio", Movie_HDMIOutputAudioCH),
+    P("hdmi_rec_media", Movie_HDMIOutputRecMedia), P("hdmi_control", ControlForHDMI),
+    P("auto_power_off_temp", AutoPowerOffTemperature), P("overheating", DeviceOverheatingState),
+    P("body_lock", BodyKeyLock), P("beeps", AudioSignals), P("usb_power", USBPowerSupply),
+    P("zoom_setting", Zoom_Setting), P("display_mode", DispMode), P("finder_monitor", SelectFinderMonitor),
+    P("grid_lines", GridLineDisplay), P("grid_type", GridLineType), P("screen_counter", TCUBDisplaySetting),
 };
+#undef P
 
 static long long read_raw(const CrInt8u* p, CrDataType type, size_t idx) {
     switch (type & 0x1FFF) {  // strip array/range flags, keep the sign bit
@@ -158,8 +211,18 @@ static long long read_raw(const CrInt8u* p, CrDataType type, size_t idx) {
         case CrDataType_Int16:  return ((const CrInt16*)p)[idx];
         case CrDataType_UInt32: return ((const CrInt32u*)p)[idx];
         case CrDataType_Int32:  return ((const CrInt32*)p)[idx];
-        case CrDataType_UInt64: return (long long)((const CrInt64u*)p)[idx];
+        case CrDataType_UInt64: case CrDataType_Int64: return (long long)((const CrInt64u*)p)[idx];
         default: return 0;
+    }
+}
+
+// The current value comes as 64 unsigned bits: give negative numbers (exposure compensation) their sign back.
+static long long signed_value(CrInt64u v, CrDataType type) {
+    switch (type & 0x1FFF) {
+        case CrDataType_Int8:  return (CrInt8)v;
+        case CrDataType_Int16: return (CrInt16)v;
+        case CrDataType_Int32: return (CrInt32)v;
+        default: return (long long)v;
     }
 }
 
@@ -257,7 +320,28 @@ public:
     }
 
     // ----- properties ---------------------------------------------------------
-    void send_props() {
+    std::mutex types_mtx;
+    std::map<std::string, CrDataType> types;   // each property's type as the camera gave it, for setting it
+    std::string last_props;                    // so an unchanged list isn't sent again
+
+    static void write_values(std::ostream& o, const CrInt8u* vals, CrInt32u size, CrDataType type) {
+        size_t step = type_size(type);
+        for (size_t k = 0; vals && k < size / step; k++) o << (k ? "," : "") << read_raw(vals, type, k);
+    }
+
+    static void write_prop(std::ostream& o, const CrDeviceProperty& p) {
+        CrDataType type = p.GetValueType();
+        o << "{\"value\":" << signed_value(p.GetCurrentValue(), type)
+          << ",\"writable\":" << (p.IsSetEnableCurrentValue() ? "true" : "false")
+          << ",\"range\":" << ((type & CrDataType_RangeBit) && !(type & CrDataType_ArrayBit) ? "true" : "false")
+          << ",\"values\":[";
+        // What can be set now, if the camera lists that apart from every value it could show
+        if (p.GetSetValueSize() && p.GetSetValues()) write_values(o, p.GetSetValues(), p.GetSetValueSize(), type);
+        else write_values(o, p.GetValues(), p.GetValueSize(), type);
+        o << "]}";
+    }
+
+    void send_props(bool always = false) {
         if (!handle) return;
         CrDeviceProperty* props = nullptr;
         CrInt32 count = 0;
@@ -265,34 +349,64 @@ public:
         std::ostringstream o;
         o << "{\"event\":\"props\",\"props\":{";
         bool first = true;
-        for (CrInt32 i = 0; i < count; i++) {
-            const CrDeviceProperty& p = props[i];
-            for (const auto& m : PROPS) {
-                if (p.GetCode() != m.code) continue;
-                if (!first) o << ",";
-                first = false;
-                o << "\"" << m.name << "\":{\"value\":" << (long long)p.GetCurrentValue()
-                  << ",\"writable\":" << (p.IsSetEnableCurrentValue() ? "true" : "false") << ",\"values\":[";
-                CrInt8u* vals = p.GetValues();
-                CrInt32u size = p.GetValueSize();
-                size_t step = type_size(p.GetValueType());
-                for (size_t k = 0; vals && step && k < size / step; k++) o << (k ? "," : "") << read_raw(vals, p.GetValueType(), k);
-                o << "]}";
+        {
+            std::lock_guard<std::mutex> lock(types_mtx);
+            for (CrInt32 i = 0; i < count; i++) {
+                for (const auto& m : PROPS) {
+                    if (props[i].GetCode() != m.code) continue;
+                    types[m.name] = props[i].GetValueType();
+                    if (props[i].GetPropertyEnableFlag() == CrEnableValue_NotSupported) break;
+                    o << (first ? "" : ",") << "\"" << m.name << "\":";
+                    write_prop(o, props[i]);
+                    first = false;
+                    break;
+                }
             }
         }
         o << "}}";
         ReleaseDeviceProperties(handle, props);
+        {
+            std::lock_guard<std::mutex> lock(types_mtx);
+            if (!always && o.str() == last_props) return;
+            last_props = o.str();
+        }
         send_json(o.str());
     }
 
+    void dump(long req) {
+        CrDeviceProperty* props = nullptr;
+        CrInt32 count = 0;
+        CrError e = GetDeviceProperties(handle, &props, &count);
+        if (CR_FAILED(e) || !props) { reply_err(req, "Could not read the properties (0x" + hex(e) + ")"); return; }
+        std::ostringstream o;
+        o << "\"all\":{";
+        for (CrInt32 i = 0; i < count; i++) {
+            o << (i ? "," : "") << "\"" << props[i].GetCode() << "\":";
+            write_prop(o, props[i]);
+        }
+        o << "}";
+        ReleaseDeviceProperties(handle, props);
+        reply_ok(req, o.str());
+    }
+
     bool set_prop(const std::string& name, long long value, std::string& err) {
+        if (!connected) { err = "Camera not connected"; return false; }
         for (const auto& m : PROPS) {
             if (name != m.name) continue;
+            CrDataType type = CrDataType_Undefined;
+            {
+                std::lock_guard<std::mutex> lock(types_mtx);
+                auto t = types.find(name);
+                if (t != types.end()) type = t->second;
+            }
+            // These read back as something else than what they are set with
+            if (name == "near_far") type = CrDataType_Int16;
+            if (name == "remote_touch" || name == "af_position") type = CrDataType_UInt32;
+            if (type == CrDataType_Undefined) { err = "This camera doesn't have " + name; return false; }
             CrDeviceProperty prop;
             prop.SetCode(m.code);
             prop.SetCurrentValue((CrInt64u)value);
-            // Shutter/ISO are 32-bit, F-number/WB 16-bit. Array types, as in Sony's sample app.
-            prop.SetValueType(name == "aperture" || name == "white_balance" ? CrDataType_UInt16Array : CrDataType_UInt32Array);
+            prop.SetValueType(type);
             CrError e = SetDeviceProperty(handle, &prop);
             if (CR_FAILED(e)) { err = "Camera refused " + name + " (0x" + hex(e) + ")"; return false; }
             return true;
@@ -301,11 +415,82 @@ public:
         return false;
     }
 
+    // ----- focus -----------------------------------------------------------------
+    std::atomic<bool> s1_held{false};
+
+    void press(const std::string& button, bool on, long req) {
+        if (!connected) { reply_err(req, "Camera not connected"); return; }
+        CrError e;
+        if (button == "s1") {
+            CrDeviceProperty prop;
+            prop.SetCode(CrDevicePropertyCode::CrDeviceProperty_S1);
+            prop.SetCurrentValue(on ? CrLockIndicator::CrLockIndicator_Locked : CrLockIndicator::CrLockIndicator_Unlocked);
+            prop.SetValueType(CrDataType_UInt16);
+            e = SetDeviceProperty(handle, &prop);
+            if (CR_SUCCEEDED(e)) s1_held = on;
+        } else if (button == "tracking_af_on" || button == "cancel_touch") {
+            e = SendCommand(handle, button == "cancel_touch" ? CrCommandId::CrCommandId_CancelRemoteTouchOperation
+                                                             : CrCommandId::CrCommandId_TrackingOnAndAFOn,
+                            on ? CrCommandParam::CrCommandParam_Down : CrCommandParam::CrCommandParam_Up);
+        } else { reply_err(req, "Unknown button " + button); return; }
+        if (CR_FAILED(e)) reply_err(req, "Camera refused " + button + " (0x" + hex(e) + ")");
+        else reply_ok(req);
+    }
+
+    void touch(double x, double y, long req) {
+        // Sony's touch grid is 640 x 480 whatever the picture's shape
+        long long px = std::min(639LL, std::max(0LL, (long long)(x * 640)));
+        long long py = std::min(479LL, std::max(0LL, (long long)(y * 480)));
+        std::string err;
+        if (set_prop("remote_touch", (px << 16) | py, err)) reply_ok(req); else reply_err(req, err);
+    }
+
+    std::string last_boxes;
+
+    template <class T> static void write_boxes(std::ostream& o, bool& first, const char* kind, CrLiveViewProperty& p) {
+        const T* f = (const T*)p.GetValue();
+        for (size_t i = 0; f && i < p.GetValueSize() / sizeof(T); i++) {
+            if (!f[i].xDenominator || !f[i].yDenominator || !f[i].width || !f[i].height) continue;
+            double w = (double)f[i].width / f[i].xDenominator, h = (double)f[i].height / f[i].yDenominator;
+            double x = (double)f[i].xNumerator / f[i].xDenominator - w / 2;
+            double y = (double)f[i].yNumerator / f[i].yDenominator - h / 2;
+            char b[200];
+            snprintf(b, sizeof b, "%s{\"kind\":\"%s\",\"type\":%u,\"state\":%u,\"x\":%.4f,\"y\":%.4f,\"w\":%.4f,\"h\":%.4f}",
+                     first ? "" : ",", kind, (unsigned)f[i].type, (unsigned)f[i].state, x, y, w, h);
+            o << b;
+            first = false;
+        }
+    }
+
+    // The focus, face and tracking frames the camera draws on its own screen
+    void send_boxes() {
+        CrLiveViewProperty* props = nullptr;
+        CrInt32 count = 0;
+        if (CR_FAILED(GetLiveViewProperties(handle, &props, &count)) || !props) return;
+        std::ostringstream o;
+        o << "{\"event\":\"boxes\",\"boxes\":[";
+        bool first = true;
+        for (CrInt32 i = 0; i < count; i++) {
+            switch (props[i].GetFrameInfoType()) {
+                case CrFrameInfoType_FocusFrameInfo: write_boxes<CrFocusFrameInfo>(o, first, "focus", props[i]); break;
+                case CrFrameInfoType_FaceFrameInfo: write_boxes<CrFaceFrameInfo>(o, first, "face", props[i]); break;
+                case CrFrameInfoType_TrackingFrameInfo: write_boxes<CrTrackingFrameInfo>(o, first, "tracking", props[i]); break;
+                default: break;
+            }
+        }
+        o << "]}";
+        ReleaseLiveViewProperties(handle, props);
+        if (o.str() == last_boxes) return;
+        last_boxes = o.str();
+        send_json(last_boxes);
+    }
+
     // ----- live view ------------------------------------------------------------
     void start_liveview() {
         if (lv_on.exchange(true)) return;
         lv_thread = std::thread([this] {
             std::vector<CrInt8u> buf;
+            auto boxes_at = std::chrono::steady_clock::now();
             while (lv_on) {
                 auto t0 = std::chrono::steady_clock::now();
                 if (connected) {
@@ -321,6 +506,10 @@ public:
                             write_msg('F', block.GetImageData(), block.GetImageSize());
                         }
                     }
+                }
+                if (connected && t0 >= boxes_at) {
+                    send_boxes();
+                    boxes_at = t0 + std::chrono::milliseconds(100);
                 }
                 auto frame = std::chrono::milliseconds(1000 / std::max(1, (int)lv_fps));
                 std::this_thread::sleep_until(t0 + frame);
@@ -341,13 +530,31 @@ public:
         if (!ip.empty() && !c.flag("usb")) {
             in_addr addr{};
             if (inet_pton(AF_INET, ip.c_str(), &addr) != 1) { reply_err(req, "Bad IP address " + ip); return; }
-            CrInt8u mac[6] = {0, 0, 0, 0, 0, 0};
-            // Model is needed for direct IP connection. Default to the A7 IV.
-            CrCameraDeviceModelList model = CrCameraDeviceModelList::CrCameraDeviceModel_ILCE_7M4;
-            CrInt32u ssh = c.str("user").empty() ? 0 : 1;
-            CrError e = CreateCameraObjectInfoEthernetConnection(&info, model, (CrInt32u)addr.s_addr, mac, ssh);
-            if (CR_FAILED(e) || !info) { reply_err(req, "Could not create connection to " + ip); return; }
-            own_info = info;
+            // The SDK's own search knows the real model and whether the camera wants a login.
+            if (CR_SUCCEEDED(EnumCameraObjects(&cam_list, 3)) && cam_list) {
+                for (CrInt32u i = 0; i < cam_list->GetCount() && !info; i++) {
+                    auto* o = const_cast<ICrCameraObjectInfo*>(cam_list->GetCameraObjectInfo(i));
+                    if (o && to_utf8(o->GetIPAddressChar()) == ip) info = o;
+                }
+            }
+            if (info) {
+                LOG("found %s at %s, login %s", to_utf8(info->GetModel()).c_str(), ip.c_str(),
+                    info->GetSSHsupport() ? "needed" : "off");
+                if (info->GetSSHsupport() == CrSSHsupport_ON && (c.str("user").empty() || c.str("password").empty())) {
+                    reply_err(req, "This camera needs its user name and password (Access Authentication is on). "
+                                   "On the camera: MENU > Network > Network Option > Access Authen. Settings > "
+                                   "Access Authen. Info. Type them into this camera's settings here.");
+                    return;
+                }
+            } else {
+                // Not announced (another subnet, or multicast blocked): go straight to the address.
+                CrInt8u mac[6] = {0, 0, 0, 0, 0, 0};
+                CrCameraDeviceModelList model = CrCameraDeviceModelList::CrCameraDeviceModel_ILCE_7M4;
+                CrInt32u ssh = c.str("user").empty() ? 0 : 1;
+                CrError e = CreateCameraObjectInfoEthernetConnection(&info, model, (CrInt32u)addr.s_addr, mac, ssh);
+                if (CR_FAILED(e) || !info) { reply_err(req, "Could not create connection to " + ip); return; }
+                own_info = info;
+            }
         } else {
             CrError e = EnumCameraObjects(&cam_list, 5);
             if (CR_FAILED(e) || !cam_list || cam_list->GetCount() == 0) {
@@ -363,7 +570,15 @@ public:
             // First connection with SSH: fetch the camera's fingerprint so the app can store it.
             char fpbuf[128] = {0};
             CrInt32u fplen = 0;
-            if (CR_SUCCEEDED(GetFingerprint(info, fpbuf, &fplen)) && fplen <= sizeof fpbuf) { fp.assign(fpbuf, fplen); fp_out = fp; }
+            CrError fe = GetFingerprint(info, fpbuf, &fplen);
+            LOG("camera fingerprint: 0x%X, %u characters", (unsigned)fe, (unsigned)fplen);
+            if (CR_FAILED(fe) || fplen == 0 || fplen > sizeof fpbuf) {
+                reply_err(req, "Couldn't start a secure connection to the camera (0x" + hex(fe) + "). Turn the camera "
+                               "off and on, and check that no other app is connected to it.");
+                return;
+            }
+            fp.assign(fpbuf, fplen);
+            fp_out = fp;
         }
 
         pending_connect_req = req;
@@ -389,6 +604,7 @@ public:
 
     void shutdown() {
         stop_liveview();
+        if (s1_held && connected) press("s1", false, 0);   // never leave the camera half-pressed
         { std::lock_guard<std::mutex> lock(props_mtx); props_stop = true; }
         props_cv.notify_one();
         if (props_thread.joinable()) props_thread.join();
@@ -420,7 +636,10 @@ int main() {
             std::string err;
             if (b.set_prop(c.str("prop"), c.num("value"), err)) reply_ok(req); else reply_err(req, err);
         } else if (cmd == "record") b.record(c.flag("on"), req);
-        else if (cmd == "props") { b.send_props(); reply_ok(req); }
+        else if (cmd == "props") { b.send_props(true); reply_ok(req); }
+        else if (cmd == "touch") b.touch(c.real("x", 0.5), c.real("y", 0.5), req);
+        else if (cmd == "press") b.press(c.str("button"), c.flag("on"), req);
+        else if (cmd == "dump") b.dump(req);
         else if (cmd == "quit") break;
         else reply_err(req, "Unknown command " + cmd);
     }

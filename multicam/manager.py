@@ -79,6 +79,7 @@ class CameraManager:
                   dict(entry.get("options") or {}))
         cam.add_listener(self._on_camera_change)
         cam.on_options_changed = self.save
+        cam.on_boxes = self._on_boxes
         # A camera with no preview quality of its own starts with the one chosen for every camera
         everyone = self.config.get("preview_quality")
         if cam.preview is not None and not cam.preview.saved and everyone in pv.PRESETS:
@@ -86,6 +87,9 @@ class CameraManager:
             cam.refresh_preview_extra(notify=False)
         self.cameras.append(cam)
         return cam
+
+    def _on_boxes(self, cam: Camera) -> None:
+        self._emit({"type": "focus_boxes", "camera_id": cam.id, "boxes": cam.state.focus_boxes})
 
     # ----- lifecycle --------------------------------------------------------
     def start(self) -> None:
