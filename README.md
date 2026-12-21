@@ -69,7 +69,7 @@ or, with [Python 3.11+](https://www.python.org/downloads/), unzip the source zip
 double-click `start-windows.bat` (add `--demo 4` for simulated cameras). Once the
 installed app is there, `start-windows.bat` opens that instead.
 
-To build the app and installer yourself: `pip install pyinstaller`, install
+To build the app and installer yourself: `pip install pyinstaller pywebview`, install
 [Inno Setup 6](https://jrsoftware.org/isinfo.php), then `python scripts/build-windows.py`.
 Pushing a `v*` tag builds and publishes a release on GitHub (`.github/workflows/release.yml`).
 

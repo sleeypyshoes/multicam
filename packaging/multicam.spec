@@ -20,7 +20,7 @@ datas = [
 ]
 binaries = []
 hiddenimports = collect_submodules("multicam")
-for pkg in ("bleak", "av", "winrt"):
+for pkg in ("bleak", "av", "winrt", "webview", "clr_loader", "pythonnet"):
     d, b, h = collect_all(pkg)
     datas += d
     binaries += b
@@ -32,7 +32,7 @@ a = Analysis(
     binaries=binaries,
     datas=datas,
     hiddenimports=hiddenimports,
-    excludes=["tkinter", "pytest", "gphoto2"],
+    excludes=["tkinter", "pytest", "gphoto2", "PyQt5", "PyQt6", "PySide2", "PySide6", "gi", "cefpython3"],
     noarchive=False,
 )
 pyz = PYZ(a.pure)

@@ -2,6 +2,7 @@
 
 import asyncio
 import os
+import socket
 import sys
 
 import pytest
@@ -60,7 +61,11 @@ def test_serve_waits_for_profile(monkeypatch, tmp_path):
     async def fake_close(proc, profile=None):
         closed.append(proc)
 
+    async def serving(*a, **k):
+        return True
+
     monkeypatch.setattr(window, "find_browser", lambda: "browser")
+    monkeypatch.setattr(window, "wait_until_serving", serving)
     monkeypatch.setattr(window, "profile_in_use", in_use)
     monkeypatch.setattr(window, "close_window", fake_close)
     monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_exec)
@@ -68,3 +73,125 @@ def test_serve_waits_for_profile(monkeypatch, tmp_path):
     asyncio.run(asyncio.wait_for(window._serve(app, "127.0.0.1", 0), 10))
     assert held["n"] == 0          # it polled until the profile was free
     assert closed
+
+
+def test_serve_survives_browser_handover(monkeypatch):
+    """The browser we start hands the window to a new process (it restarts itself after an
+    update or an unclean exit). For a moment nothing holds the profile: that must not count
+    as the window being closed, or the server stops and the window shows "can't reach"."""
+    from aiohttp import web
+
+    t0 = {"t": None}
+
+    def in_use(profile=None):
+        # free for the first 1.5 s (the hand-over), then held until 2.5 s
+        dt = asyncio.get_event_loop().time() - t0["t"]
+        return 1.5 <= dt < 2.5
+
+    class Proc:
+        returncode = 0
+        pid = 1
+        async def wait(self):
+            return 0
+
+    async def fake_exec(*a, **k):
+        return Proc()
+
+    async def fake_close(proc, profile=None):
+        pass
+
+    async def serving(*a, **k):
+        return True
+
+    monkeypatch.setattr(window, "find_browser", lambda: "browser")
+    monkeypatch.setattr(window, "wait_until_serving", serving)
+    monkeypatch.setattr(window, "profile_in_use", in_use)
+    monkeypatch.setattr(window, "close_window", fake_close)
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_exec)
+
+    async def run():
+        t0["t"] = asyncio.get_event_loop().time()
+        await window._serve(web.Application(), "127.0.0.1", 0)
+        return asyncio.get_event_loop().time() - t0["t"]
+
+    took = asyncio.run(asyncio.wait_for(run(), 10))
+    assert took >= 2.5      # it kept serving through the hand-over and while the window lived
+
+
+def test_window_opens_only_once_serving():
+    """The window is pointed at the viewer only after GET /api/ping answers."""
+    from aiohttp import web
+
+    async def run():
+        app = web.Application()
+        app.router.add_get("/api/ping", lambda r: web.json_response({"app": "multicam-viewer"}))
+        runner, port = await window.start_site(app, "127.0.0.1", 0)
+        try:
+            assert await window.wait_until_serving("127.0.0.1", port, timeout=5)
+        finally:
+            await runner.cleanup()
+        # nothing listening there now: gives up after the timeout instead of hanging
+        assert not await window.wait_until_serving("127.0.0.1", port, timeout=0.6)
+
+    asyncio.run(run())
+
+
+def test_wait_until_serving_waits_for_late_server():
+    """A slow cold start: the server comes up after the window asked."""
+    from aiohttp import web
+
+    async def run():
+        s = socket.socket()
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+        s.close()
+
+        async def late():
+            await asyncio.sleep(1.0)
+            app = web.Application()
+            app.router.add_get("/api/ping", lambda r: web.json_response({"app": "multicam-viewer"}))
+            return await window.start_site(app, "127.0.0.1", port, window=False)
+
+        waiting = asyncio.ensure_future(window.wait_until_serving("127.0.0.1", port, timeout=10))
+        runner, _ = await late()
+        try:
+            assert await waiting
+        finally:
+            await runner.cleanup()
+
+    asyncio.run(run())
+
+
+def test_placement_round_trip_and_fallbacks(monkeypatch):
+    monkeypatch.setattr(window, "_on_screen", lambda *a: True)
+    p = window.load_placement()
+    assert (p["width"], p["height"], p["x"], p["maximized"]) == (1280, 800, None, False)
+    window.save_placement({"x": 40, "y": 30, "width": 1000, "height": 700, "maximized": True})
+    assert window.load_placement() == {"x": 40, "y": 30, "width": 1000, "height": 700, "maximized": True}
+    # a monitor that's gone: same size, but placed by Windows
+    monkeypatch.setattr(window, "_on_screen", lambda *a: False)
+    assert window.load_placement()["x"] is None
+    window.PLACEMENT_FILE.write_text("not json")
+    assert window.load_placement()["width"] == 1280
+
+
+def test_placement_taken_over_from_browser_window(monkeypatch):
+    """First start of 0.9.4: use the size and place Edge remembered for the old window."""
+    import json
+    monkeypatch.setattr(window, "_on_screen", lambda *a: True)
+    prefs = {"browser": {"app_window_placement": {"127": {"0": {"0": {"1_/": {
+        "bottom": 810, "left": 10, "maximized": False, "right": 1290, "top": 10}}}}}}}
+    (window.PROFILE_DIR / "Default").mkdir(parents=True)
+    (window.PROFILE_DIR / "Default" / "Preferences").write_text(json.dumps(prefs))
+    assert window.load_placement() == {"x": 10, "y": 10, "width": 1280, "height": 800, "maximized": False}
+
+
+def test_running_file_is_ours_only():
+    window.write_running(8123)
+    assert window.read_running()["port"] == 8123
+    window.RUNNING_FILE.write_text('{"port": 1, "pid": 1}')   # another copy's: left alone
+    window.clear_running()
+    assert window.read_running()["port"] == 1
+    window.write_running(8123)
+    window.clear_running()
+    assert window.read_running() is None

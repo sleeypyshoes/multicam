@@ -9,6 +9,8 @@
 #endif
 #define AppName "Multicam Viewer"
 #define AppExe "Multicam Viewer.exe"
+; the same as APP_ID in multicam/window.py, so the window groups with the shortcuts on the taskbar
+#define AppUserModelID "MulticamViewer.App"
 
 [Setup]
 AppId={{6B0F3C1E-7A52-4D0B-9F3A-6C1D2E8B4A90}
@@ -50,8 +52,8 @@ Type: filesandordirs; Name: "{app}\_internal"
 Source: "..\dist\Multicam Viewer\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"
-Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopicon
+Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"; AppUserModelID: "{#AppUserModelID}"
+Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; AppUserModelID: "{#AppUserModelID}"; Tasks: desktopicon
 
 [Run]
 ; Not skipped when silent: after an update from inside the app, this starts the new version.

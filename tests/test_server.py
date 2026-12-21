@@ -86,3 +86,25 @@ async def test_luts(aiohttp_client, tmp_path):
     assert [p.name for p in tmp_path.rglob("*.cube")] == ["My look.cube"]
     assert (await client.delete("/api/luts/My look")).status == 200
     assert (await (await client.get("/api/luts")).json())["luts"] == []
+
+
+async def test_desktop_ping_and_show(aiohttp_client, tmp_path):
+    """A second start of the desktop app finds this one (ping) and brings its window up."""
+    from multicam import __version__
+
+    mgr = CameraManager(tmp_path / "config.json")
+    mgr.load()
+    app = make_app(mgr)
+    client = await aiohttp_client(app)
+    r = await client.get("/api/ping")
+    assert (await r.json())["app"] == "multicam-viewer" and (await r.json())["version"] == __version__
+    r = await client.post("/api/window/show")
+    assert (await r.json()) == {"shown": False}          # no window (yet, or any more)
+    shown = []
+
+    async def show():
+        shown.append(1)
+        return True
+    app["desktop"]["show"] = show
+    r = await client.post("/api/window/show")
+    assert (await r.json()) == {"shown": True} and shown

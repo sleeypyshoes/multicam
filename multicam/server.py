@@ -76,6 +76,7 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None) -> web.A
     app["manager"] = manager
     app["lan"] = lan
     light_feeds: dict[str, LightFeed] = {}
+    app["desktop"] = {}             # the desktop window's hooks (see window.py)
     app["quit"] = asyncio.Event()   # set to close the desktop window and quit (see window.py)
     routes = web.RouteTableDef()
 
@@ -182,6 +183,20 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None) -> web.A
         if frame is None:
             raise web.HTTPNotFound(text="No frame yet")
         return web.Response(body=frame, content_type="image/jpeg", headers={"Cache-Control": "no-cache"})
+
+    # ----- the desktop app ------------------------------------------------------
+    @routes.get("/api/ping")
+    async def ping(_request):
+        """Lets the window (and a second start of the app) know this server is up and ours."""
+        return web.json_response({"app": "multicam-viewer", "version": __version__, "pid": os.getpid()})
+
+    @routes.post("/api/window/show")
+    async def window_show(request: web.Request):
+        """A second start of the app on this PC: bring this one's window up instead."""
+        if not is_loopback(request.remote):
+            raise web.HTTPForbidden(text="Only from this computer")
+        show = request.app.get("desktop", {}).get("show")
+        return web.json_response({"shown": bool(show and await show())})
 
     # ----- state ---------------------------------------------------------------
     @routes.get("/api/state")

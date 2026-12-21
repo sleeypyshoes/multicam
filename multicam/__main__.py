@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import os
 import sys
 from pathlib import Path
 
@@ -24,16 +25,69 @@ from .window import run_in_window, run_server
 FROZEN = bool(getattr(sys, "frozen", False))
 HOME = Path.home() / ".multicam"
 # The installer waits while this exists (packaging/multicam.iss), so it never replaces a running app
-MUTEX_NAME = "MulticamViewerRunning"
+# (MULTICAM_INSTANCE: a separate copy for testing beside the real one)
+MUTEX_NAME = "MulticamViewerRunning" + os.environ.get("MULTICAM_INSTANCE", "")
 _mutex = None
 
 
-def hold_mutex() -> None:
+def hold_mutex() -> bool:
+    """Hold the app's mutex. False if another copy of the app already holds it."""
     global _mutex
-    if sys.platform == "win32" and _mutex is None:
+    if sys.platform != "win32" or _mutex is not None:
+        return True
+    import ctypes
+
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CreateMutexW.restype = ctypes.c_void_p
+    handle = k32.CreateMutexW(None, False, MUTEX_NAME)
+    if ctypes.get_last_error() == 183 and handle:   # ERROR_ALREADY_EXISTS
+        k32.CloseHandle(ctypes.c_void_p(handle))
+        return False
+    _mutex = handle
+    return True
+
+
+def _mutex_exists() -> bool:
+    import ctypes
+
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.OpenMutexW.restype = ctypes.c_void_p
+    handle = k32.OpenMutexW(0x00100000, False, MUTEX_NAME)   # SYNCHRONIZE
+    if not handle:
+        return False
+    k32.CloseHandle(ctypes.c_void_p(handle))
+    return True
+
+
+def show_running_app(default_port: int, timeout: float = 30.0) -> bool:
+    """Another copy of the app holds the mutex: bring its window up. True if it did, False once
+    that copy has quit (it may have been closing), so this one should start as usual."""
+    import json
+    import time
+    import urllib.request
+
+    from .window import read_running
+
+    try:   # let the running app put its window in front of this one
         import ctypes
 
-        _mutex = ctypes.windll.kernel32.CreateMutexW(None, False, MUTEX_NAME)
+        ctypes.windll.user32.AllowSetForegroundWindow(-1)   # ASFW_ANY
+    except (OSError, AttributeError):
+        pass
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if not _mutex_exists():
+            return False
+        port = (read_running() or {}).get("port") or default_port
+        try:
+            req = urllib.request.Request(f"http://127.0.0.1:{port}/api/window/show", data=b"", method="POST")
+            with urllib.request.urlopen(req, timeout=5) as r:
+                if json.loads(r.read() or b"{}").get("shown"):
+                    return True
+        except Exception:   # still starting, or an older version without this
+            pass
+        time.sleep(0.5)
+    return True   # it's there but not answering: don't start a second copy beside it
 
 
 def selftest(out: Path) -> int:
@@ -118,7 +172,10 @@ def main() -> None:
     if FROZEN and not args.no_window:
         args.window = True
     if args.window:
-        hold_mutex()
+        # Opened again while it's running (or still starting): bring that window up instead
+        while not hold_mutex():
+            if show_running_app(args.port):
+                return
 
     # Started without a console (pythonw on Windows): log to a file next to the config.
     log_file = None
