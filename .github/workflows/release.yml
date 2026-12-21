@@ -77,5 +77,7 @@ jobs:
 
           Other files: **MulticamViewer-portable-$v.zip** (the app without installing), **multicam-viewer-v$v.zip** (source, for the Raspberry Pi and relay boxes). Each has a ``.sha256``.
           "@
+          $whatsNew = "docs/release-notes/${{ github.ref_name }}.md"
+          if (Test-Path $whatsNew) { $notes = (Get-Content $whatsNew -Raw) + "`n" + $notes }
           $files = Get-ChildItem dist -File | Where-Object { $_.Name -match '\.(zip|exe|sha256)$' } | ForEach-Object { $_.FullName }
           gh release create "${{ github.ref_name }}" $files --title "Multicam Viewer $v" --notes $notes

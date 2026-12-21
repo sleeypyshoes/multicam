@@ -280,6 +280,23 @@ async def test_no_update_offered_for_the_same_or_older_version(tmp_path, unused_
         await runner.cleanup()
 
 
+async def test_0_10_0_is_offered_over_0_9_9(tmp_path, unused_tcp_port, monkeypatch):
+    # Two-digit minor version: compared as numbers, not text ("0.10.0" < "0.9.9" as text)
+    runner = await fake_github(unused_tcp_port, release_zip("0.10.0"), tag="v0.10.0")
+    up, _, _ = make_updater(tmp_path, unused_tcp_port, monkeypatch, current="0.9.9")
+    try:
+        st = await up.check()
+        assert st["available"] and st["latest"] == "0.10.0"
+    finally:
+        await runner.cleanup()
+    runner = await fake_github(unused_tcp_port, release_zip("0.9.9"), tag="v0.9.9")
+    up, _, _ = make_updater(tmp_path / "b", unused_tcp_port, monkeypatch, current="0.10.0")
+    try:
+        assert not (await up.check())["available"]
+    finally:
+        await runner.cleanup()
+
+
 async def test_a_git_checkout_never_updates_itself(tmp_path, monkeypatch):
     up, app, _ = make_updater(tmp_path, 9, monkeypatch)
     assert up.can_apply
