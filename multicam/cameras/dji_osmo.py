@@ -175,15 +175,25 @@ class DjiOsmoCamera(Camera):
             self._note(None)
 
     async def _bluetooth(self, lib) -> Any:
-        if self._link is not None and not self._link.disconnected.is_set():
+        # Reuse the link only if it finished pairing: one whose connect failed (the camera answered
+        # "pair again in a moment", say) is still connected but has no Wi-Fi identity, and with it the
+        # camera was taken for "another camera" on the shared network, for ever.
+        if self._link is not None and not self._link.disconnected.is_set() and self._link.ssid:
             return self._link
         if self._link is not None:
             with contextlib.suppress(Exception):
                 await self._link.close()
+            self._link = None
         link = lib.ble.BleLink()
         link.on_stage = self._stage
         self._link = link
-        await link.connect((self.options.get("address") or "").strip().upper() or None, 60)
+        try:
+            await link.connect((self.options.get("address") or "").strip().upper() or None, 60)
+        except BaseException:
+            self._link = None
+            with contextlib.suppress(Exception):
+                await link.close()
+            raise
         info = link.advert or {}
         self._model_id = info.get("model_id", self._model_id)
         self.state.model = info.get("model") or self.state.model or "DJI Osmo"

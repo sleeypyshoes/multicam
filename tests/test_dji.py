@@ -432,3 +432,37 @@ async def test_pi_hardware_path(fake_camera, monkeypatch):
         assert "extra-controls=c,compression_quality=70" in procs[1].command
     finally:
         await cam.stop()
+
+
+async def test_a_failed_pairing_is_not_reused(fake_camera, monkeypatch):
+    """The camera answers "pair again in a moment": that half-made link (connected, but with no Wi-Fi
+    identity) is dropped and the next try pairs again, rather than looking for a camera called None."""
+    lib = dji_osmo.load_library()
+
+    class PairLater(FakeLink):
+        fails = 1
+
+        def __init__(self):
+            super().__init__()
+            self.ssid = self.password = None
+
+        async def connect(self, address, approve_timeout=90):
+            self.on_stage("connecting")
+            if PairLater.fails:
+                PairLater.fails -= 1
+                raise RuntimeError("The camera asked to pair again in a moment")
+            self.ssid, self.password = "OsmoNano-1234", "pw"
+
+    def find_camera(identity, hint, port, skip, keep_going):
+        return "192.168.1.77" if identity == "OsmoNano-1234" else None
+
+    monkeypatch.setattr(lib.ble, "BleLink", PairLater)
+    monkeypatch.setattr(lib.lan, "find_camera", find_camera)
+    cam = DjiOsmoCamera("d7", "Nano", {"network": "Home", "password": "secret"})
+    cam.start()
+    try:
+        await wait_for(lambda: cam.state.connected and cam.frames.seq > 3, 15)
+        first, second = FakeLink.instances
+        assert first.closed == 1 and second.ssid == "OsmoNano-1234" and second.joined == []
+    finally:
+        await cam.stop()

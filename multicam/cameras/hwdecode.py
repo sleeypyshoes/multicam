@@ -19,6 +19,13 @@ Two details found while measuring:
 - The output size must always be given, even at full size: a 1080p stream decodes into a 1088 line
   buffer, which the JPEG encoder refuses unless the scaler crops it.
 
+Sizes: on a picture from an Osmo Nano the encoder's JPEGs are within about 5% of Pillow's at the same
+quality number (1280 x 720 at 70: 67.7 KB against 67.0 KB; half size at 85: 34.6 KB against 32.7 KB),
+so the preview presets' qualities are used as they are.
+
+A stream whose SPS describes its colours (for example one made from a JPEG, BT.601 matrix) is refused
+by v4l2h264dec ("not-negotiated"); the Nano's isn't. Such a camera falls back to software (below).
+
 Used only where everything is there (Linux, the three devices, ``gst-launch-1.0`` and the elements).
 Anything else (a PC, a Mac, another Pi, an H.265 camera) keeps the software path, and so does a
 camera whose pipeline fails to give pictures: see ``HardwareDecoder``.
