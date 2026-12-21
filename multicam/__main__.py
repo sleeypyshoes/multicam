@@ -123,6 +123,14 @@ def selftest(out: Path) -> int:
         from .cameras import DRIVERS
         return sorted(DRIVERS)
     check("drivers", drivers)
+    if sys.platform == "win32":   # the app's own window (multicam/window.py)
+        def window_check():
+            from .window import load_webview, webview2_installed
+            import clr  # noqa: F401  (pythonnet, which pywebview's window needs)
+            import webview.platforms.winforms  # noqa: F401
+            return {"pywebview": __import__("webview").__name__, "webview2 runtime": webview2_installed(),
+                    "used": load_webview() is not None}
+        check("window", window_check)
     check("camlink", lambda: __import__("multicam.vendor.camlink", fromlist=["x"]).__name__)
 
     def web():
