@@ -55,8 +55,9 @@
   <!-- Live captions from the PiPrompter (only inside its frame) -->
   <div id="captions" class="captions hidden" aria-live="polite"><span></span></div>
 
-  <!-- Single camera, full screen, with controls -->
+  <!-- One camera's settings (⋯): a large pop-up over the pictures -->
   <section id="focus" class="focus hidden">
+    <div class="focus-box">
     <div class="focus-view">
       <canvas id="focusImg"></canvas>
       <canvas class="histogram hidden" id="histogram" width="256" height="100"></canvas>
@@ -68,16 +69,15 @@
         <span class="badge hidden" id="focusFormat"></span>
       </div>
       <div class="offline hidden" id="focusOffline"></div>
-      <button class="nav prev" id="prevCam" aria-label="Previous camera"><svg class="icon"><use href="#i-back"/></svg></button>
-      <button class="nav next" id="nextCam" aria-label="Next camera"><svg class="icon"><use href="#i-next"/></svg></button>
+      <button class="btn focus-reset hidden" id="focusReset"></button>
     </div>
-    <aside class="panel">
-      <div class="panel-head">
-        <button class="btn quiet square" id="backBtn" aria-label="All cameras" title="All cameras"><svg class="icon"><use href="#i-back"/></svg></button>
-        <div class="panel-title"><b id="focusName"></b><span id="focusMeta"></span></div>
-        <button class="btn quiet square full-btn hidden" id="focusFullBtn" aria-label="Full screen" title="Full screen"><svg class="icon"><use href="#i-full"/></svg></button>
-      </div>
-      <button class="btn big rec" id="focusRecBtn"><span class="dot"></span><span class="label">Record</span></button>
+    <div class="panel-title"><b id="focusName"></b><span id="focusMeta"></span></div>
+    <div class="focus-actions">
+      <button class="btn rec" id="focusRecBtn"><span class="dot"></span><span class="label">Record</span></button>
+      <button class="btn square" id="prevCam" aria-label="Previous camera" title="Previous camera"><svg class="icon"><use href="#i-back"/></svg></button>
+      <button class="btn square" id="nextCam" aria-label="Next camera" title="Next camera"><svg class="icon"><use href="#i-next"/></svg></button>
+    </div>
+    <button class="btn primary" id="backBtn">Done</button>
       <div class="tabs" id="tabs">
         <button data-tab="exposure">Exposure</button>
         <button data-tab="recording">Recording</button>
@@ -92,7 +92,7 @@
         <div class="tab" data-tab="recording"><div class="settings" id="recordingSettings"></div></div>
         <div class="tab" data-tab="monitor"><div class="tool-grid" id="toolButtons"></div></div>
       </div>
-      <!-- Values for one setting. Slides over the panel, so the picture stays in view. -->
+      <!-- Values for one setting, in the middle of the sheet -->
       <div class="picker hidden" id="picker">
         <div class="panel-head">
           <button class="btn quiet square" id="pickerClose" aria-label="Back"><svg class="icon"><use href="#i-back"/></svg></button>
@@ -100,7 +100,7 @@
         </div>
         <div class="options" id="pickerOptions"></div>
       </div>
-    </aside>
+    </div>
   </section>
 
   <!-- Monitoring tool options. No dark backdrop, so you can see the effect. -->
@@ -119,7 +119,7 @@
   <div id="logSheet" class="sheet-backdrop hidden">
     <div class="sheet">
       <div class="sheet-head"><span>Switch log</span><button class="btn quiet" id="logClose">Done</button></div>
-      <div class="sheet-body"><div class="tool-rows" id="logRows"></div></div>
+      <div class="sheet-body"><div class="tool-rows" id="picRows"></div><div class="tool-rows" id="logRows"></div></div>
     </div>
   </div>
 
@@ -167,7 +167,7 @@
       <button class="btn quiet square" id="quickClose" aria-label="Close" title="Close"><svg class="icon"><use href="#i-close"/></svg></button>
     </div>
     <div class="qp-body">
-      <div class="qp-options" id="quickOptions"></div>
+      <div class="qp-sections" id="quickOptions"></div>
       <div class="qp-kelvin hidden" id="quickKelvin"></div>
     </div>
     <div class="qp-status" id="quickStatus" role="status" aria-live="polite"></div>

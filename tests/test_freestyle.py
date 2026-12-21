@@ -47,6 +47,34 @@ async def test_record_all_sends_a_recording_event(aiohttp_client):
         assert ev["state"] == "stopped"
 
 
+async def test_who_asked_comes_back_in_the_recording_event_and_the_take(aiohttp_client, tmp_path):
+    mgr = await started(tmp_path=tmp_path)
+    client = await aiohttp_client(make_app(mgr))
+    await until(lambda: all(c.state.connected for c in mgr.cameras), "cameras")
+    async with client.ws_connect("/ws") as ws:
+        await next_of(ws, "snapshot")
+        # Started by the prompter, stopped on multicam's page
+        await client.post("/api/record_all", json={"on": True, "source": "piprompter"})
+        take = (await next_of(ws, "take"))["take"]
+        assert take["started"]["source"] == "piprompter" and take["ended"] is None
+        assert (await next_of(ws, "recording"))["source"] == "piprompter"
+        await client.post("/api/record_all", json={"on": False})
+        assert (await next_of(ws, "take"))["take"]["ended"]["source"] == "all"
+        assert (await next_of(ws, "recording"))["source"] == "all"
+
+        rows = (await (await client.get(f"/api/takes/{take['id']}.csv")).text()).splitlines()
+        assert rows[1].startswith("start,") and ",piprompter," in rows[1]
+        assert rows[-1].startswith("end,") and ",all," in rows[-1]
+        saved = await (await client.get(f"/api/takes/{take['id']}.json")).json()
+        assert (saved["started"]["source"], saved["ended"]["source"]) == ("piprompter", "all")
+
+        # One camera's own button in multicam, then the button on the camera body: nobody asked multicam
+        await client.post("/api/cameras/s0/record", json={"on": True})
+        assert (await next_of(ws, "take"))["take"]["started"]["source"] == "camera"
+        await mgr.cameras[0].set_recording(False)
+        assert (await next_of(ws, "take"))["take"]["ended"]["source"] is None
+
+
 async def test_one_cameras_rec_button_sends_one_too(aiohttp_client):
     mgr = await started()
     client = await aiohttp_client(make_app(mgr))

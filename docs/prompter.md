@@ -8,6 +8,28 @@ Times are given twice: `at` is the time of day on the multicam computer, as ISO 
 with its UTC offset, to the millisecond (`2026-12-21T17:33:14.215+00:00`). `ts` is the same moment
 in milliseconds since 1970 (UTC). Both are from multicam's clock, not the phone's.
 
+## Which version of this
+
+`GET /api/ping` answers:
+
+```json
+{"app": "multicam-viewer", "version": "0.12.0", "api": 2, "pid": 1062}
+```
+
+`version` is the app's. `api` is the version of what this document describes, and is the same number
+as `version` in the page's `ready` message (see "Captions from the prompter"). It goes up whenever
+something here is added or changed, so a newer prompter can tell what an older multicam can do.
+Multicam 0.11.0 and earlier don't send `api`, although their `ready` already says 1: they also ignore
+the `source` of `/api/record_all`. `api` 2 added a camera's picture during a take, and RT passed up as `record`.
+
+## Starting and stopping every camera
+
+`POST /api/record_all` `{"on": true, "source": "piprompter"}`. `on` false stops them; left out, it
+stops them if any is recording and starts them if not. `source` is optional (up to 20 characters;
+`all` when left out) and says who asked. It comes back as `source` in the `recording` event and in
+the take, for the start and the stop separately. Don't send `camera`, which multicam uses for one
+camera's own REC button. Answers `{"ok": true, "errors": {"a1b2c3d4": null}}`, an entry a connected camera.
+
 ## The WebSocket, `/ws`
 
 Connect to `ws://<multicam>/ws`. The first message is a `snapshot` of everything. After that,
@@ -15,8 +37,8 @@ Connect to `ws://<multicam>/ws`. The first message is a `snapshot` of everything
 
 ### Recording started or stopped
 
-Sent as soon as the cameras have answered, after REC ALL (`source: "all"`) or one camera's REC
-button (`source: "camera"`):
+Sent as soon as the cameras have answered, after REC ALL (`source: "all"`), one camera's REC
+button (`source: "camera"`) or `/api/record_all` with a `source` of its own (that `source`):
 
 ```json
 {"type": "recording", "state": "started", "source": "all",
@@ -39,11 +61,13 @@ A take is one recording: it starts when the first camera starts recording and en
 one stops. Its marks and live switches are logged under its `id`.
 
 ```json
-{"type": "take", "take": {"id": "20261221-173314", "started": {"at": "...", "ts": 1798047194215},
-  "ended": null, "recording": true, "switches": 0, "marks": 0}}
+{"type": "take", "take": {"id": "20261221-173314", "started": {"at": "...", "ts": 1798047194215,
+  "source": "piprompter"}, "ended": null, "recording": true, "switches": 0, "marks": 0}}
 ```
 
-When it ends, the same message comes with `recording: false` and `ended` filled in. The snapshot
+When it ends, the same message comes with `recording: false` and `ended` filled in, in the same shape
+as `started`. `source` is who started (or stopped) it, as in the `recording` event, or null when
+multicam wasn't asked (it was done on the camera itself, or the last camera dropped off). Takes recorded before this was added have no `source`. The snapshot
 carries the take in progress as `take` (or null).
 
 ### Mark: "that went wrong"
@@ -83,9 +107,32 @@ send `{type: "multicam-pad", action: "mark"}` to press multicam's Mark button.
   Each event has `kind` (`mark` or `switch`), `at` and `ts`, and the fields of its message.
 - `GET /api/takes/<id>.csv`: the same, a row an event, with `seconds_in` (seconds since the take
   started) for lining up with the clips: `kind,at,seconds_in,camera_id,camera_name,source,countdown`.
-  The first row is `start` and the last `end`.
+  The first row is `start` and the last `end`, with who started and stopped it in `source`.
 
 Takes are kept in a `takes` folder next to multicam's config (the newest 200).
+
+### A camera's picture during a take
+
+While anything records, multicam keeps a small copy of every connected camera's live picture, so a
+take can be looked back at with a camera beside its sound. Pictures only, no sound. They are the
+live view JPEGs as they come, never encoded again: up to 15 a second when the preview is phone-sized
+(the Light preview), up to 10 when it is larger. Every time is `ts` as above, so to line one up with
+a sound recording: `ts` = when the sound started + the position in it.
+
+| Address | Gives |
+|---|---|
+| `GET /api/takes/<take_id>/cameras` | `{"ok": true, "take_id", "started", "ended", "recording", "cameras": [{"id", "name", "first_ts", "last_ts", "frames", "bytes"}]}`. Only cameras with pictures are listed, so an older take gives an empty list |
+| `GET /api/takes/<take_id>/cameras/<camera_id>/proxy` | `{"ok": true, "take_id", "camera_id", "times": [1798047194215, ...]}`: when each picture was taken, in order. 404 if there are none |
+| `GET /api/takes/<take_id>/cameras/<camera_id>/proxy/frame?ts=1798047200000` | the JPEG on screen at that moment (the nearest end, outside the take). `X-Frame-Ts` and `X-Frame-N` say which |
+| `GET /api/takes/<take_id>/cameras/<camera_id>/proxy/frame?n=120` | picture number 120, counted from 0. May be cached, so better for playing |
+| `GET /api/take_pictures` | the setting: `{"ok": true, "on": true, "keep_days": 7, "min_free_gb": 3, "paused": false, "used_bytes": 0}` |
+| `POST /api/take_pictures` | changes `on`, `keep_days` (0: until the space is needed) or `min_free_gb` |
+
+Pictures are written about once a second, so they can be read while the take is still going. They are
+deleted after `keep_days`, and sooner, oldest first, if the disk has less than `min_free_gb` free. If
+that isn't enough no more are saved (`paused`). They are in `take-pictures` next to multicam's config.
+The setting is in Live > Switch log. A page from another address can show the pictures in an `<img>`,
+but its scripts can't read the JSON (the browser stops that), so read the lists from a server.
 
 ## Live switching
 
@@ -98,7 +145,8 @@ badge; on the right (below it on a phone) is the switcher: every camera in a fix
 its number, the countdown length, the last few cuts and **Back to grid**. To cut: tap a camera
 in the switcher, press its number key (1 to 4), or with a controller move the highlight onto it
 (d-pad, or LB / RB for the camera before or after) and press A. The highlight stays on that
-camera after the cut. Tapping the live picture opens its settings.
+camera after the cut. Under each camera, live or waiting, are its quick settings (ISO, shutter, aperture,
+white balance, exposure compensation, focus, ⋯ for all): tap a value, or press Y. Tapping the live picture focuses there, on cameras that can; its ⋯ button opens its settings.
 
 With a countdown set (Off, 2, 3, 5, 10 s, or any length from 0.5 to 60 s, kept between runs),
 a cut happens that long after it is asked for: the camera about to go live gets an amber border
@@ -179,7 +227,7 @@ The `ready` message multicam sends its parent now says what it can do, so the pr
 can stop drawing its own captions:
 
 ```json
-{"type": "multicam-pad", "ready": true, "version": 1, "captions": true, "switcher": true}
+{"type": "multicam-pad", "ready": true, "version": 2, "captions": true, "switcher": true}
 ```
 
 ## Controller buttons
@@ -189,14 +237,15 @@ uses:
 
 | Button | Multicam |
 |---|---|
-| A | press the highlighted button |
-| B | close the top layer (as Escape) |
+| A | press the highlighted button. On a camera's picture: focus in the middle, and again to let go (⋯ in the strip under it opens its settings) |
+| B | close the top layer (as Escape). In a camera's quick settings: back to its picture |
 | D-pad, left stick | move the highlight |
 | Right stick up/down | scroll |
-| LB, RB | one camera's view: the camera before or after. Otherwise: the camera before or after in the live switcher (A cuts to it), turning live switching on first if it is off |
-| RT | straight to Record all / Stop all, closing anything open over the page (then A) |
+| LB, RB | a camera's settings (⋯): the tab before or after. Otherwise: the camera before or after in the live switcher (A cuts to it), turning live switching on first if it is off |
+| RT | straight to Record all / Stop all, closing anything open over the page (then A). In the prompter's frame that button isn't shown: multicam closes what is open and posts `{type: "multicam-pad", action: "record"}` to its parent |
 | X | mark, only while recording and only when multicam is the whole page |
-| Y, LT | free (Y is meant for the exposure strip, not built yet) |
+| Y | into the highlighted camera's quick settings (on the grid, the live picture or a camera in the switcher), and again to come back |
+| LT | free |
 
 How the highlight moves: to the nearest control wholly in the direction pressed, and one in line
 with the current control always wins over one off to the side. A camera tile counts as its

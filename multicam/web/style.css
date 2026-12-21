@@ -69,6 +69,8 @@ button, input, select { font: inherit; color: inherit; }
 .top-actions .btn { flex: none; }
 /* Inside the PiPrompter its own bar already says Multicam */
 .in-frame .brand-word, .in-frame .app-version { display: none; }
+/* ... and its own record button (freestyle) is the one to use there */
+.in-frame .rec-all { display: none; }
 .mark-btn:hover { background: #ffc54d; }
 
 /* ---------- grid ---------- */
@@ -154,6 +156,8 @@ canvas { display: block; }
 @keyframes arm { 50% { box-shadow: inset 0 0 0 2px var(--rec), 0 0 0 3px rgba(224, 50, 42, .35); } }
 @media (pointer: coarse) { .chip, .bottom .q:not(.chip) { min-height: 44px; } .chip { min-width: 44px; } }
 /* Narrower tiles: focus mode and AF move to the full settings (⋯), then (very narrow) EV. Values still tap to change. */
+.chip.focus_mode .area { color: var(--muted); }
+@container (max-width: 760px) { .chip.focus_mode .area { display: none; } }
 @container (max-width: 560px) { .bottom .chip.focus_mode, .bottom .chip.af { display: none; } }
 @container (max-width: 440px) {
   .bottom { gap: 2px 6px; padding: 2px 4px 4px; }
@@ -181,6 +185,8 @@ canvas { display: block; }
 .qp-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin;
   padding: 4px 12px 12px; display: flex; flex-direction: column; gap: 12px; }
 .qp-options { display: grid; grid-template-columns: repeat(auto-fill, minmax(78px, 1fr)); gap: 6px; }
+.qp-sections { display: flex; flex-direction: column; gap: 10px; }
+.qp-name { color: var(--muted); font-size: 14px; font-weight: 600; margin: 4px 0 -6px; }
 .qp-options.words { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
 .qp-options button { min-height: 48px; padding: 4px 8px; border: 0; border-radius: 10px; background: var(--raised);
   font-size: 18px; font-weight: 600; font-variant-numeric: tabular-nums; cursor: pointer; line-height: 1.15;
@@ -215,8 +221,26 @@ canvas { display: block; }
 .tile.empty .icon { width: 34px; height: 34px; }
 
 /* ---------- single camera ---------- */
-.focus { position: absolute; inset: 0; display: flex; background: #000; z-index: 5; }
-.focus-view { position: relative; flex: 1; display: flex; align-items: center; justify-content: center; min-width: 0; min-height: 0; }
+.focus { position: absolute; inset: 0; z-index: 5; background: rgba(0, 0, 0, .45); display: grid; place-items: center; }
+.focus-box { position: relative; width: min(1500px, 94%); height: 92%; min-height: 0; background: var(--panel); border-radius: 18px;
+  overflow: hidden; box-shadow: 0 0 0 1px var(--line), 0 16px 60px rgba(0, 0, 0, .7); padding: 14px 18px 0; display: grid;
+  gap: 12px 16px; grid-template-columns: minmax(0, 1fr) auto auto; grid-template-rows: auto auto minmax(0, 1fr);
+  grid-template-areas: "title actions done" "tabs tabs tabs" "body body body"; align-items: center; }
+.focus-view { grid-area: view; position: relative; display: none; align-items: center; justify-content: center; min-width: 0;
+  min-height: 0; width: 100%; height: 100%; background: #000; border-radius: 10px; overflow: hidden; }
+.focus-box > .panel-title { grid-area: title; }
+.focus-actions { grid-area: actions; display: flex; gap: 8px; }
+.focus-actions .btn, #backBtn { min-height: 56px; }
+.focus-actions .square { width: 56px; }
+#focusRecBtn { min-width: 11em; }
+#backBtn { grid-area: done; padding: 0 28px; font-size: 18px; }
+.focus-box > .tabs { grid-area: tabs; }
+.focus-box > .panel-body { grid-area: body; align-self: stretch; padding-bottom: 24px; }
+/* Monitor: its tools (and the histogram) draw on the picture, so only there the pop-up has one */
+.focus.monitoring .focus-box { grid-template-rows: auto auto minmax(0, 1fr) auto;
+  grid-template-areas: "title actions done" "tabs tabs tabs" "view view view" "body body body"; }
+.focus.monitoring .focus-view { display: flex; }
+.focus.monitoring .panel-body { max-height: 34vh; }
 .histogram { position: absolute; left: 14px; bottom: 14px; width: 256px; height: 100px; border-radius: 8px; }
 .is-frozen .histogram { bottom: 54px; }
 .legend { position: absolute; right: 14px; top: 14px; background: rgba(0, 0, 0, .82); border-radius: 8px; padding: 10px 14px;
@@ -225,28 +249,28 @@ canvas { display: block; }
 .legend i { width: 18px; height: 18px; border-radius: 4px; }
 .focus-badges { position: absolute; top: 14px; left: 14px; display: flex; gap: 8px; flex-wrap: wrap; z-index: 1; }
 .focus-badges .badge { font-size: 19px; }
-.nav { position: absolute; top: 50%; transform: translateY(-50%); width: 56px; height: 88px; border: 0;
-  background: rgba(0, 0, 0, .5); border-radius: var(--radius); display: grid; place-items: center; cursor: pointer;
-  transition: background-color .15s; }
-.nav:hover { background: rgba(0, 0, 0, .8); }
-.nav .icon { width: 30px; height: 30px; }
-.nav.prev { left: 8px; } .nav.next { right: 8px; }
-
-.panel { position: relative; width: 360px; flex-shrink: 0; background: var(--panel); padding: 12px; display: flex;
-  flex-direction: column; gap: 12px; overflow: hidden; }
+canvas.can-focus { cursor: crosshair; }
+.pic, #focusImg { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; touch-action: manipulation; }
+.focus-reset { position: absolute; bottom: 14px; left: 50%; transform: translateX(-50%); z-index: 1; min-height: 48px;
+  background: rgba(0, 0, 0, .82); }
+.focus-reset:hover { background: #000; }
+.is-frozen .focus-reset { bottom: 54px; }
+.tile .focus-reset { bottom: 8px; min-height: 40px; padding: 0 14px; font-size: 15px; }
+.settings h4 { grid-column: 1 / -1; margin: 14px 2px 0; font-size: 17px; font-weight: 700; color: var(--accent); }
+.settings h4:first-child { margin-top: 0; }
 .panel-head { display: flex; align-items: center; gap: 6px; }
 .panel-title { min-width: 0; line-height: 1.3; }
 .panel-title b { display: block; font-size: 20px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .panel-title span { color: var(--muted); font-size: 14px; }
 .tabs { display: flex; background: var(--bg); border-radius: var(--radius); padding: 4px; gap: 2px;
   overflow-x: auto; scrollbar-width: none; flex-shrink: 0; }
-.tabs button { flex: 1 0 auto; min-height: 44px; padding: 0 6px; border: 0; border-radius: 9px; background: transparent;
-  color: var(--muted); font-size: 16px; font-weight: 600; cursor: pointer; transition: background-color .2s, color .2s; }
+.tabs button { flex: 1 0 auto; min-height: 52px; padding: 0 6px; border: 0; border-radius: 9px; background: transparent;
+  color: var(--muted); font-size: 17px; font-weight: 600; cursor: pointer; transition: background-color .2s, color .2s; }
 .tabs button.on { background: var(--raised-2); color: var(--text); }
 .panel-body { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; }
 .tab { display: none; flex-direction: column; gap: 12px; }
 .tab.on { display: flex; }
-.settings { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.settings { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(210px, 46%), 1fr)); gap: 10px; }
 .setting { background: var(--raised); border: 0; border-radius: var(--radius); min-height: 88px; min-width: 0;
   padding: 10px 14px; text-align: left; display: flex; flex-direction: column; justify-content: center; cursor: pointer;
   transition: background-color .15s; }
@@ -260,8 +284,8 @@ canvas { display: block; }
 .setting:disabled { background: transparent; box-shadow: inset 0 0 0 1px var(--line); cursor: default; color: var(--text); }
 #exposureExtra:empty { display: none; }
 /* extra, camera-specific settings */
-.setting.wide { grid-column: 1 / -1; cursor: default; }
-.tabs:has(> :nth-child(5):not(.hidden)) button { font-size: 15px; padding: 0 4px; }
+.setting.wide { grid-column: span 2; cursor: default; }
+.tabs button { flex: 1 0 auto; padding: 0 14px; }
 .setting.wide:hover { background: var(--raised); }
 .setting .hint { color: var(--muted); font-size: 13px; font-style: normal; line-height: 1.3; }
 .setting.toggle.on span { color: var(--accent); }
@@ -272,16 +296,17 @@ canvas { display: block; }
 .range-entry input[type=number]:disabled { opacity: .5; }
 .range-entry .unit { font-size: 1.1em; }
 .range-entry .range-limits { margin-left: auto; opacity: .6; font-size: .85em; }
-.action-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.action-row { display: grid; grid-template-columns: repeat(var(--n, 3), 1fr); gap: 6px; margin-top: 8px; }
 .action-row .btn { flex: 1 0 auto; min-height: 48px; padding: 0 12px; background: var(--raised-2); font-size: 16px; }
 .action-row .btn:hover { background: #30353a; }
-.tool-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.tool-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(170px, 46%), 1fr)); gap: 8px; }
 .tool-grid .btn { padding: 0 6px; min-height: 56px; }
-.picker { position: absolute; inset: 0; background: var(--panel); padding: 12px; display: flex; flex-direction: column;
-  gap: 12px; z-index: 3; }
+.picker { position: absolute; inset: 0; margin: auto; width: min(860px, 100%); height: min(660px, 100%); background: var(--panel);
+  padding: 14px; display: flex; flex-direction: column; gap: 12px; z-index: 3; border-radius: 16px;
+  box-shadow: 0 0 0 1px var(--line), 0 0 0 100vmax rgba(0, 0, 0, .65); }
 .options { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(98px, 1fr)); gap: 8px;
   overflow-y: auto; align-content: start; scrollbar-width: thin; }
-.options.words { grid-template-columns: 1fr; }
+.options.words { grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr)); }
 .options button { min-height: 58px; padding: 0 8px; border-radius: var(--radius); border: 0; background: var(--raised);
   font-size: 21px; font-weight: 600; font-variant-numeric: tabular-nums; cursor: pointer;
   transition: background-color .15s, color .15s; }
@@ -364,9 +389,9 @@ canvas { display: block; }
 .sheet { transition: transform .28s var(--ease); }
 .focus.hidden, .sheet-backdrop.hidden, .picker.hidden, .quick-pop.hidden { display: flex !important; visibility: hidden; opacity: 0; pointer-events: none; }
 .toast.hidden { display: block !important; visibility: hidden; opacity: 0; transform: translate(-50%, 12px); }
-.focus.hidden { transform: scale(.985); }
+.focus.hidden { display: grid !important; transform: translateY(24px); }
 .sheet-backdrop.hidden .sheet { transform: translateY(40px); }
-.picker.hidden { transform: translateX(40px); }
+.picker.hidden { transform: translateY(16px); }
 .quick-pop.hidden { transform: translateY(8px); }
 /* shown at once (it takes the keyboard focus straight away), faded out when closed */
 .quick-pop:not(.hidden) { transition: opacity .2s ease, visibility 0s, transform .28s var(--ease); }
@@ -383,7 +408,6 @@ canvas { display: block; }
 .toast { bottom: calc(24px + env(safe-area-inset-bottom, 0px)); }
 html:fullscreen { background: var(--bg); }
 html:-webkit-full-screen { background: var(--bg); }
-.panel-head .full-btn { margin-left: auto; flex-shrink: 0; }
 .btn, .tile, .setting { touch-action: manipulation; }
 
 /* Monitoring tools on a wide window: preview quality on the left, monitoring on the right, so the sheet stays
@@ -401,7 +425,6 @@ html:-webkit-full-screen { background: var(--bg); }
 
 /* ---------- smaller and taller windows ---------- */
 @media (max-width: 1100px) {
-  .panel { width: 300px; }
   .setting span { font-size: 26px; }
   .setting span.long { font-size: 18px; }
 }
@@ -416,10 +439,16 @@ html:-webkit-full-screen { background: var(--bg); }
   .preview-cams .hint { grid-column: 1 / -1; margin-bottom: 4px; }
 }
 @media (max-aspect-ratio: 1/1) {
-  .focus { flex-direction: column; }
-  .focus-view { flex: 0 1 60vw; min-height: 30vh; }
-  .panel { width: 100%; flex: 1; min-height: 340px; }
   .grid.n2 { grid-template-columns: minmax(0, 1fr); grid-template-rows: repeat(2, minmax(0, 1fr)); }
+}
+/* A phone or an upright tablet: the buttons get a row of their own */
+@media (max-width: 820px) {
+  .focus-box { width: calc(100% - 16px); height: 95%; gap: 10px; padding: 10px 10px 0; grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: auto auto auto minmax(0, 1fr); grid-template-areas: "title done" "actions actions" "tabs tabs" "body body"; }
+  .focus.monitoring .focus-box { grid-template-rows: auto auto auto minmax(0, 1fr) auto;
+    grid-template-areas: "title done" "actions actions" "tabs tabs" "view view" "body body"; }
+  .focus-actions #focusRecBtn { flex: 1; }
+  #backBtn { padding: 0 18px; }
 }
 @media (max-width: 520px) {
   .topbar { gap: 6px; }
@@ -438,7 +467,8 @@ html:-webkit-full-screen { background: var(--bg); }
   .sheet, .sheet.wide { max-height: 100%; height: auto; border-radius: 12px 12px 0 0; }
   .sheet.wide:not(.tools) { height: 100%; }
   .sheet-head { padding-top: 4px; }
-  .panel, .picker { gap: 8px; padding: 8px; }
+  .focus-box { gap: 8px 12px; padding: 8px 12px 0; height: 97%; }
+  .picker { gap: 8px; padding: 8px; }
   .btn.big { min-height: 54px; }
   .setting { min-height: 76px; padding: 8px 12px; }
 }
@@ -478,6 +508,14 @@ html:-webkit-full-screen { background: var(--bg); }
   box-shadow: inset 0 0 0 2px var(--line); transition: box-shadow .2s; }
 .switch-card.live::after { box-shadow: inset 0 0 0 5px var(--rec); }
 .switch-card.next::after { box-shadow: inset 0 0 0 5px var(--warn); }
+/* Each camera's quick settings under its picture in the switcher */
+.switch-item { display: flex; flex-direction: column; min-width: 0; container-type: inline-size; background: #000;
+  border-radius: var(--radius); }
+.card-strip { border-radius: 0 0 var(--radius) var(--radius); padding-top: 0; }
+.card-strip .readouts { flex-wrap: wrap; }
+.bottom.card-strip .chip.focus_mode { display: inline-flex; }
+@container (max-width: 760px) { .card-strip .chip.focus_mode .area { display: inline; } }
+@container (max-width: 300px) { .card-strip .readouts, .card-strip .chip.focus_mode .area { display: none; } }
 .card-pic { position: relative; aspect-ratio: 16 / 9; display: flex; align-items: center; justify-content: center;
   background: #0b0c0d; overflow: hidden; }
 .card-pic canvas { max-width: 100%; max-height: 100%; }
@@ -493,10 +531,10 @@ html:-webkit-full-screen { background: var(--bg); }
 .card-label b { font-size: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .card-sub { color: var(--muted); font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* The camera the controller is on: A cuts to it */
-.switch-card.pad-on::before { content: "A to cut"; position: absolute; left: 50%; top: 38%; transform: translate(-50%, -50%);
+.switch-card.pad-on::before { content: "A cut · Y settings"; white-space: nowrap; position: absolute; left: 50%; top: 38%; transform: translate(-50%, -50%);
   z-index: 2; background: rgba(245, 185, 66, .95); color: #000; font-weight: 800; font-size: 16px; padding: 6px 12px;
   border-radius: 8px; pointer-events: none; }
-.switch-card.live.pad-on::before { content: "Live now"; }
+.switch-card.live.pad-on::before { content: "Live · Y settings"; }
 .switch-card.offline .card-pic { opacity: .55; }
 .pane-section { display: flex; flex-direction: column; gap: 6px; }
 .pane-section > small { color: var(--muted); font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; }
@@ -513,7 +551,7 @@ html:-webkit-full-screen { background: var(--bg); }
 .pane-foot .btn { min-height: 40px; }
 @media (max-aspect-ratio: 1/1), (max-width: 760px) {
   .grid.live { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1.3fr) minmax(0, 1fr); }
-  .switch-cards { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+  .switch-cards { gap: 6px; }
   .card-label { padding: 4px 6px 6px; } .card-label b { font-size: 14px; } .card-sub { display: none; }
   .card-num { min-width: 26px; height: 26px; font-size: 15px; }
   .card-state { font-size: 12px; padding: 3px 6px; }

@@ -39,22 +39,24 @@ class TakeLog:
         self.current: dict[str, Any] | None = None
 
     # ----- the take being recorded ----------------------------------------------
-    def start(self, cameras: list[dict[str, str]], ts: float | None = None) -> dict[str, Any]:
+    # ``source`` is who started or stopped it: None when multicam wasn't asked
+    def start(self, cameras: list[dict[str, str]], ts: float | None = None,
+              source: str | None = None) -> dict[str, Any]:
         ts = time.time() if ts is None else ts
         take_id = datetime.fromtimestamp(ts).strftime("%Y%m%d-%H%M%S")
         n = 2
         while (self.folder / f"{take_id}.json").exists():
             take_id = datetime.fromtimestamp(ts).strftime("%Y%m%d-%H%M%S") + f"-{n}"
             n += 1
-        self.current = {"id": take_id, "started": stamp(ts), "ended": None,
+        self.current = {"id": take_id, "started": {**stamp(ts), "source": source}, "ended": None,
                         "cameras": cameras, "events": []}
         self.save()
         return self.current
 
-    def stop(self, ts: float | None = None) -> dict[str, Any] | None:
+    def stop(self, ts: float | None = None, source: str | None = None) -> dict[str, Any] | None:
         take, self.current = self.current, None
         if take:
-            take["ended"] = stamp(ts)
+            take["ended"] = {**stamp(ts), "source": source}
             self._write(take)
             self._prune()
         return take

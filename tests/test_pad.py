@@ -1,6 +1,8 @@
 """Controller navigation (web/pad.js): the messages a page holding multicam in a frame relies on."""
 from pathlib import Path
 
+from multicam import API_VERSION
+
 PAD = (Path(__file__).parents[1] / "multicam" / "web" / "pad.js").read_text(encoding="utf-8")
 PAGE = (Path(__file__).parents[1] / "multicam" / "web" / "index.html").read_text(encoding="utf-8")
 
@@ -14,7 +16,8 @@ def test_only_its_parent_can_drive_it():
 
 
 def test_it_says_when_it_is_ready_and_when_it_has_nowhere_to_go():
-    assert 'tell({ ready: true, version: 1, captions: true, switcher: true });' in PAD
+    # the same contract version as GET /api/ping (docs/prompter.md)
+    assert f'tell({{ ready: true, version: {API_VERSION}, captions: true, switcher: true }});' in PAD
     assert 'tell({ edge: "up" });' in PAD
     assert 'if (!anyOpen()) { tell({ back: true }); return; }' in PAD
 
@@ -50,6 +53,8 @@ def test_rt_jumps_to_record_all():
     assert 'if (action === "rt") { toRecordAll(); return; }' in PAD
     assert '7: "rt"' in PAD
     assert 'document.getElementById("recAllBtn")' in PAD
+    # Inside the PiPrompter that button isn't there: the press is passed up
+    assert 'if (inFrame) { tell({ action: "record" }); return; }' in PAD
 
 
 def test_a_tile_is_its_picture_for_moving_about():

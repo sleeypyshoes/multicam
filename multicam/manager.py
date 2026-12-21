@@ -8,13 +8,15 @@ import logging
 import tempfile
 import time
 import uuid
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Iterator
 
 from . import __version__
 from .cameras import DRIVERS, Camera, CameraError
 from .cameras import preview as pv
 from .switcher import Switcher
+from .proxies import TakePictures
 from .takes import TakeLog, now_iso, stamp, summary
 
 log = logging.getLogger(__name__)
@@ -47,7 +49,10 @@ class CameraManager:
         # The marks (and live switches) of each recording, for the edit
         self.takes = TakeLog(config_path.parent / "takes" if config_path
                              else Path(tempfile.gettempdir()) / "multicam-demo-takes")
+        self.pictures = TakePictures(self, self.takes.folder.parent / (
+            "take-pictures" if config_path else "multicam-demo-take-pictures"))
         self._rolling = False   # any camera recording
+        self._commands: list[tuple[bool, str]] = []   # record commands being carried out: (start?, source)
         self.switcher = Switcher(self)
 
     # ----- config ---------------------------------------------------------
@@ -77,6 +82,7 @@ class CameraManager:
                   dict(entry.get("options") or {}))
         cam.add_listener(self._on_camera_change)
         cam.on_options_changed = self.save
+        cam.on_boxes = self._on_boxes
         # A camera with no preview quality of its own starts with the one chosen for every camera
         everyone = self.config.get("preview_quality")
         if cam.preview is not None and not cam.preview.saved and everyone in pv.PRESETS:
@@ -85,10 +91,14 @@ class CameraManager:
         self.cameras.append(cam)
         return cam
 
+    def _on_boxes(self, cam: Camera) -> None:
+        self._emit({"type": "focus_boxes", "camera_id": cam.id, "boxes": cam.state.focus_boxes})
+
     # ----- lifecycle --------------------------------------------------------
     def start(self) -> None:
         for c in self.cameras:
             c.start()
+        self.pictures.launch()
         if self._ticker is None or self._ticker.done():
             self._ticker = asyncio.create_task(self._tick(), name="camera-ticker")
 
@@ -109,6 +119,7 @@ class CameraManager:
         if self._ticker is not None:
             self._ticker.cancel()
             self._ticker = None
+        await self.pictures.close()
         await asyncio.gather(*(c.stop() for c in self.cameras), return_exceptions=True)
 
     # ----- camera list editing ----------------------------------------------
@@ -194,13 +205,14 @@ class CameraManager:
                  ", ".join(f"{k} {v or 'ok'}" for k, v in out.items()))
         return out
 
-    async def record_all(self, recording: bool) -> dict[str, str | None]:
+    async def record_all(self, recording: bool, source: str = "all") -> dict[str, str | None]:
         """Start/stop recording on every connected camera at (nearly) the same time.
 
         Cameras take different times to react, so the slowest is sent the command
         first and the faster ones are held back by the difference (see
         ``record_delays``). When every camera has answered, a ``recording`` event
-        goes to every listener (see ``recording_event``).
+        goes to every listener (see ``recording_event``). ``source`` is who asked,
+        for that event and the take's log.
         """
         cams = [c for c in self.cameras if c.state.connected]
         delays = record_delays(cams, recording)
@@ -216,20 +228,32 @@ class CameraManager:
             await cam.record(recording)
             confirmed[cam.id] = time.time()
 
-        results = await asyncio.gather(*(one(c, d) for c, d in zip(cams, delays)), return_exceptions=True)
+        with self._command(recording, source):
+            results = await asyncio.gather(*(one(c, d) for c, d in zip(cams, delays)), return_exceptions=True)
         errors = {c.id: (str(r) if isinstance(r, Exception) else None) for c, r in zip(cams, results)}
-        self._emit(self.recording_event(recording, asked, cams, confirmed, errors, "all"))
+        self._emit(self.recording_event(recording, asked, cams, confirmed, errors, source))
         return errors
 
     async def record_one(self, cam: Camera, recording: bool) -> None:
         """One camera's REC button: as ``Camera.record``, then the same ``recording`` event."""
         asked = time.time()
         try:
-            await cam.record(recording)
+            with self._command(recording, "camera"):
+                await cam.record(recording)
         except Exception as exc:
             self._emit(self.recording_event(recording, asked, [cam], {}, {cam.id: str(exc)}, "camera"))
             raise
         self._emit(self.recording_event(recording, asked, [cam], {cam.id: time.time()}, {cam.id: None}, "camera"))
+
+    @contextmanager
+    def _command(self, recording: bool, source: str) -> Iterator[None]:
+        """While the cameras carry out a record command: a take that starts or ends now is ``source``'s."""
+        command = (recording, source)
+        self._commands.append(command)
+        try:
+            yield
+        finally:
+            self._commands.remove(command)
 
     def recording_event(self, recording: bool, asked: float, cams: list[Camera], confirmed: dict[str, float],
                         errors: dict[str, str | None], source: str) -> dict[str, Any]:
@@ -289,12 +313,16 @@ class CameraManager:
         if rolling == self._rolling:
             return
         self._rolling = rolling
+        # None: multicam wasn't asked (done on the camera itself, or the last camera dropped off)
+        source = next((who for on, who in reversed(self._commands) if on == rolling), None)
         if rolling:
-            take = self.takes.start([{"id": c.id, "name": c.name} for c in self.cameras])
+            take = self.takes.start([{"id": c.id, "name": c.name} for c in self.cameras], source=source)
             self.switcher.take_started()
+            self.pictures.start(take["id"])
             log.info("take %s started", take["id"])
         else:
-            take = self.takes.stop()
+            self.pictures.finish()
+            take = self.takes.stop(source=source)
             log.info("take %s ended", take and take["id"])
         self._emit({"type": "take", "take": summary(take, recording=rolling) if take else None})
 

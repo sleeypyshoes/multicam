@@ -26,8 +26,8 @@ DRIVER_FIELDS = {
     ],
     "sony_crsdk": [
         {"key": "ip", "label": "Camera IP address", "placeholder": "192.168.1.51"},
-        {"key": "user", "label": "Camera SSH user (if set)", "placeholder": ""},
-        {"key": "password", "label": "Camera SSH password (if set)", "placeholder": "", "secret": True},
+        {"key": "user", "label": "Camera user name (Access Authen. Info on the camera)", "placeholder": ""},
+        {"key": "password", "label": "Camera password (same place)", "placeholder": "", "secret": True},
     ],
     "relay": [
         {"key": "host", "label": "Relay box name or IP address", "placeholder": "camrelay1.local"},

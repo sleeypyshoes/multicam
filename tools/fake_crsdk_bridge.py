@@ -20,7 +20,22 @@ FNUM = [180, 280, 400, 560, 800, 1100]
 WB = [0x0000, 0x0011, 0x0012, 0x0013, 0x0014, 0x0100]
 
 out_lock = threading.Lock()
-props = {"iso": 800, "shutter": (1 << 16) | 50, "aperture": 400, "white_balance": 0, "battery": 76, "recording": 0}
+# The A7 IV's focus settings, as the real helper reports them (numbers are Sony's)
+AREAS = [1, 2, 3, 4, 5, 6, 7]
+OTHER = {
+    "kelvin": ([2500, 9900, 100], True), "exposure_comp": (list(range(-3000, 3001, 300)), False),
+    "focus_mode": ([1, 2, 3, 4, 6], False), "focus_area": (AREAS + [a + 0x10 for a in AREAS], False),
+    "subject_recognition": ([1, 2], False), "recognition_target": ([1, 3, 4], False), "eye_select": ([1, 2, 3], False),
+    "movie_format": ([5, 2, 3, 8, 9], False), "picture_profile": (list(range(12)), False),
+    "look_contrast": ([-9, 9, 1], True), "wb_shift_ab": ([164, 220, 2], True), "audio_recording": ([1, 0], False),
+    "touch_operation": ([1, 2], False), "touch_function": ([1, 3, 4], False),
+}
+props = {"movie_format": 9, "picture_profile": 0, "look_contrast": -5, "wb_shift_ab": 192, "audio_recording": 1,
+         "kelvin": 5600, "exposure_comp": 0, "focus_mode": 3, "focus_area": 1, "subject_recognition": 2,
+         "recognition_target": 1, "eye_select": 1, "touch_operation": 2, "touch_function": 4, "s1": 1,
+         "af_position": (320 << 16) | 240, "iso": 800, "shutter": (1 << 16) | 50, "aperture": 400, "white_balance": 0, "battery": 76, "recording": 0}
+touched = {"at": None}
+stuck = set()      # settings the camera takes but ignores: {"cmd": "stick", "prop": ...}
 lv = {"on": False, "fps": 25}
 
 
@@ -34,8 +49,32 @@ def send_json(obj):
     send("J", json.dumps(obj).encode())
 
 
+def focus_props():
+    mf = props["focus_mode"] == 1
+    out = {k: {"value": props[k], "values": values, "range": is_range,
+               "writable": not (mf and k in ("focus_area", "subject_recognition", "recognition_target", "eye_select"))}
+           for k, (values, is_range) in OTHER.items()}
+    out["overheating"] = {"value": 0, "writable": False, "values": [0, 2, 1], "range": True}
+    out["movie_setting"] = {"value": 0x39, "writable": False, "values": []}
+    out["s1"] = {"value": props["s1"], "writable": True, "values": [1, 2]}
+    out["af_position"] = {"value": props["af_position"], "writable": not mf, "values": []}
+    out["near_far"] = {"value": 1 if mf else 0, "writable": mf, "values": []}
+    can_touch = not mf and props["touch_operation"] == 2 and props["touch_function"] != 1
+    out["remote_touch_enabled"] = {"value": int(can_touch), "writable": False}
+    out["cancel_touch_enabled"] = {"value": int(touched["at"] is not None), "writable": False}
+    return out
+
+
+def send_boxes():
+    mf = props["focus_mode"] == 1
+    x, y = touched["at"] or (0.5, 0.5)
+    send_json({"event": "boxes", "boxes": [] if mf else [
+        {"kind": "tracking" if touched["at"] else "focus", "state": 2, "x": x - 0.05, "y": y - 0.05, "w": 0.1, "h": 0.1}]})
+
+
 def send_props():
     send_json({"event": "props", "props": {
+        **focus_props(),
         "iso": {"value": props["iso"], "values": ISO},
         "shutter": {"value": props["shutter"], "values": SHUTTER},
         "aperture": {"value": props["aperture"], "values": FNUM},
@@ -73,15 +112,35 @@ def main():
             send_json({"event": "info", "model": "ILCE-7M4 (fake)", "fingerprint": ""})
             send_json({"req": req, "ok": True})
             send_props()
+            send_boxes()
         elif cmd == "liveview":
             lv["on"], lv["fps"] = bool(c.get("on")), int(c.get("fps", 25))
             send_json({"req": req, "ok": True})
         elif cmd == "set":
-            props[c["prop"]] = int(c["value"])
+            if c["prop"] not in stuck:
+                props[c["prop"]] = int(c["value"])
             send_json({"req": req, "ok": True})
             send_props()
+            send_boxes()
+        elif cmd == "stick":
+            stuck.add(c["prop"])
+            send_json({"req": req, "ok": True})
+        elif cmd == "touch":
+            touched["at"] = (c["x"], c["y"])
+            send_json({"req": req, "ok": True})
+            send_props()
+            send_boxes()
+        elif cmd == "press":
+            if c["button"] == "s1":
+                props["s1"] = 2 if c["on"] else 1
+            elif c["button"] == "cancel_touch" and c["on"]:
+                touched["at"] = None
+            send_json({"req": req, "ok": True})
+            send_props()
+            send_boxes()
         elif cmd == "record":
-            props["recording"] = 1 if c.get("on") else 0
+            if "recording" not in stuck:
+                props["recording"] = 1 if c.get("on") else 0
             send_json({"req": req, "ok": True})
             send_props()
         elif cmd == "quit":

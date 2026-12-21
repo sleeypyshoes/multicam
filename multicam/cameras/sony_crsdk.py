@@ -40,7 +40,9 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from .base import Camera, CameraError
+from . import sony_settings as ss
+from .base import (FOCUS_POINT, FOCUS_RESET, KELVIN_KEY, SETTING_LABELS, Camera, CameraError, extra_setting,
+                   kelvin_note, parse_point, snap_kelvin)
 from .runtime import same_storage, storage_info
 
 log = logging.getLogger(__name__)
@@ -59,10 +61,11 @@ WB_NAMES = {
     0x0012: "Shade",
     0x0013: "Cloudy",
     0x0014: "Tungsten",
-    0x0020: "Fluor. warm",
-    0x0021: "Fluor. cool",
-    0x0022: "Fluor. day white",
-    0x0023: "Fluor. daylight",
+    0x0020: "Fluorescent",
+    0x0021: "Fluor. warm",
+    0x0022: "Fluor. cool",
+    0x0023: "Fluor. day white",
+    0x0024: "Fluor. daylight",
     0x0030: "Flash",
     0x0100: "Kelvin",
     0x0101: "Custom 1",
@@ -74,7 +77,8 @@ WB_NAMES = {
 
 def format_iso(raw: int) -> str:
     v = raw & 0xFFFFFF
-    return "AUTO" if v == ISO_AUTO else str(v)
+    nr = {1: " NR", 2: " NR+"}.get((raw >> 24) & 0xF, "")   # multi frame noise reduction (photos)
+    return ("AUTO" if v == ISO_AUTO else str(v)) + nr
 
 
 def format_shutter(raw: int) -> str:
@@ -111,6 +115,10 @@ UNTAKEN32 = 0xFFFFFFFF          # the SDK's "no value" for 32-bit readings
 UNTAKEN16 = 0xFFFF
 SLOT_PROBLEMS = {1: "No card", 2: "Card error", 3: "Card locked", 4: "Card needs repair", 5: "Reading card…",
                  6: "Card locked", 7: "Card needs formatting", 8: "Card is read-only"}
+CONFIRM_WAIT = 3.0              # seconds to wait for the camera to report a changed value
+HALF_PRESS = 0.8                # seconds "Focus now" holds the shutter button half-way
+MAG_STEP = 40                   # how far one press moves the focus magnifier, on Sony's 640 x 480 grid
+WB_KELVIN = 0x0100
 BATTERY_UNIT_MINUTES = 1        # CrBatteryRemainDisplayUnit_minute: BatteryRemain is in minutes
 USB_POWER = 0x00010000          # CrBatteryLevel_*_PowerSupply: running on USB power
 POWER_SOURCE_BATTERY = 2        # CrPowerSource_Battery (1 = DC, 3 = PoE)
@@ -194,6 +202,11 @@ class SonyCrSdkCamera(Camera):
         self._proc: asyncio.subprocess.Process | None = None
         # raw value lists per setting so we can map labels back to raw values
         self._raw_options: dict[str, list[int]] = {}
+        self._props: dict[str, Any] = {}      # the last properties from the helper, raw
+        self._props_changed = asyncio.Event()
+        self._point: list[float] | None = None        # where the picture was last tapped
+        self._held = False                            # the camera is holding a tapped spot
+        self._area_before: int | None = None          # focus area before a tap switched it to a spot
         self._pending: dict[int, asyncio.Future] = {}
         self._req = 0
         self._lost: asyncio.Future | None = None  # set when the SDK says the camera has gone
@@ -321,7 +334,10 @@ class SonyCrSdkCamera(Camera):
         kind = ev.get("event")
         if kind == "props":
             self.apply_props(ev.get("props", {}))
+            self._props_changed.set()
             self.notify()
+        elif kind == "boxes":
+            self.set_focus_boxes(ss.boxes_from_event(ev.get("boxes") or []))
         elif kind == "info":
             if ev.get("model"):
                 self.state.model = ev["model"]
@@ -337,16 +353,19 @@ class SonyCrSdkCamera(Camera):
 
     def apply_props(self, props: dict[str, Any]) -> None:
         """Apply a props event: {"iso": {"value": raw, "values": [raw...]}, ...}."""
+        self._props = props
         for key, fmt in FORMATTERS.items():
             p = props.get(key)
             if not p:
                 continue
             if "value" in p:
                 self.state.settings[key] = fmt(int(p["value"]))
-            if p.get("values"):
-                raw = [int(v) for v in p["values"]]
-                self._raw_options[key] = raw
-                self.state.options[key] = [fmt(v) for v in raw]
+            # Nothing to pick from while the camera has it locked (its mode, or a dial or ring)
+            by_label = {fmt(v): v for v in reversed(ss.choices(p))} if p.get("writable", True) else {}
+            labels = [t for t in dict.fromkeys(fmt(v) for v in ss.choices(p)) if t in by_label]
+            self._raw_options[key] = [by_label[t] for t in labels]
+            self.state.options[key] = labels
+        self._refresh_extra()
         minutes_unit = _val(props, "battery_unit") == BATTERY_UNIT_MINUTES
         if "battery" in props and props["battery"].get("value") is not None:
             b = int(props["battery"]["value"])
@@ -372,21 +391,250 @@ class SonyCrSdkCamera(Camera):
             self.state.width = props["width"].get("value")
             self.state.height = props.get("height", {}).get("value")
 
-    async def set_setting(self, key: str, value: str) -> None:
+    # ----- the camera's other settings (sony_settings.py) ------------------------------
+    def _refresh_extra(self) -> None:
+        props, extra = self._props, []
+        for d in ss.SETTINGS:
+            raw, _, writable, _ = ss.parse(props.get(d.name))
+            if raw is None:
+                continue
+            options = list(dict.fromkeys(d.text(v) for v in ss.choices(props[d.name])))
+            value = d.text(raw)
+            kind = d.type if d.type != "toggle" or sorted(options) == ["Off", "On"] else "choice"
+            if kind == "text":
+                extra.append(extra_setting(d.key, d.label, d.group, kind, value=value))
+                continue
+            locked = not writable or len(options) < 2
+            extra.append(extra_setting(d.key, d.label, d.group, kind, value=value, options=options,
+                                       readonly=locked, hint=d.locked if locked else d.hint))
+            if d.key == "exposure_comp" and (kelvin := self._kelvin_extra()):
+                extra.append(kelvin)
+            if d.key == "focus_area":
+                extra += self._focus_actions(raw, writable)
+            if d.key == "magnifier" and not locked and raw >> 32:
+                extra.append(extra_setting("magnifier_move", "Move the magnifier", "Focus", "button",
+                                           options=["Up", "Down", "Left", "Right"]))
+        self.state.extra = extra + [e for e in self.state.extra if e.get("group") == "Preview"]
+        self._refresh_touch()
+
+    def _kelvin_extra(self) -> dict[str, Any] | None:
+        raw, values, writable, is_range = ss.parse(self._props.get(KELVIN_KEY))
+        if raw is None or len(values) < 2:
+            return None
+        lo, hi = values[0], values[1] if is_range else values[-1]
+        step = values[2] if is_range and len(values) > 2 else values[1] - values[0]
+        on = _val(self._props, "white_balance") == WB_KELVIN
+        # Typing a colour temperature switches the white balance to Kelvin first, so it's only locked with that
+        can = writable or WB_KELVIN in self._raw_options.get("white_balance", [])
+        return extra_setting(KELVIN_KEY, "Kelvin", "Exposure", "range", value=str(raw) if on else None, min=lo, max=hi,
+                             step=step or 100, readonly=not can,
+                             hint="Setting this switches white balance to Kelvin" if can
+                             else "The camera won't change white balance right now")
+
+    def _focus_actions(self, area: int, writable: bool) -> list[dict[str, Any]]:
+        """Tracking on/off, focus now, hold, nudge and the focus slider: made from the properties, not one of them."""
+        props, out = self._props, []
+        mf = _val(props, "focus_mode") == ss.MF
+        areas = ss.choices(props["focus_area"])
+        if any(a in ss.AREA_OF for a in areas) or area in ss.AREA_OF:
+            other = ss.AREA_OF.get(area) or ss.TRACKING_OF.get(area)
+            can = writable and other in areas
+            out.append(extra_setting("tracking", "Tracking", "Focus", "toggle", value="On" if area in ss.AREA_OF else "Off",
+                                     options=["Off", "On"], readonly=not can,
+                                     hint="Follows the subject from the focus area" if can
+                                     else "The camera won't track with this focus mode or area"))
+        if "s1" in props:
+            why = "Needs an autofocus mode (the camera is on manual focus)" if mf else None
+            out.append(extra_setting("autofocus", "Autofocus", "Focus", "button", options=["Focus now"],
+                                     readonly=mf, hint=why))
+            out.append(extra_setting("af_hold", "Hold half-press", "Focus", "toggle",
+                                     value="On" if _val(props, "s1") == ss.S1_LOCKED else "Off", options=["Off", "On"],
+                                     readonly=mf, hint=why or "Like keeping the shutter button half pressed"))
+        if "tracking_af_on_enabled" in props:
+            can = _val(props, "tracking_af_on_enabled") == 1
+            out.append(extra_setting("tracking_af_on", "Track and focus", "Focus", "button", options=["Hold", "Let go"],
+                                     readonly=not can, hint=None if can else "The camera won't do this in its current mode"))
+        if "near_far" in props:
+            can = _val(props, "near_far") == 1
+            out.append(extra_setting("focus_nudge", "Move focus", "Focus", "button",
+                                     options=["Near 7", "Near 3", "Near 1", "Far 1", "Far 3", "Far 7"], readonly=not can,
+                                     hint="Nudges the focus in steps" if can
+                                     else "Needs manual focus (MF), and a lens the camera can drive"))
+        raw, values, can, is_range = ss.parse(props.get("focus_position"))
+        if is_range and len(values) >= 2 and values[1] > values[0]:
+            now = _val(props, "focus_position_now")
+            out.append(extra_setting("focus_position", "Focus position", "Focus", "range",
+                                     value=str(raw if now is None else now), min=values[0], max=values[1],
+                                     step=(values[2] if len(values) > 2 else 1) or 1, readonly=not can,
+                                     hint="Drag to focus by hand" if can
+                                     else "Needs manual focus (MF), and a lens the camera can drive"))
+        return out
+
+    def _refresh_touch(self) -> None:
+        if not any(k in self._props for k in ("remote_touch_enabled", "af_position")):
+            self.state.touch = None
+            return
+        t = ss.touch_state(self._props)
+        if self._area_before is not None:
+            if _val(self._props, "focus_area") in ss.SPOTS:
+                t["reset"] = f"Back to {ss.FOCUS_AREAS.get(self._area_before, 'Wide')}"
+            else:
+                self._area_before = None     # changed on the camera, or from the settings
+        # The camera let go of the tapped spot. (Right after a tap it hasn't said it has it yet: keep that one.)
+        if self._held and not t["reset"]:
+            self._point = None
+        self._held = bool(t["reset"])
+        t["point"] = self._point
+        self.state.touch = t
+
+    async def _set_raw(self, prop: str, raw: int, what: str, text) -> None:
+        """Set one property and wait until the camera reports it: it may take a value and not use it."""
+        await self._send({"cmd": "set", "prop": prop, "value": raw})
+        end = asyncio.get_running_loop().time() + CONFIRM_WAIT
+        while _val(self._props, prop) != raw:
+            self._props_changed.clear()
+            left = end - asyncio.get_running_loop().time()
+            try:
+                await asyncio.wait_for(self._props_changed.wait(), max(0.0, left))
+            except asyncio.TimeoutError:
+                now = _val(self._props, prop)
+                raise CameraError(f"The camera didn't change {what} (still {text(now) if now is not None else 'unknown'}). "
+                                  "It may be set by a dial, the lens or the camera's mode") from None
+
+    async def set_setting(self, key: str, value: str) -> str | None:
         if self.handles_preview(key):
-            return await self.set_preview(key, value)
-        if key not in FORMATTERS:
+            await self.set_preview(key, value)
+            return None
+        if key in FORMATTERS:
+            labels, raws = self.state.options.get(key, []), self._raw_options.get(key, [])
+            if value not in labels or len(labels) != len(raws):
+                raise CameraError(f"{value} is not available on this camera right now")
+            await self._set_raw(key, raws[labels.index(value)], SETTING_LABELS[key].lower(), FORMATTERS[key])
+            return None
+        if key == FOCUS_POINT:
+            return await self._focus_at(*parse_point(value))
+        if key == FOCUS_RESET:
+            return await self._focus_reset()
+        entry = self.state.get_extra(key)
+        if entry is None:
             raise CameraError(f"Unknown setting {key}")
-        labels = self.state.options.get(key, [])
-        raws = self._raw_options.get(key, [])
-        if value not in labels or len(labels) != len(raws):
-            raise CameraError(f"{value} is not available on this camera right now")
-        raw = raws[labels.index(value)]
-        await self._send({"cmd": "set", "prop": key, "value": raw})
-        self.state.settings[key] = value
+        if entry["readonly"]:
+            raise CameraError(f"{entry['label']}: {entry['hint'] or 'the camera has this locked right now'}")
+        if key == KELVIN_KEY:
+            return await self._set_kelvin(value, entry)
+        if key in ss.BY_KEY:
+            d = ss.BY_KEY[key]
+            raw = next((v for v in ss.choices(self._props[d.name]) if d.text(v) == value), None)
+            if raw is None:
+                raise CameraError(f"{value} is not available on this camera right now")
+            if key == "magnifier":
+                await self._send({"cmd": "set", "prop": key, "value": raw})   # reads back with a position added
+            else:
+                await self._set_raw(d.name, raw, d.label, d.text)
+        else:
+            await self._focus_action(key, value)
+        return None
+
+    async def _set_kelvin(self, value: str, entry: dict[str, Any]) -> str | None:
+        try:
+            asked = float(value)
+        except ValueError:
+            raise CameraError(f"{value} is not a colour temperature") from None
+        raw = snap_kelvin(asked, entry["min"], entry["max"], entry["step"])
+        if _val(self._props, "white_balance") != WB_KELVIN:
+            await self._set_raw("white_balance", WB_KELVIN, "white balance", format_wb)
+        await self._set_raw(KELVIN_KEY, raw, "the colour temperature", lambda v: f"{v}K")
+        return kelvin_note(asked, raw)
+
+    async def _press(self, button: str, on: bool) -> None:
+        await self._send({"cmd": "press", "button": button, "on": on})
+
+    async def _half_press(self) -> None:
+        await self._press("s1", True)
+        try:
+            await asyncio.sleep(HALF_PRESS)
+        finally:
+            await self._press("s1", False)
+
+    async def _focus_action(self, key: str, value: str) -> None:
+        if key == "autofocus":
+            await self._half_press()
+        elif key == "af_hold":
+            await self._press("s1", value == "On")
+        elif key == "tracking_af_on":
+            await self._press("tracking_af_on", value != "Let go")
+        elif key == "tracking":
+            area = _val(self._props, "focus_area")
+            on = area in ss.AREA_OF
+            if on != (value == "On"):
+                await self._set_raw("focus_area", (ss.AREA_OF if on else ss.TRACKING_OF)[area], "tracking",
+                                    lambda v: ss.FOCUS_AREAS.get(v, str(v)))
+        elif key == "focus_nudge":
+            way, _, steps = value.partition(" ")
+            if way not in ("Near", "Far") or not steps.isdigit() or not 1 <= int(steps) <= 7:
+                raise CameraError(f"{value} isn't a focus step")
+            await self._send({"cmd": "set", "prop": "near_far", "value": int(steps) * (-1 if way == "Near" else 1)})
+        elif key == "focus_position":
+            _, values, _, _ = ss.parse(self._props.get(key))
+            try:
+                raw = int(min(values[1], max(values[0], float(value))))
+            except ValueError:
+                raise CameraError(f"{value} isn't a focus position") from None
+            await self._send({"cmd": "set", "prop": key, "value": raw})
+        elif key == "magnifier_move":
+            now = _val(self._props, "magnifier") or 0
+            pos = now & 0xFFFFFFFF
+            x, y = (320, 240) if pos == 0xFFFFFFFF else (pos >> 16, pos & 0xFFFF)
+            dx, dy = {"Up": (0, -1), "Down": (0, 1), "Left": (-1, 0), "Right": (1, 0)}.get(value, (0, 0))
+            x, y = min(639, max(0, x + dx * MAG_STEP)), min(479, max(0, y + dy * MAG_STEP))
+            await self._send({"cmd": "set", "prop": "magnifier", "value": (now >> 32 << 32) | (x << 16) | y})
+        else:
+            raise CameraError(f"Unknown setting {key}")
+
+    # ----- touch to focus -------------------------------------------------------------
+    async def _focus_at(self, x: float, y: float) -> str | None:
+        t = ss.touch_state(self._props)
+        if not t["available"]:
+            raise CameraError(t["reason"] or "This camera can't focus where you tap")
+        if t["how"] == "spot":     # no touch in this mode: move the focus area there instead
+            area = _val(self._props, "focus_area")
+            if area not in ss.SPOTS:
+                await self._set_raw("focus_area", ss.SPOT_M, "the focus area", lambda v: ss.FOCUS_AREAS.get(v, str(v)))
+                self._area_before = area
+            pos = (min(639, int(x * 640)) << 16) | min(479, int(y * 480))
+            await self._send({"cmd": "set", "prop": "af_position", "value": pos})
+            if _val(self._props, "focus_mode") == 2:   # AF-S only focuses when asked; AF-C does it by itself
+                await self._half_press()
+        else:
+            await self._send({"cmd": "touch", "x": round(x, 4), "y": round(y, 4)})
+        self._point = [x, y]
+        self._refresh_touch()
+        self.notify()
+        return None
+
+    async def _focus_reset(self) -> None:
+        if self._area_before is not None:
+            await self._set_raw("focus_area", self._area_before, "the focus area",
+                                lambda v: ss.FOCUS_AREAS.get(v, str(v)))
+            self._area_before = None
+        if _val(self._props, "cancel_touch_enabled") == 1:
+            await self._press("cancel_touch", True)
+            await self._press("cancel_touch", False)
+        self._point = None
+        self._refresh_touch()
         self.notify()
 
     async def set_recording(self, recording: bool) -> None:
         await self._send({"cmd": "record", "on": recording})
+        # The camera only says it took the command: wait until it says it's recording (or has stopped)
+        known = _val(self._props, "recording") is not None
+        end = asyncio.get_running_loop().time() + CONFIRM_WAIT
+        while known and (_val(self._props, "recording") == 1) != recording:
+            self._props_changed.clear()
+            try:
+                await asyncio.wait_for(self._props_changed.wait(), max(0.0, end - asyncio.get_running_loop().time()))
+            except asyncio.TimeoutError:
+                raise CameraError("The camera didn't start recording. Check its card and its mode" if recording
+                                  else "The camera didn't stop recording. Stop it on the camera") from None
         self.state.recording = recording
         self.notify()

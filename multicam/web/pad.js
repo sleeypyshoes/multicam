@@ -21,8 +21,13 @@
 // remembers where you were, and going back into it returns there. Pop-ups wrap top to bottom;
 // the page doesn't (up from the top bar hands over to the PiPrompter instead).
 //
+// Y steps into the quick settings of the highlighted camera (its strip), and Y or B steps back out.
+// The strips in the live switcher are only reached that way, so the d-pad still goes straight from
+// camera to camera there.
+//
 // RT jumps to Record all / Stop all from anywhere (closing pop-ups first), so stopping is one
-// press away. Live switching: the cameras in the switcher keep their places, so the highlight
+// press away. Inside the PiPrompter that button isn't shown (its freestyle button records), so RT is
+// passed up as {action: "record"}. Live switching: the cameras in the switcher keep their places, so the highlight
 // stays on the camera you picked after a cut; A on a camera cuts to it (after the countdown, if
 // one is set). LB/RB move the highlight to the previous or next camera there without cutting;
 // on the grid with live switching off, the first LB/RB turns it on.
@@ -63,6 +68,7 @@
   }
   // Which part of the page a control belongs to
   function part(el) {
+    if (el.closest(".card-strip")) return "cardstrip:" + el.closest(".switch-item").dataset.cam;
     const strip = el.closest(".tile .bottom");
     if (strip) return "strip:" + (strip.closest(".tile").dataset.id || "");
     if (el.closest(".topbar")) return "bar";
@@ -134,6 +140,8 @@
     if (el.id) return { sel: "#" + CSS.escape(el.id), el };
     if (tile && el === tile) return { sel: `.tile[data-id="${CSS.escape(tile.dataset.id)}"]`, el };
     if (tile && el.dataset.key) return { sel: `.tile[data-id="${CSS.escape(tile.dataset.id)}"] [data-key="${CSS.escape(el.dataset.key)}"]`, el };
+    const item = el.closest(".switch-item");
+    if (item && el.dataset.key) return { sel: `.switch-item[data-cam="${CSS.escape(item.dataset.cam)}"] [data-key="${CSS.escape(el.dataset.key)}"]`, el };
     if (el.dataset.tab) return { sel: `button[data-tab="${CSS.escape(el.dataset.tab)}"]`, el };
     return { el };
   }
@@ -162,21 +170,49 @@
     if (focused && list.includes(focused)) return focused;
     const back = find(lastLayer.get(layerKey(scope)), list);
     if (back) return back;
+    const inTab = scope.id === "focus" && list.find((el) => el.closest(".tab.on"));
+    if (inTab) return inTab;   // the settings themselves, not the buttons above them
     return (scope === document.body && list.find((el) => el.classList.contains("tile"))) || list[0];
   }
-  // After A or B the top layer may change (a pop-up opens or closes): highlight something in it
+  // After A or B the top layer may change (a pop-up opens or closes): highlight something in it.
+  // The quick picker closes only when the camera has confirmed, so it is watched until then.
+  let settling = null;
   function settle(scope) {
-    setTimeout(() => {
+    clearTimeout(settling);
+    let looks = 0;
+    const look = () => {
       const now = layer(), list = items(now);
       if (now !== scope || !cur || !list.includes(cur)) mark(first(now, list));
-    }, 60);
+      scope = now;
+      if (now.id === "quick" && ++looks < 100) settling = setTimeout(look, 100);
+    };
+    settling = setTimeout(look, 60);
   }
 
   function tell(msg) { if (inFrame) window.parent.postMessage({ type: "multicam-pad", ...msg }, "*"); }
   const rolling = () => typeof state !== "undefined" && state.cameras.some((c) => c.state.recording);
   function anyOpen() { return !!(typeof state !== "undefined" && state.quick) || LAYERS.some((id) => shown(document.querySelector(id))); }
 
+  // A camera's strip and its picture, from anything in either
+  const homeOf = (el) => el?.closest(".tile[data-id], .switch-item");
+  const stripOf = (el) => el?.closest(".tile .bottom, .card-strip");
+  const pictureOf = (home) => (home.classList.contains("tile") ? home : home.querySelector(".switch-card"));
+  function toStrip(list) {
+    if (stripOf(cur)) { mark(pictureOf(homeOf(cur))); return; }
+    const home = homeOf(cur) || document.querySelector(".tile.on-air") || document.querySelector(".tile[data-id]");
+    const strip = home && list.filter((el) => stripOf(el) && homeOf(el) === home);
+    if (strip?.length) mark(find(lastIn.get(part(strip[0])), strip) || strip[0]);
+  }
+
   function move(scope, list, dir) {
+    const inside = cur.closest(".card-strip");
+    if (inside) {
+      const next = nearest(list.filter((el) => inside.contains(el)), cur, dir);
+      if (next) { mark(next); return; }
+      if (dir === "up") { mark(pictureOf(homeOf(cur))); return; }
+      if (dir !== "down") return;
+    }
+    list = list.filter((el) => !el.closest(".card-strip"));
     let next = nearest(list, cur, dir);
     if (scope === document.body) next = preferRemembered(list, cur, next, dir);
     else if (!next && (dir === "up" || dir === "down")) next = wrapped(list, cur, dir);
@@ -188,6 +224,7 @@
     for (let i = 0; i < LAYERS.length + 1 && anyOpen(); i++) {
       document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     }
+    if (inFrame) { tell({ action: "record" }); return; }
     setTimeout(() => { const btn = document.getElementById("recAllBtn"); if (items(document.body).includes(btn)) mark(btn); }, 60);
   }
 
@@ -200,7 +237,8 @@
       mark(first(scope, list));
       if (DIRS.includes(action)) return;
     }
-    if (action === "scroll") { (scope === document.body ? document.scrollingElement : scope).scrollBy(0, amount || 0); return; }
+    if (action === "scroll") { (scope === document.body ? document.scrollingElement
+      : scope.querySelector(".panel-body, .sheet-body, .options, .manager-body") || scope).scrollBy(0, amount || 0); return; }
     if (cur && cur.tagName === "SELECT" && (action === "left" || action === "right")) {
       const i = Math.max(0, Math.min(cur.options.length - 1, cur.selectedIndex + (action === "right" ? 1 : -1)));
       if (i !== cur.selectedIndex) { cur.selectedIndex = i; cur.dispatchEvent(new Event("change", { bubbles: true })); }
@@ -212,12 +250,18 @@
       else { cur.click(); settle(scope); }
       return;
     }
+    if (action === "y") { if (scope === document.body) toStrip(list); return; }
+    if (action === "b" && scope === document.body && stripOf(cur)) { mark(pictureOf(homeOf(cur))); return; }
     if (action === "b") { back(); settle(scope); }
     if (action === "lb" || action === "rb") {
       const step = action === "rb" ? 1 : -1;
-      // In one camera's view: the next camera. On the page: the next camera in the switcher
+      // In a camera's settings: the tab before or after. On the page: the next camera in the switcher
       // (A cuts to it), turning live switching on first
-      if (typeof state !== "undefined" && state.focusId && typeof stepFocus === "function") stepFocus(step);
+      if (scope.id === "focus") {
+        stepTab(step);
+        const now = items(scope);
+        mark(now.find((el) => el.closest(".tab.on")) || now[0]);
+      }
       else if (scope === document.body && typeof liveOn === "function") {
         if (!liveOn()) {
           if (state.cameras.length && typeof toggleLive === "function") {
@@ -249,14 +293,14 @@
     if (e.data.action === "leave") { mark(null); return; }
     act(String(e.data.action || ""), Number(e.data.amount) || 0);
   });
-  tell({ ready: true, version: 1, captions: true, switcher: true });
+  tell({ ready: true, version: 2, captions: true, switcher: true });
   // For tests: the pure geometry, on rectangles
   window.__padGeometry = { beyond, measure, score };
 
   // A controller on this machine, when multicam is the whole page
   if (inFrame || !navigator.getGamepads) return;
   // X marks "that went wrong" while recording, as it does in the PiPrompter (which keeps X then)
-  const BUTTONS = { 0: "a", 1: "b", 2: "x", 4: "lb", 5: "rb", 7: "rt", 12: "up", 13: "down", 14: "left", 15: "right" };
+  const BUTTONS = { 0: "a", 1: "b", 2: "x", 3: "y", 4: "lb", 5: "rb", 7: "rt", 12: "up", 13: "down", 14: "left", 15: "right" };
   const was = {};
   let held = null, heldAt = 0;
   function poll(ts) {

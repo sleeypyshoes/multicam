@@ -21,7 +21,7 @@ from typing import Any
 
 import aiohttp
 
-from .base import Camera, CameraError
+from .base import FOCUS_POINT, FOCUS_RESET, Camera, CameraError
 
 log = logging.getLogger(__name__)
 
@@ -120,6 +120,8 @@ class RelayCamera(Camera):
         # The box has watched the battery longer than this monitor may have: use its estimate (v0.9.5+)
         self._remote_battery_time = s.get("battery_time") if "battery_time" in s else None
         self.state.recording = bool(s.get("recording"))
+        self.state.touch = s.get("touch")            # boxes from before touch to focus don't have it
+        self.set_focus_boxes(list(s.get("focus_boxes") or []) if remote_ok else [])
         self.state.width, self.state.height = s.get("width"), s.get("height")
         self.state.box_version = self.box_version
         self.state.connected = remote_ok
@@ -172,6 +174,8 @@ class RelayCamera(Camera):
                 data = msg.json()
                 if data.get("type") == "camera" and data["camera"]["id"] == self._remote_id:
                     self._mirror(data["camera"])
+                elif data.get("type") == "focus_boxes" and data.get("camera_id") == self._remote_id:
+                    self.set_focus_boxes(data.get("boxes") or [])
                 elif data.get("type") == "snapshot":
                     self.box_version = str(data.get("version") or "")
                     for c in data.get("cameras", []):
@@ -200,6 +204,10 @@ class RelayCamera(Camera):
             await asyncio.sleep(0.3)
 
     async def set_setting(self, key: str, value: str) -> str | None:
+        if key in (FOCUS_POINT, FOCUS_RESET) and self.state.touch is None:
+            raise CameraError("This camera can't focus where you tap" if self.box_version is None else
+                              "The relay box needs this version of Multicam for touch to focus, "
+                              "and a camera that supports it")
         data = await self._post("setting", {"key": key, "value": value})
         if data.get("camera"):
             self._mirror(data["camera"])  # what the box's camera now reports
