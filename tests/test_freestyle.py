@@ -193,3 +193,32 @@ def test_captions_only_from_the_page_holding_multicam_in_its_frame():
     assert "if (origin && e.origin !== origin) return false;" in app
     assert "location.ancestorOrigins[0]" in app
     assert 'window.addEventListener("message", captionMessage);' in app
+
+
+async def test_the_countdown_length_is_set_kept_and_checked(aiohttp_client, tmp_path):
+    mgr = await started(2, tmp_path)
+    client = await aiohttp_client(make_app(mgr))
+    assert mgr.switcher.to_dict()["countdown_seconds"] == 5.0
+    r = await (await client.post("/api/switcher", json={"on": True, "countdown": True, "countdown_seconds": 3})).json()
+    assert r["switcher"]["countdown"] is True and r["switcher"]["countdown_seconds"] == 3.0
+    assert '"countdown_seconds": 3.0' in (tmp_path / "config.json").read_text()
+    for bad in (0, 0.2, 61, "soon"):
+        r = await client.post("/api/switcher", json={"countdown_seconds": bad})
+        assert r.status == 400, bad
+    assert mgr.switcher.countdown_seconds == 3.0
+    r = await (await client.post("/api/switcher", json={"countdown": False})).json()
+    assert r["switcher"]["countdown"] is False and r["switcher"]["countdown_seconds"] == 3.0   # remembered for next time
+
+
+async def test_the_last_few_cuts_are_listed_newest_first(aiohttp_client):
+    mgr = await started(3)
+    client = await aiohttp_client(make_app(mgr))
+    await client.post("/api/switcher", json={"on": True})
+    for cam in ("s1", "s2", "s0"):
+        await client.post("/api/switch", json={"camera_id": cam})
+    recent = (await (await client.get("/api/switcher")).json())["switcher"]["recent"]
+    assert [c["camera_id"] for c in recent] == ["s0", "s2", "s1"]
+    assert {"at", "ts", "camera_name", "countdown"} <= set(recent[0])
+    for _ in range(12):
+        await client.post("/api/switch", json={"step": 1})
+    assert len(mgr.switcher.to_dict()["recent"]) == 8

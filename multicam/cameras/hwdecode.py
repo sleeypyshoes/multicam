@@ -55,6 +55,7 @@ ENCODERS = ("v4l2video31jpegenc", "v4l2jpegenc")    # the image encoder first: s
 NICE = 10
 FIRST_PICTURE = 3.0      # seconds a new pipeline has to give its first picture, once it has a keyframe
 STALL = 3.0              # seconds without a picture while video goes in: the pipeline has hung
+GAP = 1.0                # a pause this long in the video (Wi-Fi trouble) starts the count again
 DEATHS = 3               # pipelines lost within DEATH_WINDOW before the camera keeps to software
 DEATH_WINDOW = 60.0
 
@@ -239,6 +240,9 @@ class _Pipeline:
         self.started = time.monotonic()
         self.fed_keyframe: float | None = None
         self.last_jpeg: float | None = None
+        self.last_fed: float | None = None
+        self.waiting_since: float | None = None   # first write since the last picture, video unbroken
+        self.writing_since: float | None = None   # a write that has not returned yet
         self.pictures = 0
         self.errors: collections.deque[str] = collections.deque(maxlen=6)
         self._on_jpeg = on_jpeg
@@ -276,8 +280,31 @@ class _Pipeline:
         return self.proc.poll() is None
 
     def write(self, data: bytes) -> None:
-        self.proc.stdin.write(data)
-        self.proc.stdin.flush()
+        self.writing_since = time.monotonic()
+        try:
+            self.proc.stdin.write(data)
+            self.proc.stdin.flush()
+        finally:
+            self.writing_since = None
+        now = time.monotonic()
+        last, since = self.last_jpeg, self.waiting_since
+        answered = last is not None and since is not None and last >= since
+        if self.waiting_since is None or answered or (self.last_fed is not None and now - self.last_fed > GAP):
+            self.waiting_since = now
+        self.last_fed = now
+
+    def unanswered(self, now: float) -> float:
+        """Seconds the pipeline has been fed video without giving a picture back.
+
+        Only unbroken video counts: when the camera's stream stops (Wi-Fi trouble), the pipeline has
+        nothing to answer, so waiting for it is not a hang. A write that blocks does count.
+        """
+        writing = self.writing_since
+        blocked = now - writing if writing is not None else 0.0
+        since, fed, last = self.waiting_since, self.last_fed, self.last_jpeg
+        if since is None or fed is None or (last is not None and last >= since):
+            return blocked
+        return max(fed - since, blocked)
 
     def stop(self) -> None:
         for close in (lambda: self.proc.stdin.close(), self.proc.kill):
@@ -373,13 +400,9 @@ class HardwareDecoder(threading.Thread):
         pipe = self._pipe
         if pipe is None or not pipe.alive():
             return
-        now = time.monotonic()
-        if pipe.last_jpeg is None:
-            late = pipe.fed_keyframe is not None and now - pipe.fed_keyframe > FIRST_PICTURE
-        else:
-            late = now - pipe.last_jpeg > STALL
-        if late:
-            log.info("hardware pipeline gave no picture for %.0f s, ending it", STALL)
+        limit = STALL if pipe.pictures else FIRST_PICTURE
+        if pipe.unanswered(time.monotonic()) > limit:
+            log.info("hardware pipeline gave no picture for %.0f s of video, ending it", limit)
             pipe.stop()
 
     # ----- the thread ---------------------------------------------------------------------------

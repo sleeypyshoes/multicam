@@ -4,15 +4,17 @@ pre-recorded show cut as it is recorded.
 Nothing is mixed: a cut only notes the time and the camera, in the take's log and as a ``switch``
 event on /ws, so the PiPrompter (or an editor) can cut the cameras' own full-quality files to the
 same choices. Every viewer sees the same live camera. With the countdown on, a cut happens
-COUNTDOWN_SECONDS after it is asked for, so the presenter can turn to the new camera in time;
-asking again while it counts down cancels it.
+a few seconds after it is asked for (COUNTDOWN_SECONDS unless set, kept in the config), so the
+presenter can turn to the new camera in time; asking again while it counts down cancels it.
 """
 
 from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import time
+from collections import deque
 from typing import TYPE_CHECKING, Any
 
 from .cameras import CameraError
@@ -24,12 +26,15 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 COUNTDOWN_SECONDS = 5.0
+COUNTDOWN_LIMITS = (0.5, 60.0)   # seconds
+RECENT_CUTS = 8                  # the last few cuts, shown beside the cameras
 
 
 class Switcher:
     def __init__(self, manager: "CameraManager", countdown_seconds: float = COUNTDOWN_SECONDS):
         self.m = manager
-        self.countdown_seconds = countdown_seconds
+        self._default_seconds = countdown_seconds
+        self.recent: deque[dict[str, Any]] = deque(maxlen=RECENT_CUTS)
         self.pending: dict[str, Any] | None = None   # {camera_id, due (time.time())}
         self._timer: asyncio.TimerHandle | None = None
 
@@ -48,6 +53,17 @@ class Switcher:
     @property
     def countdown(self) -> bool:
         return bool(self._cfg.get("countdown"))
+
+    @property
+    def countdown_seconds(self) -> float:
+        v = self._cfg.get("countdown_seconds")
+        if isinstance(v, (int, float)) and not isinstance(v, bool) and 0 < v <= COUNTDOWN_LIMITS[1]:
+            return float(v)
+        return self._default_seconds
+
+    @countdown_seconds.setter
+    def countdown_seconds(self, seconds: float) -> None:
+        self._cfg["countdown_seconds"] = float(seconds)
 
     def live(self):
         """The live camera (the first one if the saved one has gone), or None with no cameras."""
@@ -69,14 +85,25 @@ class Switcher:
                        "cut_at": now_iso(self.pending["due"]), "cut_ts": round(self.pending["due"] * 1000),
                        "remaining_ms": max(0, round((self.pending["due"] - time.time()) * 1000))}
         return {"on": self.on, "camera_id": live.id if live else None, "camera_name": live.name if live else "",
-                "countdown": self.countdown, "countdown_seconds": self.countdown_seconds, "pending": pending}
+                "countdown": self.countdown, "countdown_seconds": self.countdown_seconds, "pending": pending,
+                "recent": list(reversed(self.recent))}
 
     def _broadcast(self) -> None:
         self.m.emit({"type": "switcher", "switcher": self.to_dict()})
 
     # ----- changing it --------------------------------------------------------------------
-    def configure(self, on: bool | None = None, countdown: bool | None = None) -> dict[str, Any]:
+    def configure(self, on: bool | None = None, countdown: bool | None = None,
+                  countdown_seconds: float | None = None) -> dict[str, Any]:
+        """Live switching on or off, the countdown on or off, and how long it is (ValueError if
+        that isn't a number of seconds within COUNTDOWN_LIMITS)."""
+        if countdown_seconds is not None:
+            seconds = float(countdown_seconds)
+            lo, hi = COUNTDOWN_LIMITS
+            if not math.isfinite(seconds) or not lo <= seconds <= hi:
+                raise ValueError(f"The countdown can be {lo:g} to {hi:g} seconds")
         was_on = self.on
+        if countdown_seconds is not None:
+            self.countdown_seconds = round(seconds, 1)
         if on is not None:
             self._cfg["on"] = bool(on)
         if countdown is not None:
@@ -141,6 +168,7 @@ class Switcher:
         self.m.save()
         entry = {**stamp(), "camera_id": cam.id, "camera_name": cam.name, "countdown": countdown, "source": source}
         take = self.m.takes.add("switch", entry)
+        self.recent.append({k: entry[k] for k in ("at", "ts", "camera_id", "camera_name", "countdown")})
         log.info("live: %s%s", cam.id, " (after the countdown)" if countdown else "")
         self.m.emit({"type": "switch", **entry, "take_id": take["id"] if take else None})
         self._broadcast()

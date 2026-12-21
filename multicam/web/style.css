@@ -59,8 +59,16 @@ button, input, select { font: inherit; color: inherit; }
 .box-update { min-height: 36px; padding: 0 12px; font-size: 13px; margin-top: 4px; }
 .summary { color: var(--muted); font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .top-actions { display: flex; gap: 4px; }
-.rec-all { margin-left: 6px; }
-.mark-btn { background: var(--warn); color: #000; font-weight: 700; }
+.rec-all { margin-left: 6px; width: 11.5em; flex: none; }
+/* The top bar keeps its layout while recording: Mark's place is kept (just not shown) and Record
+   all / Stop all is one fixed size, with a timer in fixed-width digits. */
+.rec-time { font-variant-numeric: tabular-nums; font-weight: 500; }
+.rec-time:empty { display: none; }
+.mark-btn { background: var(--warn); color: #000; font-weight: 700; flex: none; }
+.mark-btn.off { visibility: hidden; }
+.top-actions .btn { flex: none; }
+/* Inside the PiPrompter its own bar already says Multicam */
+.in-frame .brand-word, .in-frame .app-version { display: none; }
 .mark-btn:hover { background: #ffc54d; }
 
 /* ---------- grid ---------- */
@@ -417,6 +425,8 @@ html:-webkit-full-screen { background: var(--bg); }
   .topbar { gap: 6px; }
   .top-actions { gap: 4px; }
   .top-actions .btn { padding: 0 10px; }
+  .rec-all { width: 8.5em; }
+  .rec-time { display: none; }
   .sheet, .sheet.wide { height: auto; max-height: min(96vh, 100%); border-radius: 16px 16px 0 0; }
   .manager-body { padding: 8px 14px 18px; gap: 18px; }
   .lan-box .lan-on { grid-template-columns: 1fr; }
@@ -434,48 +444,83 @@ html:-webkit-full-screen { background: var(--bg); }
 }
 
 /* ---------- live switching ----------
-   The live camera large with a red tally border, the others as thumbnails beside it (below it on a
-   tall screen). The camera a countdown will cut to has an amber border and the seconds left. */
-:root { --livebar: 52px; }
+   The live camera on the left with a red tally border; on the right the switcher: every camera in
+   a fixed place with its key number, the countdown length, the last few cuts and Back to grid.
+   A camera a countdown will cut to is amber with the seconds left. Below the picture on a tall
+   screen. */
 .live-btn.on { background: var(--rec); color: #fff; }
-.live-bar { position: absolute; top: var(--top); left: 0; right: 0; height: var(--livebar); display: flex;
-  align-items: center; gap: 10px; padding: 0 8px 6px 14px; }
-.live-bar.hidden { display: none; }
-.tally-now { display: inline-flex; align-items: center; gap: 8px; background: var(--rec); color: #fff; font-weight: 800;
-  letter-spacing: .04em; font-size: 16px; padding: 8px 12px; border-radius: 8px; white-space: nowrap; min-width: 0;
-  overflow: hidden; text-overflow: ellipsis; flex-shrink: 1; }
-.tally-now b { letter-spacing: 0; font-weight: 700; overflow: hidden; text-overflow: ellipsis; }
-.tally-dot { width: 10px; height: 10px; border-radius: 50%; background: #fff; flex-shrink: 0; }
-.live-hint { color: var(--muted); font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-.cut-pending { min-height: 40px; background: var(--warn); color: #000; font-weight: 700; white-space: nowrap; }
-.cut-pending:hover { background: #ffc54d; }
-.live-actions { margin-left: auto; display: flex; gap: 4px; flex-shrink: 0; }
-.live-actions .btn { min-height: 40px; }
-#app.live-on .grid { top: calc(var(--top) + var(--livebar)); }
-.grid.live { --thumbs: 1; grid-template-columns: minmax(0, 3fr) minmax(0, 1fr);
-  grid-template-rows: repeat(var(--thumbs), minmax(0, 1fr)); }
-.grid.live .tile.on-air { grid-column: 1; grid-row: 1 / span var(--thumbs); }
-.grid.live.solo { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
-.grid.live .tile:not(.on-air) .bottom { display: none; }
+.grid.live { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+.live-main { display: grid; min-height: 0; min-width: 0; }
+.live-main > .tile { min-height: 0; }
 .tile.on-air::after { box-shadow: inset 0 0 0 6px var(--rec); }
-.grid.live .tile.recording:not(.on-air)::after { box-shadow: inset 0 0 0 1px var(--line); }   /* red means live here */
 .tile.next::after { box-shadow: inset 0 0 0 5px var(--warn); }
 .badge.tally { background: var(--rec); color: #fff; font-weight: 800; letter-spacing: .04em; }
 .cut-count { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; z-index: 2;
   font-size: clamp(40px, 30cqw, 160px); font-weight: 800; color: #fff; background: rgba(0, 0, 0, .35);
   text-shadow: 0 2px 12px rgba(0, 0, 0, .6); pointer-events: none; font-variant-numeric: tabular-nums; }
 .cut-count.hidden { display: none; }
-@media (max-aspect-ratio: 1/1) {
-  .grid.live { grid-template-columns: repeat(var(--thumbs), minmax(0, 1fr)); grid-template-rows: minmax(0, 3fr) minmax(0, 1fr); }
-  .grid.live .tile.on-air { grid-row: 1; grid-column: 1 / span var(--thumbs); }
-}
-@media (max-width: 760px) {
-  .live-hint { display: none; }
-  .live-bar { gap: 6px; padding-left: 8px; }
-  .live-actions .btn { padding: 0 10px; font-size: 15px; }
+
+.switch-pane { display: flex; flex-direction: column; gap: 10px; min-height: 0; min-width: 0; overflow-y: auto;
+  background: var(--panel, #16191c); border-radius: var(--radius); padding: 10px; }
+.pane-head { display: flex; align-items: center; gap: 8px; }
+.pane-head .pane-title { font-weight: 700; font-size: 17px; }
+.pane-hint { color: var(--muted); font-size: 14px; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden;
+  text-overflow: ellipsis; }
+.pane-head .btn { min-height: 42px; flex: none; }
+.cut-pending { min-height: 44px; background: var(--warn); color: #000; font-weight: 700; white-space: nowrap; width: 100%; }
+.cut-pending:hover { background: #ffc54d; }
+.cut-pending.hidden { display: none; }
+.switch-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.switch-card { position: relative; display: flex; flex-direction: column; gap: 0; padding: 0; border: 0; color: inherit;
+  font: inherit; background: #000; border-radius: var(--radius); overflow: hidden; cursor: pointer; text-align: left;
+  min-width: 0; }
+.switch-card::after { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+  box-shadow: inset 0 0 0 2px var(--line); transition: box-shadow .2s; }
+.switch-card.live::after { box-shadow: inset 0 0 0 5px var(--rec); }
+.switch-card.next::after { box-shadow: inset 0 0 0 5px var(--warn); }
+.card-pic { position: relative; aspect-ratio: 16 / 9; display: flex; align-items: center; justify-content: center;
+  background: #0b0c0d; overflow: hidden; }
+.card-pic canvas { max-width: 100%; max-height: 100%; }
+.card-num { position: absolute; left: 8px; top: 8px; min-width: 34px; height: 34px; border-radius: 8px; display: flex;
+  align-items: center; justify-content: center; background: rgba(0, 0, 0, .82); font-size: 20px; font-weight: 800;
+  font-variant-numeric: tabular-nums; }
+.card-state { position: absolute; right: 8px; top: 8px; padding: 5px 10px; border-radius: 8px; font-weight: 800;
+  font-size: 16px; letter-spacing: .04em; font-variant-numeric: tabular-nums; }
+.card-state:empty { display: none; }
+.switch-card.live .card-state { background: var(--rec); color: #fff; }
+.switch-card.next .card-state { background: var(--warn); color: #000; }
+.card-label { display: flex; align-items: baseline; gap: 8px; padding: 8px 12px 10px; min-width: 0; }
+.card-label b { font-size: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.card-sub { color: var(--muted); font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* The camera the controller is on: A cuts to it */
+.switch-card.pad-on::before { content: "A to cut"; position: absolute; left: 50%; top: 38%; transform: translate(-50%, -50%);
+  z-index: 2; background: rgba(245, 185, 66, .95); color: #000; font-weight: 800; font-size: 16px; padding: 6px 12px;
+  border-radius: 8px; pointer-events: none; }
+.switch-card.live.pad-on::before { content: "Live now"; }
+.switch-card.offline .card-pic { opacity: .55; }
+.pane-section { display: flex; flex-direction: column; gap: 6px; }
+.pane-section > small { color: var(--muted); font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; }
+.count-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.count-row .btn { min-height: 40px; padding: 0 12px; }
+.count-row .btn.on { background: var(--accent); color: #1a1a1a; }
+.count-row input { width: 5.2em; min-height: 40px; font: inherit; font-size: 16px; padding: 0 8px; border-radius: 10px;
+  border: 1px solid var(--line); background: var(--raised); color: inherit; }
+.recent-cuts { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; font-size: 15px; }
+.recent-cuts li { display: flex; gap: 10px; padding: 3px 2px; }
+.recent-cuts .t { color: var(--muted); font-variant-numeric: tabular-nums; }
+.recent-cuts .c { color: var(--warn); font-size: 13px; }
+.pane-foot { display: flex; gap: 6px; margin-top: auto; }
+.pane-foot .btn { min-height: 40px; }
+@media (max-aspect-ratio: 1/1), (max-width: 760px) {
+  .grid.live { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1.3fr) minmax(0, 1fr); }
+  .switch-cards { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+  .card-label { padding: 4px 6px 6px; } .card-label b { font-size: 14px; } .card-sub { display: none; }
+  .card-num { min-width: 26px; height: 26px; font-size: 15px; }
+  .card-state { font-size: 12px; padding: 3px 6px; }
+  .pane-hint, .pane-recent { display: none; }
+  .switch-card.pad-on::before { font-size: 12px; padding: 3px 6px; }
 }
 @media (max-width: 520px) { #app.live-on #recAllLabel { display: none; } }
-@media (max-width: 420px) { .tally-now { font-size: 14px; padding: 6px 8px; } .cut-pending { padding: 0 10px; font-size: 14px; } }
 
 /* Live captions from the PiPrompter: a bar under the pictures, two lines at most */
 :root { --capbar: 84px; }

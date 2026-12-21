@@ -3,19 +3,39 @@
 // Two ways in: a page that shows multicam in a frame (the PiPrompter) passes its controller's
 // moves as messages, {type: "multicam-pad", action}; or, when multicam is the whole page, a
 // controller plugged into this machine is read directly. Either way a highlight walks the
-// buttons and tiles of whatever is on top (a pop-up, a sheet, the focus view, else the grid),
+// buttons and tiles of whatever is on top (a pop-up, a sheet, the focus view, else the page),
 // A presses, B closes the top layer as Escape does. Messages back to the frame's parent:
 // {ready} once loaded, {edge: "up"} when up has nowhere to go, {back} when B has nothing to close,
 // {mark: true} when the Mark button is pressed (see docs/prompter.md).
 // Buttons the PiPrompter keeps for itself (View, Menu, X while recording, both stick presses) are
 // never needed here. X is "mark" only when multicam is the whole page; inside the prompter, the
 // prompter marks with X itself, and may send {action: "mark"} instead.
+//
+// How the highlight moves (spatial navigation): it goes to the nearest control that lies wholly
+// in the direction pressed, judged by edges, not centres. Controls that line up with the current
+// one (share some of its width going up or down, some of its height going left or right) always
+// win over ones off to the side, so the highlight never drifts across the page. A camera tile
+// counts as its picture only; the strip of buttons under it is a row of its own. So on the grid:
+// down goes picture, its strip, the picture below; up goes back the same way, and up from the top
+// row reaches the top bar. Each part of the page (top bar, live bar, pictures, each strip)
+// remembers where you were, and going back into it returns there. Pop-ups wrap top to bottom;
+// the page doesn't (up from the top bar hands over to the PiPrompter instead).
+//
+// RT jumps to Record all / Stop all from anywhere (closing pop-ups first), so stopping is one
+// press away. Live switching: the cameras in the switcher keep their places, so the highlight
+// stays on the camera you picked after a cut; A on a camera cuts to it (after the countdown, if
+// one is set). LB/RB move the highlight to the previous or next camera there without cutting;
+// on the grid with live switching off, the first LB/RB turns it on.
 (() => {
   "use strict";
   const PICK = 'button, a[href], select, input:not([type="hidden"]), textarea, .tile';
   const LAYERS = ["#quick", "#copySheet", "#logSheet", "#toolSheet", "#picker", "#manager", "#focus"];
+  const DIRS = ["up", "down", "left", "right"];
+  const SLACK = 6;   // px two controls may overlap and still count as one beyond the other
   const inFrame = window.parent !== window;
   let cur = null;
+  const lastIn = new Map();     // part of the page -> where the highlight was in it
+  const lastLayer = new Map();  // layer -> where the highlight was in it
 
   const style = document.createElement("style");
   style.textContent = ".pad-on { outline: 3px solid #f5b942 !important; outline-offset: 2px; border-radius: 6px; }";
@@ -26,6 +46,7 @@
     for (const id of LAYERS) { const el = document.querySelector(id); if (shown(el)) return el; }
     return document.body;
   }
+  const layerKey = (scope) => (scope === document.body ? "page" : "#" + scope.id);
   function items(scope) {
     return [...scope.querySelectorAll(PICK)].filter((el) => {
       if (el.disabled || !shown(el)) return false;
@@ -33,18 +54,114 @@
       return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== "hidden";
     });
   }
+
+  // ---------------------------------------------------------------- geometry
+  // A tile is its picture; its strip of buttons is separate
+  function rect(el) {
+    const box = (el.classList.contains("tile") && el.querySelector(".pic")) || el;
+    return box.getBoundingClientRect();
+  }
+  // Which part of the page a control belongs to
+  function part(el) {
+    const strip = el.closest(".tile .bottom");
+    if (strip) return "strip:" + (strip.closest(".tile").dataset.id || "");
+    if (el.closest(".topbar")) return "bar";
+    if (el.closest(".switch-cards")) return "switcher";
+    if (el.closest(".switch-pane")) return "switcher-tools";
+    if (el.closest("#grid")) return "grid";
+    const panel = el.closest(".panel, .focus-view, .sheet-head, .options, .tabs");
+    return panel ? panel.className.split(" ")[0] : "other";
+  }
+  // Whether b lies beyond a in that direction (edges, with a little slack)
+  function beyond(a, b, dir) {
+    if (dir === "down") return b.top >= a.bottom - SLACK;
+    if (dir === "up") return b.bottom <= a.top + SLACK;
+    if (dir === "right") return b.left >= a.right - SLACK;
+    return b.right <= a.left + SLACK;
+  }
+  // How far, and how well lined up: [gap along the direction, gap across it, centre offset across]
+  function measure(a, b, dir) {
+    const vertical = dir === "up" || dir === "down";
+    const along = { down: b.top - a.bottom, up: a.top - b.bottom, right: b.left - a.right, left: a.left - b.right }[dir];
+    const [a0, a1, b0, b1] = vertical ? [a.left, a.right, b.left, b.right] : [a.top, a.bottom, b.top, b.bottom];
+    const across = Math.max(0, b0 - a1, a0 - b1);
+    const centre = Math.abs((b0 + b1) / 2 - (a0 + a1) / 2);
+    return [Math.max(0, along), across, centre];
+  }
+  function score(a, b, dir) {
+    const [along, across, centre] = measure(a, b, dir);
+    // Lined up beats off to the side, whatever the distance; then nearest, then most centred
+    return (across > 0 ? 1e6 + across * 4 : 0) + along + centre * 0.25;
+  }
+  function nearest(list, from, dir) {
+    const a = rect(from);
+    let best = null, bestScore = Infinity;
+    for (const el of list) {
+      if (el === from) continue;
+      const b = rect(el);
+      if (!beyond(a, b, dir)) continue;
+      const s = score(a, b, dir);
+      if (s < bestScore) { bestScore = s; best = el; }
+    }
+    return best;
+  }
+  // Into another part of the page: where you last were in it, if that is still that way
+  function preferRemembered(list, from, best, dir) {
+    if (!best || part(best) === part(from)) return best;
+    const back = find(lastIn.get(part(best)), list);
+    return back && beyond(rect(from), rect(back), dir) ? back : best;
+  }
+  // In a pop-up, past the last control wraps round to the first in line the other way
+  function wrapped(list, from, dir) {
+    const opposite = { up: "down", down: "up", left: "right", right: "left" }[dir];
+    const a = rect(from);
+    let best = null, far = -Infinity;
+    for (const el of list) {
+      if (el === from) continue;
+      const b = rect(el);
+      if (!beyond(a, b, opposite)) continue;
+      const [along, across] = measure(a, b, opposite);
+      if (across > 0) continue;
+      if (along > far) { far = along; best = el; }
+    }
+    return best;
+  }
+
+  // ---------------------------------------------------------------- remembering
+  // Pages rebuild their buttons, so remember a way to find one again, not only the element
+  function describe(el) {
+    const tile = el.closest(".tile[data-id]");
+    if (el.id) return { sel: "#" + CSS.escape(el.id), el };
+    if (tile && el === tile) return { sel: `.tile[data-id="${CSS.escape(tile.dataset.id)}"]`, el };
+    if (tile && el.dataset.key) return { sel: `.tile[data-id="${CSS.escape(tile.dataset.id)}"] [data-key="${CSS.escape(el.dataset.key)}"]`, el };
+    if (el.dataset.tab) return { sel: `button[data-tab="${CSS.escape(el.dataset.tab)}"]`, el };
+    return { el };
+  }
+  function find(memo, list) {
+    if (!memo) return null;
+    if (memo.el && memo.el.isConnected && list.includes(memo.el)) return memo.el;
+    const again = memo.sel && document.querySelector(memo.sel);
+    return again && list.includes(again) ? again : null;
+  }
+
   function mark(el) {
     if (cur) cur.classList.remove("pad-on");
     cur = el || null;
     if (!cur) return;
     cur.classList.add("pad-on");
+    const memo = describe(cur);
+    lastIn.set(part(cur), memo);
+    lastLayer.set(layerKey(layer()), memo);
     cur.scrollIntoView({ block: "nearest", inline: "nearest" });
   }
   // Where the highlight starts in a layer: what the page itself focused (a pop-up focuses the
-  // current value), else the first camera on the grid, else the layer's first control
+  // current value), else where it last was in that layer, else the first camera on the grid,
+  // else the layer's first control
   function first(scope, list) {
     const focused = scope !== document.body && document.activeElement;
     if (focused && list.includes(focused)) return focused;
+    const back = find(lastLayer.get(layerKey(scope)), list);
+    if (back) return back;
     return (scope === document.body && list.find((el) => el.classList.contains("tile"))) || list[0];
   }
   // After A or B the top layer may change (a pop-up opens or closes): highlight something in it
@@ -54,35 +171,34 @@
       if (now !== scope || !cur || !list.includes(cur)) mark(first(now, list));
     }, 60);
   }
-  function centre(el) { const r = el.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; }
 
-  // The nearest item that way: distance along the direction, plus twice the distance across it
-  function nearest(list, from, dir) {
-    const [x, y] = centre(from);
-    let best = null, score = Infinity;
-    for (const el of list) {
-      if (el === from || el.contains(from)) continue;
-      const [ex, ey] = centre(el);
-      const dx = ex - x, dy = ey - y;
-      const along = { up: -dy, down: dy, left: -dx, right: dx }[dir];
-      if (along <= 4) continue;
-      const across = dir === "up" || dir === "down" ? Math.abs(dx) : Math.abs(dy);
-      const s = along + 2 * across;
-      if (s < score) { score = s; best = el; }
-    }
-    return best;
-  }
   function tell(msg) { if (inFrame) window.parent.postMessage({ type: "multicam-pad", ...msg }, "*"); }
   const rolling = () => typeof state !== "undefined" && state.cameras.some((c) => c.state.recording);
   function anyOpen() { return !!(typeof state !== "undefined" && state.quick) || LAYERS.some((id) => shown(document.querySelector(id))); }
 
+  function move(scope, list, dir) {
+    let next = nearest(list, cur, dir);
+    if (scope === document.body) next = preferRemembered(list, cur, next, dir);
+    else if (!next && (dir === "up" || dir === "down")) next = wrapped(list, cur, dir);
+    if (next) mark(next);
+    else if (dir === "up" && scope === document.body) { mark(null); tell({ edge: "up" }); }
+  }
+  // RT: straight to Record all / Stop all, closing whatever is open over the page
+  function toRecordAll() {
+    for (let i = 0; i < LAYERS.length + 1 && anyOpen(); i++) {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    }
+    setTimeout(() => { const btn = document.getElementById("recAllBtn"); if (items(document.body).includes(btn)) mark(btn); }, 60);
+  }
+
   function act(action, amount) {
     if (action === "mark" || (action === "x" && !inFrame && rolling())) { if (typeof doMark === "function") doMark(); return; }
+    if (action === "rt") { toRecordAll(); return; }
     const scope = layer(), list = items(scope);
     if (!cur || !list.includes(cur)) {
       if (action === "b") { back(); return; }
       mark(first(scope, list));
-      if (["up", "down", "left", "right"].includes(action)) return;
+      if (DIRS.includes(action)) return;
     }
     if (action === "scroll") { (scope === document.body ? document.scrollingElement : scope).scrollBy(0, amount || 0); return; }
     if (cur && cur.tagName === "SELECT" && (action === "left" || action === "right")) {
@@ -90,12 +206,7 @@
       if (i !== cur.selectedIndex) { cur.selectedIndex = i; cur.dispatchEvent(new Event("change", { bubbles: true })); }
       return;
     }
-    if (["up", "down", "left", "right"].includes(action)) {
-      const next = cur && nearest(list, cur, action);
-      if (next) mark(next);
-      else if (action === "up" && scope === document.body) { mark(null); tell({ edge: "up" }); }
-      return;
-    }
+    if (DIRS.includes(action)) { if (cur) move(scope, list, action); return; }
     if (action === "a" && cur) {
       if (/^(INPUT|TEXTAREA|SELECT)$/.test(cur.tagName)) cur.focus();
       else { cur.click(); settle(scope); }
@@ -103,10 +214,28 @@
     }
     if (action === "b") { back(); settle(scope); }
     if (action === "lb" || action === "rb") {
-      // In one camera's view: the next camera. With live switching on, on the grid: cut (see app.js)
-      if (typeof state !== "undefined" && state.focusId && typeof stepFocus === "function") stepFocus(action === "rb" ? 1 : -1);
-      else if (scope === document.body && typeof liveStep === "function") liveStep(action === "rb" ? 1 : -1);
+      const step = action === "rb" ? 1 : -1;
+      // In one camera's view: the next camera. On the page: the next camera in the switcher
+      // (A cuts to it), turning live switching on first
+      if (typeof state !== "undefined" && state.focusId && typeof stepFocus === "function") stepFocus(step);
+      else if (scope === document.body && typeof liveOn === "function") {
+        if (!liveOn()) {
+          if (state.cameras.length && typeof toggleLive === "function") {
+            toggleLive();
+            if (typeof toast === "function") toast("Live switching on: pick a camera, A cuts to it");
+            setTimeout(() => stepCard(0), 250);
+          }
+        } else stepCard(step);
+      }
     }
+  }
+  // The highlight to the camera before or after it in the switcher (from elsewhere: next to the live one)
+  function stepCard(step) {
+    const cards = items(document.body).filter((el) => el.classList.contains("switch-card"));
+    if (!cards.length) return;
+    let i = cards.indexOf(cur);
+    if (i < 0) { i = Math.max(0, cards.findIndex((el) => el.classList.contains("live"))); if (!step) { mark(cards[i]); return; } }
+    mark(cards[(i + step + cards.length) % cards.length]);
   }
   function back() {
     if (!anyOpen()) { tell({ back: true }); return; }
@@ -121,11 +250,13 @@
     act(String(e.data.action || ""), Number(e.data.amount) || 0);
   });
   tell({ ready: true, version: 1, captions: true, switcher: true });
+  // For tests: the pure geometry, on rectangles
+  window.__padGeometry = { beyond, measure, score };
 
   // A controller on this machine, when multicam is the whole page
   if (inFrame || !navigator.getGamepads) return;
   // X marks "that went wrong" while recording, as it does in the PiPrompter (which keeps X then)
-  const BUTTONS = { 0: "a", 1: "b", 2: "x", 4: "lb", 5: "rb", 12: "up", 13: "down", 14: "left", 15: "right" };
+  const BUTTONS = { 0: "a", 1: "b", 2: "x", 4: "lb", 5: "rb", 7: "rt", 12: "up", 13: "down", 14: "left", 15: "right" };
   const was = {};
   let held = null, heldAt = 0;
   function poll(ts) {

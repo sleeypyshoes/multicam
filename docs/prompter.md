@@ -93,11 +93,16 @@ For a pre-recorded show cut as it is recorded. Nothing is mixed: a cut only note
 the camera, so the edit can be cut from the cameras' own full-quality files to the same choices.
 
 The Live button in the top bar turns it on for every viewer (phones and the PiPrompter's frame
-see the same live camera). The live camera is shown large with a red border and a LIVE badge;
-the others are thumbnails. To cut: tap a thumbnail, or LB / RB on a controller (the camera
-before or after the live one). Tapping the live camera opens its settings. With **5 s
-countdown** on, a cut happens 5 seconds after it is asked for: the camera about to go live gets
-an amber border and the seconds left, and any tap or LB / RB during the countdown cancels it.
+see the same live camera). The live camera is shown on the left with a red border and a LIVE
+badge; on the right (below it on a phone) is the switcher: every camera in a fixed place with
+its number, the countdown length, the last few cuts and **Back to grid**. To cut: tap a camera
+in the switcher, press its number key (1 to 4), or with a controller move the highlight onto it
+(d-pad, or LB / RB for the camera before or after) and press A. The highlight stays on that
+camera after the cut. Tapping the live picture opens its settings.
+
+With a countdown set (Off, 2, 3, 5, 10 s, or any length from 0.5 to 60 s, kept between runs),
+a cut happens that long after it is asked for: the camera about to go live gets an amber border
+and NEXT with the seconds left, and any press or tap during the countdown cancels it.
 
 ### Messages
 
@@ -127,16 +132,21 @@ The switcher's state, on `/ws` whenever it changes and as `switcher` in the snap
 {"type": "switcher", "switcher": {"on": true, "camera_id": "a1b2c3d4", "camera_name": "Wide",
   "countdown": true, "countdown_seconds": 5.0,
   "pending": {"camera_id": "e5f6a7b8", "camera_name": "Close", "cut_at": "...", "cut_ts": 1798047235100,
-              "remaining_ms": 4980}}}
+              "remaining_ms": 4980},
+  "recent": [{"at": "...", "ts": 1798047230100, "camera_id": "a1b2c3d4", "camera_name": "Wide",
+              "countdown": false}]}}
 ```
 
-`pending` is null unless a countdown is running. While `on` is true, LB and RB are multicam's
-cut buttons, so the prompter should pass them on as it does today.
+`pending` is null unless a countdown is running. `recent` is the last few cuts (up to 8, newest
+first, since multicam started). LB and RB move multicam's highlight between the switcher's
+cameras (and turn live switching on if it is off), so the prompter should pass them on as it
+does today.
 
 ### HTTP
 
 - `GET /api/switcher`: the state above.
-- `POST /api/switcher` `{"on": true, "countdown": false}` (either or both).
+- `POST /api/switcher` `{"on": true, "countdown": true, "countdown_seconds": 3}` (any of them).
+  `countdown_seconds` is 0.5 to 60 (400 otherwise) and is kept in the config.
 - `POST /api/switch` `{"camera_id": "e5f6a7b8"}` or `{"step": 1}` / `{"step": -1}`, optionally
   `"countdown": false` to skip the countdown for this one cut, and `"source"`. Answers
   `{"ok": true, "result": "cut" | "counting" | "cancelled" | "already", "switcher": {...}}`.
@@ -183,6 +193,13 @@ uses:
 | B | close the top layer (as Escape) |
 | D-pad, left stick | move the highlight |
 | Right stick up/down | scroll |
-| LB, RB | one camera's view: the camera before or after. Live switching on: cut |
+| LB, RB | one camera's view: the camera before or after. Otherwise: the camera before or after in the live switcher (A cuts to it), turning live switching on first if it is off |
+| RT | straight to Record all / Stop all, closing anything open over the page (then A) |
 | X | mark, only while recording and only when multicam is the whole page |
-| Y, LT, RT | free (Y is meant for the exposure strip, not built yet) |
+| Y, LT | free (Y is meant for the exposure strip, not built yet) |
+
+How the highlight moves: to the nearest control wholly in the direction pressed, and one in line
+with the current control always wins over one off to the side. A camera tile counts as its
+picture; the row of values and buttons under it is a row of its own. Each part of the page (top
+bar, pictures, each camera's row, the switcher) remembers where you were, and coming back into
+it returns there. Up from the top bar sends `{edge: "up"}`. Pop-ups wrap from bottom to top.

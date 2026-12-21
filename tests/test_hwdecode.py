@@ -271,6 +271,35 @@ def test_a_pipeline_that_never_gives_a_picture_falls_back_to_software(trouble, m
         rig.close()
 
 
+def test_a_pause_in_the_video_is_not_a_hung_pipeline(monkeypatch):
+    # Wi-Fi trouble: the camera's stream stops. The pipeline has nothing to answer, so it is kept
+    # (it used to be ended, and after a few of those the camera was put on software for good).
+    monkeypatch.setattr(hwdecode, "FIRST_PICTURE", 0.3)
+    monkeypatch.setattr(hwdecode, "STALL", 0.3)
+    monkeypatch.setattr(hwdecode, "GAP", 0.2, raising=False)
+    rig = Rig()
+    try:
+        rig.play([KEY, DELTA])
+        wait(lambda: len(rig.jpegs) == 2)
+        time.sleep(0.8)                               # no video for longer than STALL
+        rig.play([DELTA, DELTA])
+        wait(lambda: len(rig.jpegs) == 4)
+        assert len(rig.procs) == 1 and rig.procs[0].code is None and rig.dec.failed is None
+    finally:
+        rig.close()
+    rig = Rig(modes=("silent",))                      # the stream stops right after a keyframe
+    try:
+        rig.play([KEY])
+        time.sleep(0.8)
+        assert len(rig.procs) == 1 and rig.procs[0].code is None and rig.dec.failed is None
+        rig.play([DELTA])                             # after a pause the count starts again
+        time.sleep(0.1)
+        rig.play([DELTA])
+        assert rig.procs[0].code is None and rig.dec.failed is None
+    finally:
+        rig.close()
+
+
 def test_a_pipeline_that_dies_after_working_is_restarted_then_given_up():
     rig = Rig(modes=[("dies", 3)] * 4)
     try:
