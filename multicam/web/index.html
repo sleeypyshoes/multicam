@@ -55,8 +55,9 @@
   <!-- Live captions from the PiPrompter (only inside its frame) -->
   <div id="captions" class="captions hidden" aria-live="polite"><span></span></div>
 
-  <!-- One camera's settings (⋯), over the whole app -->
+  <!-- One camera's settings (⋯): a large pop-up over the pictures -->
   <section id="focus" class="focus hidden">
+    <div class="focus-box">
     <div class="focus-view">
       <canvas id="focusImg"></canvas>
       <canvas class="histogram hidden" id="histogram" width="256" height="100"></canvas>
@@ -100,6 +101,7 @@
         </div>
         <div class="options" id="pickerOptions"></div>
       </div>
+    </div>
   </section>
 
   <!-- Monitoring tool options. No dark backdrop, so you can see the effect. -->

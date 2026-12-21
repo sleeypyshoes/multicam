@@ -221,31 +221,26 @@ canvas { display: block; }
 .tile.empty .icon { width: 34px; height: 34px; }
 
 /* ---------- single camera ---------- */
-.focus { position: absolute; inset: 0; z-index: 5; background: var(--panel); padding: 12px 16px 0; display: grid;
-  gap: 12px 16px; grid-template-columns: auto minmax(0, 1fr) auto auto; grid-template-rows: auto auto minmax(0, 1fr);
-  grid-template-areas: "view title actions done" "tabs tabs tabs tabs" "body body body body"; align-items: center; }
-.focus-view { grid-area: view; position: relative; display: flex; align-items: center; justify-content: center; min-width: 0;
-  min-height: 0; width: 192px; height: 108px; background: #000; border-radius: 10px; overflow: hidden; }
-.focus > .panel-title { grid-area: title; }
+.focus { position: absolute; inset: 0; z-index: 5; background: rgba(0, 0, 0, .45); display: grid; place-items: center; }
+.focus-box { position: relative; width: min(1500px, 94%); height: 92%; min-height: 0; background: var(--panel); border-radius: 18px;
+  overflow: hidden; box-shadow: 0 0 0 1px var(--line), 0 16px 60px rgba(0, 0, 0, .7); padding: 14px 18px 0; display: grid;
+  gap: 12px 16px; grid-template-columns: minmax(0, 1fr) auto auto; grid-template-rows: auto auto minmax(0, 1fr);
+  grid-template-areas: "title actions done" "tabs tabs tabs" "body body body"; align-items: center; }
+.focus-view { grid-area: view; position: relative; display: none; align-items: center; justify-content: center; min-width: 0;
+  min-height: 0; width: 100%; height: 100%; background: #000; border-radius: 10px; overflow: hidden; }
+.focus-box > .panel-title { grid-area: title; }
 .focus-actions { grid-area: actions; display: flex; gap: 8px; }
 .focus-actions .btn, #backBtn { min-height: 56px; }
 .focus-actions .square { width: 56px; }
 #focusRecBtn { min-width: 11em; }
 #backBtn { grid-area: done; padding: 0 28px; font-size: 18px; }
-.focus > .tabs { grid-area: tabs; }
-.focus > .panel-body { grid-area: body; align-self: stretch; padding-bottom: 24px; }
-.tab { width: min(1500px, 100%); margin: 0 auto; }
-/* the small picture has room for the picture only */
-.focus:not(.monitoring) :is(.histogram, .legend, #focusFormat, .focus-reset, .focus-view .frozen) { display: none; }
-.focus:not(.monitoring) .focus-badges { top: 6px; left: 6px; }
-.focus:not(.monitoring) .focus-badges .badge { font-size: 13px; padding: 3px 7px; }
-.focus:not(.monitoring) .offline { padding: 4px; font-size: 11px; gap: 2px; }
-.focus:not(.monitoring) .offline b { font-size: 13px; }
-/* Monitor: its tools draw on the picture, so there it is large */
-.focus.monitoring { grid-template-rows: auto auto minmax(0, 1fr) auto;
-  grid-template-areas: "title title actions done" "tabs tabs tabs tabs" "view view view view" "body body body body"; }
-.focus.monitoring .focus-view { width: 100%; height: 100%; }
-.focus.monitoring > .panel-body { max-height: 34vh; }
+.focus-box > .tabs { grid-area: tabs; }
+.focus-box > .panel-body { grid-area: body; align-self: stretch; padding-bottom: 24px; }
+/* Monitor: its tools (and the histogram) draw on the picture, so only there the pop-up has one */
+.focus.monitoring .focus-box { grid-template-rows: auto auto minmax(0, 1fr) auto;
+  grid-template-areas: "title actions done" "tabs tabs tabs" "view view view" "body body body"; }
+.focus.monitoring .focus-view { display: flex; }
+.focus.monitoring .panel-body { max-height: 34vh; }
 .histogram { position: absolute; left: 14px; bottom: 14px; width: 256px; height: 100px; border-radius: 8px; }
 .is-frozen .histogram { bottom: 54px; }
 .legend { position: absolute; right: 14px; top: 14px; background: rgba(0, 0, 0, .82); border-radius: 8px; padding: 10px 14px;
@@ -448,11 +443,10 @@ html:-webkit-full-screen { background: var(--bg); }
 }
 /* A phone or an upright tablet: the buttons get a row of their own */
 @media (max-width: 820px) {
-  .focus { gap: 10px; padding: 10px 10px 0; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-rows: auto auto auto minmax(0, 1fr);
-    grid-template-areas: "view title done" "actions actions actions" "tabs tabs tabs" "body body body"; }
-  .focus.monitoring { grid-template-rows: auto auto auto minmax(0, 1fr) auto;
-    grid-template-areas: "title title done" "actions actions actions" "tabs tabs tabs" "view view view" "body body body"; }
-  .focus-view { width: 128px; height: 72px; }
+  .focus-box { width: calc(100% - 16px); height: 95%; gap: 10px; padding: 10px 10px 0; grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: auto auto auto minmax(0, 1fr); grid-template-areas: "title done" "actions actions" "tabs tabs" "body body"; }
+  .focus.monitoring .focus-box { grid-template-rows: auto auto auto minmax(0, 1fr) auto;
+    grid-template-areas: "title done" "actions actions" "tabs tabs" "view view" "body body"; }
   .focus-actions #focusRecBtn { flex: 1; }
   #backBtn { padding: 0 18px; }
 }
@@ -473,8 +467,7 @@ html:-webkit-full-screen { background: var(--bg); }
   .sheet, .sheet.wide { max-height: 100%; height: auto; border-radius: 12px 12px 0 0; }
   .sheet.wide:not(.tools) { height: 100%; }
   .sheet-head { padding-top: 4px; }
-  .focus { gap: 8px 12px; padding: 8px 12px 0; }
-  .focus-view { width: 128px; height: 72px; }
+  .focus-box { gap: 8px 12px; padding: 8px 12px 0; height: 97%; }
   .picker { gap: 8px; padding: 8px; }
   .btn.big { min-height: 54px; }
   .setting { min-height: 76px; padding: 8px 12px; }

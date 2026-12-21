@@ -366,7 +366,8 @@ function syncPlayers() {
     const cam = state.cameras.find((c) => c.id === id);
     if (!cam || !hasPicture(cam)) players.get(id).destroy();
   }
-  const shown = state.focusId ? [focusCam()] : liveOn() ? liveOrder() : state.cameras.slice(0, gridCount());
+  const shown = [...(liveOn() ? liveOrder() : state.cameras.slice(0, gridCount()))];
+  if (state.focusId && !shown.includes(focusCam())) shown.push(focusCam());
   playOnly(shown.filter((c) => c && hasPicture(c)).map((c) => c.id));
   for (const tile of document.querySelectorAll(".tile[data-id]")) {
     const cam = state.cameras.find((c) => c.id === tile.dataset.id);
@@ -400,7 +401,7 @@ function markAllFrozen() {
   if ($("#focusFps")) $("#focusFps").textContent = fpsText();
   for (const cam of state.cameras) {
     const tile = document.querySelector(`.tile[data-id="${cam.id}"] .pic`);
-    if (tile && !state.focusId) markFrozen(tile, cam);
+    if (tile) markFrozen(tile, cam);
     if (state.focusId === cam.id) markFrozen($(".focus-view"), cam);
   }
 }
@@ -466,7 +467,7 @@ function fillTile(tile, cam) {
 function updateCamera(cam) {
   const tile = document.querySelector(`.tile[data-id="${cam.id}"]`);
   if (tile) fillTile(tile, cam);
-  else if (!state.focusId) renderGrid();
+  else renderGrid();
   fillCardStrip(cam);
   if (state.quick?.camId === cam.id) renderQuick();
   syncPlayers();
@@ -519,8 +520,9 @@ function tickTimers() {
 // ---------------------------------------------------------------- focus view
 function focusCam() { return state.cameras.find((c) => c.id === state.focusId); }
 
-// ⋯ opens a camera's settings over the whole app, on every device: the grid is for looking, this is for
-// changing things. A small live picture stays in its corner (large on the Monitor tab, whose tools draw on it).
+// ⋯ opens a camera's settings as a large pop-up. The pictures under it stay as they are and keep playing.
+// Only its Monitor tab has a picture of its own, for the tools and the histogram that draw on it.
+const ownPicture = () => !!state.focusId && $("#focus").classList.contains("monitoring");
 function openFocus(id) {
   closeQuick();
   state.focusId = id;
@@ -551,8 +553,6 @@ function renderFocus() {
   const cam = focusCam();
   if (!cam) return closeFocus();
   const s = cam.state;
-  if (hasPicture(cam)) attachView($("#focusImg"), cam.id, $("#histogram")); else detachView($("#focusImg"));
-  syncPlayers();   // the other cameras' streams pause here, which saves CPU on the Pi
   markFrozen($(".focus-view"), cam);
   const [, text] = statusOf(cam);
   $("#focusOffline").classList.toggle("hidden", hasPicture(cam));
@@ -599,6 +599,8 @@ function renderFocus() {
   fillTouch($("#focusImg"), $("#focusReset"), cam);
   const tabs = ["exposure", "monitor", ...(recordingKeys.length ? ["recording"] : []), ...groups.map((g) => `x-${g}`)];
   showTab(tabs.includes(state.tab) ? state.tab : "exposure", recordingKeys.length > 0);
+  if (ownPicture() && hasPicture(cam)) attachView($("#focusImg"), cam.id, $("#histogram")); else detachView($("#focusImg"));
+  syncPlayers();
   $("#copyBtn").classList.toggle("hidden", !multi);
   $("#copyBtn").disabled = !s.connected;
   renderPicker();
@@ -935,7 +937,8 @@ function renderLive() {
   btn.setAttribute("aria-pressed", on ? "true" : "false");
   btn.disabled = !state.cameras.length;
   renderPending();
-  if (state.focusId) renderFocus(); else renderGrid();
+  renderGrid();
+  if (state.focusId) renderFocus();
 }
 
 // The countdown, in the switcher and on the camera that is about to go live
@@ -1980,6 +1983,7 @@ async function init() {
   $("#managerClose").onclick = closeManager;
   $("#layoutBtn").onclick = cycleLayout;
   $("#backBtn").onclick = closeFocus;
+  $("#focus").onclick = (e) => { if (e.target.id === "focus") closeFocus(); };
   $("#prevCam").onclick = () => stepFocus(-1);
   $("#nextCam").onclick = () => stepFocus(1);
   $("#focusRecBtn").onclick = () => { const c = focusCam(); if (c) toggleRecord(c); };
