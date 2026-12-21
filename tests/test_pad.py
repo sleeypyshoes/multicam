@@ -33,8 +33,10 @@ def test_x_marks_only_when_multicam_is_the_whole_page():
     assert '2: "x"' in PAD
 
 
-def test_lb_and_rb_cut_when_live_switching_is_on():
-    assert 'else if (scope === document.body && typeof liveStep === "function") liveStep(action === "rb" ? 1 : -1);' in PAD
+def test_lb_and_rb_pick_a_camera_in_the_switcher():
+    # LB/RB move the highlight between the switcher's cameras; A cuts. Off, the first press turns it on
+    assert "} else stepCard(step);" in PAD
+    assert "toggleLive();" in PAD
     assert '"#logSheet"' in PAD
 
 
@@ -42,3 +44,21 @@ def test_buttons_the_prompter_keeps_are_not_used():
     # View, Menu and both stick presses belong to the PiPrompter (HANDOVER-multicam-freestyle.md)
     for action in ('"menu"', '"ls"', '"rs"', '"view"'):
         assert action not in PAD
+
+
+def test_rt_jumps_to_record_all():
+    assert 'if (action === "rt") { toRecordAll(); return; }' in PAD
+    assert '7: "rt"' in PAD
+    assert 'document.getElementById("recAllBtn")' in PAD
+
+
+def test_a_tile_is_its_picture_for_moving_about():
+    assert 'el.classList.contains("tile") && el.querySelector(".pic")' in PAD
+
+
+def test_the_top_bar_keeps_its_layout_while_recording():
+    css = (Path(__file__).parents[1] / "multicam" / "web" / "style.css").read_text(encoding="utf-8")
+    assert ".mark-btn.off { visibility: hidden; }" in css
+    assert ".rec-all { margin-left: 6px; width: 11.5em; flex: none; }" in css
+    assert "font-variant-numeric: tabular-nums" in css
+    assert 'class="btn mark-btn off" id="markBtn"' in PAGE

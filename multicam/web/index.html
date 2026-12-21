@@ -34,7 +34,7 @@
 <div id="app">
   <header class="topbar">
     <div class="brand">
-      <span class="brand-name">Multicam <small class="app-version" id="appVersion"></small>
+      <span class="brand-name"><span class="brand-word">Multicam</span> <small class="app-version" id="appVersion"></small>
         <button class="btn update-btn hidden" id="updateBtn"></button></span>
       <span class="summary" id="summary"></span>
     </div>
@@ -44,21 +44,10 @@
       <button class="btn quiet live-btn" id="liveBtn" title="Live switching: pick the live camera as you record" aria-pressed="false"><svg class="icon"><use href="#i-live"/></svg><span class="word">Live</span></button>
       <button class="btn quiet" id="toolsBtn" title="Monitoring tools"><svg class="icon"><use href="#i-tools"/></svg><span class="word">Tools</span></button>
       <button class="btn quiet" id="camerasBtn" title="Manage cameras"><svg class="icon"><use href="#i-camera"/></svg><span class="word">Cameras</span></button>
-      <button class="btn mark-btn hidden" id="markBtn" title="Mark: that went wrong"><svg class="icon"><use href="#i-flag"/></svg><span class="word">Mark</span></button>
-      <button class="btn rec-all" id="recAllBtn"><span class="dot"></span><span id="recAllLabel">Record all</span></button>
+      <button class="btn mark-btn off" id="markBtn" title="Mark: that went wrong" disabled><svg class="icon"><use href="#i-flag"/></svg><span class="word">Mark</span></button>
+      <button class="btn rec-all" id="recAllBtn"><span class="dot"></span><span id="recAllLabel">Record all</span><span class="rec-time" id="recAllTime"></span></button>
     </div>
   </header>
-
-  <!-- Live switching: which camera is live, the countdown, the log -->
-  <div id="liveBar" class="live-bar hidden">
-    <span class="tally-now"><span class="tally-dot"></span>LIVE <b id="liveCam"></b></span>
-    <button class="btn cut-pending hidden" id="livePending"></button>
-    <span class="live-hint" id="liveHint">Tap a camera to cut to it</span>
-    <span class="live-actions">
-      <button class="btn quiet toggle" id="countdownBtn" aria-pressed="false" title="Cut 5 seconds after you ask, so the presenter can turn in time">5 s countdown</button>
-      <button class="btn quiet" id="logBtn">Switch log</button>
-    </span>
-  </div>
 
   <!-- Grid of live views -->
   <main id="grid" class="grid"></main>

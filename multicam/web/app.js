@@ -151,6 +151,7 @@ const state = {
   logOpen: null,  // the take whose events the switch log shows
 };
 const IN_FRAME = window.parent !== window;   // shown inside the PiPrompter
+document.documentElement.classList.toggle("in-frame", IN_FRAME);
 
 // ---------------------------------------------------------------- API
 async function api(method, path, body) {
@@ -368,6 +369,11 @@ function syncPlayers() {
     const canvas = tile.querySelector(".pic canvas");
     if (cam && hasPicture(cam)) attachView(canvas, cam.id); else detachView(canvas);
   }
+  for (const card of document.querySelectorAll(".switch-card[data-cam]")) {
+    const cam = state.cameras.find((c) => c.id === card.dataset.cam);
+    const canvas = card.querySelector("canvas");
+    if (cam && hasPicture(cam)) attachView(canvas, cam.id); else detachView(canvas);
+  }
 }
 
 // Say clearly when the picture on screen isn't live.
@@ -476,12 +482,23 @@ function renderTop() {
   btn.classList.toggle("recording", recording > 0);
   $("#recAllLabel").textContent = recording > 0 ? "Stop all" : "Record all";
   btn.disabled = live === 0;
-  $("#markBtn").classList.toggle("hidden", !state.cameras.some((c) => c.state.recording));
+  const rolling = state.cameras.some((c) => c.state.recording);
+  const mark = $("#markBtn");
+  mark.classList.toggle("off", !rolling);   // keeps its place, so nothing in the bar moves
+  mark.disabled = !rolling;
+  setText($("#recAllTime"), recAllTimer());
   $("#layoutLabel").textContent = { auto: "Auto", "1": "1", "2": "1×2", "4": "2×2" }[state.layout] || "Auto";
+}
+
+// How long the longest-running camera has been recording, for Stop all ("" when none is)
+function recAllTimer() {
+  const starts = state.cameras.filter((c) => c.state.recording && state.recStart[c.id]).map((c) => state.recStart[c.id]);
+  return starts.length ? fmtTimer(Date.now() - Math.min(...starts)) : "";
 }
 
 function tickTimers() {
   const now = Date.now();
+  setText($("#recAllTime"), recAllTimer());
   for (const cam of state.cameras) {
     const start = state.recStart[cam.id];
     if (!start) continue;
@@ -664,22 +681,88 @@ function setSwitcher(s) {
   state.cutDue = state.switcher.pending ? Date.now() + state.switcher.pending.remaining_ms : 0;
 }
 
-// The live camera first, then the others in their order, as thumbnails
+// The live camera, then the others: the cameras that get pictures while switching
 function liveOrder() {
-  const live = state.cameras.find((c) => c.id === state.switcher.camera_id) || state.cameras[0];
+  const live = liveCam();
   return [live, ...state.cameras.filter((c) => c !== live)].slice(0, state.maxCameras);
 }
+const liveCam = () => state.cameras.find((c) => c.id === state.switcher.camera_id) || state.cameras[0];
+const COUNTDOWN_CHOICES = [0, 2, 3, 5, 10];   // seconds; 0 = cut at once
+const pendingSeconds = () => Math.max(1, Math.ceil((state.cutDue - Date.now()) / 1000));
 
+// The live picture on the left, the switcher on the right. Both are kept between renders, so a
+// cut changes the picture but the controller's highlight stays where it is in the switcher.
 function renderLiveGrid() {
   const grid = $("#grid");
-  const shown = liveOrder();
-  grid.className = "grid live" + (shown.length === 1 ? " solo" : "");
-  grid.style.setProperty("--thumbs", Math.max(1, shown.length - 1));
-  const old = new Map([...grid.querySelectorAll(".tile[data-id]")].map((t) => [t.dataset.id, t]));
-  fill(grid, ["live", shown.map((c) => c.id)], () => shown.map((cam) => old.get(cam.id) || buildTile(cam)));
-  for (const cam of shown) fillTile(grid.querySelector(`.tile[data-id="${cam.id}"]`), cam);
+  grid.className = "grid live";
+  fill(grid, ["live"], () => [el("div", { class: "live-main" }), buildPane()]);
+  const main = grid.querySelector(".live-main"), live = liveCam();
+  const old = main.querySelector(".tile[data-id]");
+  fill(main, [live.id], () => [old?.dataset.id === live.id ? old : buildTile(live)]);
+  fillTile(main.querySelector(".tile[data-id]"), live);
+  renderPane();
   if (state.quick && !grid.querySelector(`.tile.on-air[data-id="${state.quick.camId}"]`)) closeQuick();
   syncPlayers();
+}
+
+function buildPane() {
+  return el("aside", { class: "switch-pane", "aria-label": "Live switcher" },
+    el("div", { class: "pane-head" },
+      el("span", { class: "pane-title" }, "Cameras"),
+      el("span", { class: "pane-hint", id: "paneHint" }),
+      el("button", { class: "btn quiet", id: "gridBackBtn", title: "Live switching off: back to all the cameras",
+        onclick: toggleLive }, icon("grid"), "Back to grid")),
+    el("button", { class: "btn cut-pending hidden", id: "livePending", onclick: () => cutTo({ step: 1 }) }),   // asking again cancels
+    el("div", { class: "switch-cards", id: "switchCards" }),
+    el("div", { class: "pane-section" }, el("small", {}, "Countdown before a cut"), el("div", { class: "count-row", id: "countRow" })),
+    el("div", { class: "pane-section pane-recent" }, el("small", {}, "Last cuts"), el("ol", { class: "recent-cuts", id: "recentCuts" })),
+    el("div", { class: "pane-foot" }, el("button", { class: "btn quiet", id: "logBtn", onclick: openLog }, "Switch log")));
+}
+
+function renderPane() {
+  const s = state.switcher, cams = state.cameras.slice(0, state.maxCameras);
+  const cards = $("#switchCards");
+  if (!cards) return;
+  fill(cards, cams.map((c) => c.id), () => cams.map((cam, i) => el("button", { class: "switch-card", id: `switch-${cam.id}`,
+    "data-cam": cam.id, onclick: () => cardTap(cam.id) },
+  el("div", { class: "card-pic" }, el("canvas"), el("span", { class: "card-num" }, String(i + 1)), el("span", { class: "card-state" })),
+  el("div", { class: "card-label" }, el("b", {}), el("span", { class: "card-sub" })))));
+  for (const card of cards.children) {
+    const cam = cams.find((c) => c.id === card.dataset.cam);
+    if (!cam) continue;
+    const live = cam.id === s.camera_id, next = s.pending?.camera_id === cam.id;
+    card.classList.toggle("live", live);
+    card.classList.toggle("next", next);
+    card.classList.toggle("offline", !hasPicture(cam));
+    setText(card.querySelector(".card-state"), next ? `NEXT ${pendingSeconds()}` : live ? "LIVE" : "");
+    setText(card.querySelector(".card-label b"), cam.name);
+    setText(card.querySelector(".card-sub"), cam.state.connected ? (cam.state.recording ? "Recording" : "") : statusOf(cam)[1]);
+    card.setAttribute("aria-label", `${cam.name}${live ? ", live" : next ? `, live in ${pendingSeconds()} seconds` : ""}. Press to cut to it`);
+  }
+  const p = s.pending, pend = $("#livePending");
+  pend.classList.toggle("hidden", !p);
+  if (p) setText(pend, `Cut to ${p.camera_name} in ${pendingSeconds()} · Cancel`);
+  const secs = s.countdown ? s.countdown_seconds : 0;
+  setText($("#paneHint"), (secs ? `Tap a camera: live in ${fmtSeconds(secs)}` : "Tap a camera to cut to it")
+    + (cams.length > 1 ? ` · keys 1–${cams.length}` : ""));
+  const custom = secs && !COUNTDOWN_CHOICES.includes(secs);
+  fill($("#countRow"), [secs], () => [
+    ...COUNTDOWN_CHOICES.map((n) => el("button", { class: "btn quiet" + (n === secs ? " on" : ""), "aria-pressed": n === secs ? "true" : "false",
+      "data-key": `count-${n}`, onclick: () => setCountdown(n) }, n ? `${n} s` : "Off")),
+    el("input", { type: "number", min: 0.5, max: 60, step: 0.5, inputmode: "decimal", id: "countCustom", placeholder: "Other",
+      title: "Any length from 0.5 to 60 seconds", "aria-label": "Countdown in seconds", value: custom ? secs : "",
+      onchange: (e) => { const n = Number(e.target.value); if (e.target.value !== "" && Number.isFinite(n)) setCountdown(n); } }),
+  ]);
+  const recent = (s.recent || []).slice(0, 4);
+  fill($("#recentCuts"), recent.map((c) => c.ts), () => recent.length
+    ? recent.map((c) => el("li", {}, el("span", { class: "t" }, clock(c)), el("span", {}, c.camera_name), c.countdown ? el("span", { class: "c" }, "after the countdown") : null))
+    : [el("li", { class: "hint" }, "No cuts yet")]);
+}
+const fmtSeconds = (n) => `${Number(n) % 1 ? Number(n).toFixed(1) : Number(n)} s`;
+
+// A tap (or A) on a camera in the switcher: cut to it. While a countdown runs, any press cancels it.
+function cardTap(camId) {
+  if (state.switcher.pending || camId !== state.switcher.camera_id) cutTo({ camera_id: camId });
 }
 
 function fillTally(tile, cam) {
@@ -702,23 +785,13 @@ function renderLive() {
   btn.classList.toggle("on", on);
   btn.setAttribute("aria-pressed", on ? "true" : "false");
   btn.disabled = !state.cameras.length;
-  $("#liveBar").classList.toggle("hidden", !on);
-  const live = state.cameras.find((c) => c.id === s.camera_id);
-  setText($("#liveCam"), live?.name || "");
-  const cd = $("#countdownBtn");
-  cd.classList.toggle("on", !!s.countdown);
-  cd.setAttribute("aria-pressed", s.countdown ? "true" : "false");
   renderPending();
-  setText($("#liveHint"), s.countdown ? "Tap a camera: it goes live in 5 s" : "Tap a camera to cut to it");
   if (state.focusId) renderFocus(); else renderGrid();
 }
 
-// The countdown, in the bar and on the camera that is about to go live
+// The countdown, in the switcher and on the camera that is about to go live
 function renderPending() {
-  const p = state.switcher.pending, b = $("#livePending");
-  b.classList.toggle("hidden", !p);
-  $("#liveHint").classList.toggle("hidden", !!p);
-  if (p) setText(b, `Cut to ${p.camera_name} in ${Math.max(1, Math.ceil((state.cutDue - Date.now()) / 1000))} · Cancel`);
+  if (liveOn()) renderPane();
   for (const tile of document.querySelectorAll(".tile[data-id]")) {
     const cam = state.cameras.find((c) => c.id === tile.dataset.id);
     if (cam) fillTally(tile, cam);
@@ -746,9 +819,11 @@ async function toggleLive() {
   try { setSwitcher((await api("POST", "/api/switcher", { on: !state.switcher.on })).switcher); renderLive(); }
   catch (e) { toast(e.message, true); }
 }
-async function toggleCountdown() {
-  try { setSwitcher((await api("POST", "/api/switcher", { countdown: !state.switcher.countdown })).switcher); renderLive(); }
-  catch (e) { toast(e.message, true); }
+// 0: cut at once; otherwise the countdown on, that long (the server keeps it)
+async function setCountdown(seconds) {
+  const body = seconds ? { countdown: true, countdown_seconds: seconds } : { countdown: false };
+  try { setSwitcher((await api("POST", "/api/switcher", body)).switcher); renderLive(); }
+  catch (e) { toast(e.message, true); renderPane(); }
 }
 
 // ---------------------------------------------------------------- switch log
@@ -1708,9 +1783,6 @@ async function init() {
   $("#markBtn").onclick = doMark;
   window.addEventListener("message", captionMessage);
   $("#liveBtn").onclick = toggleLive;
-  $("#countdownBtn").onclick = toggleCountdown;
-  $("#livePending").onclick = () => cutTo({ step: 1 });   // asking again cancels
-  $("#logBtn").onclick = openLog;
   $("#logClose").onclick = closeLog;
   $("#logSheet").onclick = (e) => { if (e.target.id === "logSheet") closeLog(); };
   $("#camerasBtn").onclick = openManager;
@@ -1764,6 +1836,12 @@ async function init() {
       return;
     }
     if (/^(INPUT|SELECT)$/.test(e.target.tagName)) return;
+    // Live switching: 1-9 cut to that camera in the switcher
+    if (liveOn() && !state.focusId && /^[1-9]$/.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      const cam = state.cameras.slice(0, state.maxCameras)[Number(e.key) - 1];
+      if (cam) { e.preventDefault(); cardTap(cam.id); }
+      return;
+    }
     if (state.focusId && e.key === "ArrowRight") stepFocus(1);
     if (state.focusId && e.key === "ArrowLeft") stepFocus(-1);
   });

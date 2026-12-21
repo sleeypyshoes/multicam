@@ -1,0 +1,236 @@
+"""Controller navigation in the PiPrompter's frame, driven like the prompter drives it.
+
+Not part of the pytest run (needs a browser). Start a demo first, then run with Playwright:
+
+    python -m multicam --demo 4 --port 8093
+    python tests/e2e_pad.py [http://127.0.0.1:8093] [screenshot folder]
+
+A fake prompter page (served by Playwright at <demo>/__prompter/, so the browser lets it frame the demo) holds multicam in a frame below a bar,
+at 1920x1080, and sends {type: "multicam-pad", action} messages as the prompter does.
+"""
+import sys
+from pathlib import Path
+
+from playwright.sync_api import sync_playwright
+
+BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8093"
+SHOTS = Path(sys.argv[2]) if len(sys.argv) > 2 else None
+PARENT = """<!DOCTYPE html><html><body style="margin:0;background:#000">
+<div style="height:64px;background:#111;color:#fff">prompter bar</div>
+<iframe id="f" src="BASE/" style="border:0;width:1920px;height:1016px;display:block"></iframe>
+<script>
+  window.msgs = [];
+  addEventListener("message", (e) => { if (e.data && e.data.type === "multicam-pad") msgs.push(e.data); });
+  window.pad = (action) => document.getElementById("f").contentWindow.postMessage({type: "multicam-pad", action}, "*");
+</script></body></html>""".replace("BASE/", BASE + "/")
+
+WHERE = """() => {
+  const el = document.querySelector('.pad-on');
+  if (!el) return null;
+  const tile = el.closest('.tile[data-id]');
+  if (el.id) return '#' + el.id;
+  if (tile && el === tile) return 'tile:' + tile.dataset.id;
+  if (tile && el.dataset.key) return 'strip:' + tile.dataset.id + ':' + el.dataset.key;
+  if (tile) return 'strip:' + tile.dataset.id + ':' + (el.className.split(' ')[1] || el.className);
+  return el.tagName + '.' + el.className + ':' + el.textContent.trim().slice(0, 20);
+}"""
+
+failures = []
+
+
+def check(label, ok, detail=""):
+    print(("ok   " if ok else "FAIL ") + label + (f"  ({detail})" if detail and not ok else ""))
+    if not ok:
+        failures.append(label)
+
+
+def main():
+    with sync_playwright() as p:
+        browser = p.chromium.launch(channel="msedge")
+        page = browser.new_page(viewport={"width": 1920, "height": 1080})
+        page.route(BASE + "/__prompter/", lambda r: r.fulfill(body=PARENT, content_type="text/html"))
+        page.goto(BASE + "/__prompter/")
+        page.wait_for_function("msgs.some((m) => m.ready)")
+        frame = page.frame_locator("#f")
+        f = page.frames[1]
+        f.wait_for_selector(".tile[data-id] .bottom button")
+        # Start from the plain grid, whatever an earlier run left
+        f.evaluate("() => api('POST', '/api/switcher', {on: false, countdown: false})")
+        f.evaluate("() => api('POST', '/api/layout', {layout: 'auto'}).catch(() => {})")
+        f.wait_for_function("() => document.querySelectorAll('#grid > .tile[data-id]').length === 4", timeout=5000)
+        ids = f.eval_on_selector_all(".tile[data-id]", "els => els.map(e => e.dataset.id)")
+        check("2x2 grid has four cameras", len(ids) == 4, ids)
+
+        def press(*actions):
+            for a in actions:
+                page.evaluate("(a) => pad(a)", a)
+                page.wait_for_timeout(90)
+            return f.evaluate(WHERE)
+
+        def shot(name):
+            if SHOTS:
+                SHOTS.mkdir(parents=True, exist_ok=True)
+                page.screenshot(path=str(SHOTS / f"{name}.png"))
+
+        # ---- 2x2 grid: rows and columns
+        at = press("enter")
+        check("enter starts on the first camera", at == f"tile:{ids[0]}", at)
+        check("right goes to the camera beside it", press("right") == f"tile:{ids[1]}")
+        check("left comes back", press("left") == f"tile:{ids[0]}")
+        at = press("down")
+        check("down from a picture goes to its own strip", at and at.startswith(f"strip:{ids[0]}:"), at)
+        strip_item = at
+        at = press("down")
+        check("down from the strip goes to the picture below", at == f"tile:{ids[2]}", at)
+        at = press("up")
+        check("up from the picture below returns to the strip above (where it was)", at == strip_item, at)
+        check("up from a strip goes to its own picture", press("up") == f"tile:{ids[0]}")
+        at = press("right", "down", "down")
+        check("same column on the right: picture, strip, picture below", at == f"tile:{ids[3]}", at)
+        at = press("up", "up", "up")
+        check("up from the top row reaches the top bar", at and at.startswith("#"), at)
+        bar_item = at
+        at = press("down")
+        check("down from the bar returns to the camera you left", at == f"tile:{ids[1]}", at)
+        at = press("up")
+        check("back up returns to the same bar button", at == bar_item, at)
+        page.evaluate("msgs.length = 0")
+        at = press("up")
+        check("up from the bar hands over to the prompter", at is None and page.evaluate("msgs.some(m => m.edge === 'up')"), at)
+        at = press("enter")
+        check("entering again goes back to where you were", at == bar_item, at)
+        # Along the strip and across into the next camera's strip
+        press("down", "down")   # tile 1 -> its strip
+        seen = set()
+        for _ in range(25):
+            at = press("right")
+            seen.add(at.split(":")[1] if at and at.startswith("strip:") else at)
+        check("right along a strip carries on into the next camera's strip, never to a picture",
+              seen <= {ids[1]} | {ids[0]} and not any(s and s.startswith("tile") for s in seen), seen)
+        shot("grid-strip")
+
+        # ---- Quick picker: opens on A, wraps, B returns to the value
+        # Left along the strips, back into the first camera's strip and its first value
+        for _ in range(25):
+            press("left")
+        check("the first value of the first camera's strip", f.evaluate(WHERE).startswith(f"strip:{ids[0]}:"))
+        on = f.evaluate(WHERE)
+        press("a")
+        page.wait_for_timeout(200)
+        quick_open = f.evaluate("() => !!document.querySelector('#quick') && !document.querySelector('#quick').classList.contains('hidden')")
+        check("A on a value opens its picker", quick_open, on)
+        if quick_open:
+            inside = f.evaluate("() => !!document.querySelector('#quick .pad-on')")
+            check("the highlight moves into the picker", inside)
+            n = f.evaluate("() => document.querySelectorAll('#quick button').length")
+            seen = set()
+            for _ in range(n + 3):
+                press("down")
+                seen.add(f.evaluate("() => document.querySelector('.pad-on')?.textContent"))
+            check("down keeps moving in the picker (wraps at the end)", len(seen) > 1, seen)
+            shot("picker")
+            at = press("b")
+            page.wait_for_timeout(150)
+            at = f.evaluate(WHERE)
+            check("B closes the picker and returns to the value", at == on, f"{at} vs {on}")
+
+        # ---- Top bar stays put while recording; RT reaches Stop all
+        boxes = "() => [...document.querySelectorAll('.top-actions > .btn')].filter(b => !b.classList.contains('hidden')).map(b => { const r = b.getBoundingClientRect(); return [b.id, Math.round(r.left), Math.round(r.width)]; })"
+        before = f.evaluate(boxes)
+        at = press("down", "rt")
+        page.wait_for_timeout(100)
+        check("RT jumps to Record all", f.evaluate(WHERE) == "#recAllBtn")
+        press("a")
+        f.wait_for_function("() => document.querySelector('#recAllBtn').classList.contains('recording')", timeout=8000)
+        page.wait_for_timeout(1300)
+        during = f.evaluate(boxes)
+        check("top bar buttons keep their place and size while recording", before == during, f"{before} -> {during}")
+        check("Stop all shows a timer", bool(f.evaluate("() => document.querySelector('#recAllTime').textContent")))
+        check("Mark is there to press while recording", f.evaluate("() => !document.querySelector('#markBtn').disabled"))
+        shot("recording")
+        # From inside one camera's view, RT still reaches Stop all
+        press("left", "left", "left", "left", "left", "left", "down")
+        f.evaluate("() => openFocus(state.cameras[0].id)")
+        page.wait_for_timeout(150)
+        press("down")
+        at = press("rt")
+        page.wait_for_timeout(150)
+        check("RT from one camera's view closes it and lands on Stop all",
+              f.evaluate(WHERE) == "#recAllBtn" and f.evaluate("() => !state.focusId"), at)
+        press("a")
+        f.wait_for_function("() => !document.querySelector('#recAllBtn').classList.contains('recording')", timeout=8000)
+        page.wait_for_timeout(300)
+        check("and the bar is the same again after stopping", f.evaluate(boxes) == before)
+
+        # ---- Live switching: LB turns it on; the highlight picks a camera, A cuts, and stays put
+        f.evaluate("() => { if (state.switcher.on) toggleLive(); }")
+        f.evaluate("() => api('POST', '/api/switcher', {countdown: false})")
+        page.wait_for_timeout(300)
+        press("down")
+        press("lb")
+        f.wait_for_function("() => state.switcher.on && document.querySelector('.switch-card')", timeout=4000)
+        page.wait_for_timeout(400)
+        at = f.evaluate(WHERE)
+        live0 = f.evaluate("() => state.switcher.camera_id")
+        check("LB with live switching off turns it on and highlights the live camera in the switcher",
+              at == f"#switch-{live0}", at)
+        at = press("rb")
+        target = at.removeprefix("#switch-") if at else None
+        check("RB moves the highlight to the next camera without cutting",
+              target and target != live0 and f.evaluate("() => state.switcher.camera_id") == live0, at)
+        press("a")
+        f.wait_for_function(f"() => state.switcher.camera_id === {target!r}", timeout=4000)
+        page.wait_for_timeout(300)
+        check("A cuts to the highlighted camera", True)
+        check("after the cut the highlight stays on that camera in the switcher", f.evaluate(WHERE) == f"#switch-{target}")
+        shot("live-cut")
+        # D-pad around the switcher (2 by 2): right, down, left, up goes round all four
+        for _ in range(4):
+            if f.evaluate(WHERE) == f"#switch-{ids[0]}":
+                break
+            press("rb")
+        walk = [press(d) for d in ("right", "down", "left", "up")]
+        check("the d-pad walks the switcher's cameras as they sit on screen",
+              walk == [f"#switch-{ids[1]}", f"#switch-{ids[3]}", f"#switch-{ids[2]}", f"#switch-{ids[0]}"], walk)
+        at = press("left")
+        check("left from the switcher goes to the live picture", at and at.startswith("tile:"), at)
+        at = press("right")
+        check("and right comes back to the camera you were on", at == f"#switch-{ids[0]}", at)
+        # Countdown: set 3 s, A starts it, the card shows NEXT, A again cancels
+        f.evaluate("() => setCountdown(3)")
+        page.wait_for_timeout(300)
+        check("the countdown length shows as chosen", f.evaluate(
+            "() => document.querySelector('#countRow .btn.on')?.textContent") == "3 s")
+        cards = f.evaluate("() => [...document.querySelectorAll('.switch-card')].map(c => c.id)")
+        live_now = f"#switch-{f.evaluate('() => state.switcher.camera_id')}"
+        other = next(c for c in cards if "#" + c != live_now)
+        while (at := f.evaluate(WHERE)) != "#" + other:
+            at = press("rb")
+        press("a")
+        f.wait_for_function("() => !!state.switcher.pending", timeout=3000)
+        page.wait_for_timeout(250)
+        check("A with a countdown set shows NEXT and the seconds on that camera",
+              f.evaluate(f"() => document.querySelector('#{other} .card-state').textContent").startswith("NEXT"))
+        shot("live-countdown")
+        press("a")
+        f.wait_for_function("() => !state.switcher.pending", timeout=3000)
+        check("pressing again during the countdown cancels it", f.evaluate("() => '#switch-' + state.switcher.camera_id") == live_now)
+        f.evaluate("() => setCountdown(0)")
+        # Keyboard: 1 cuts to the first camera
+        page.wait_for_timeout(200)
+        key = next(i for i, c in enumerate(ids) if c != f.evaluate("() => state.switcher.camera_id")) + 1
+        f.locator("body").press(str(key))
+        f.wait_for_function(f"() => state.switcher.camera_id === {ids[key - 1]!r}", timeout=3000)
+        check("a number key cuts to that camera", True)
+        check("the last cuts are listed", f.evaluate("() => document.querySelectorAll('#recentCuts li').length") >= 2)
+        # Back to grid
+        f.evaluate("() => document.getElementById('gridBackBtn').click()")
+        f.wait_for_function("() => !state.switcher.on", timeout=3000)
+        check("Back to grid turns live switching off", True)
+        browser.close()
+    print("\n" + (f"{len(failures)} failed: {failures}" if failures else "all passed"))
+    sys.exit(1 if failures else 0)
+
+
+if __name__ == "__main__":
+    main()
