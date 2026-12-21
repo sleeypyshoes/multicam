@@ -200,6 +200,8 @@ def fake_camera(monkeypatch):
     monkeypatch.setattr(lib.wifi, "join", lambda ssid, password, timeout: moved.append(ssid))
     monkeypatch.setattr(lib.wifi, "restore", lambda profile: moved.append(f"back to {profile}"))
     monkeypatch.setattr(dji_osmo.asyncio, "sleep", _fast_sleep(asyncio.sleep))
+    # the software path, also when the tests run on a Pi 4 that has the hardware one
+    monkeypatch.setattr(dji_osmo.hwdecode, "hardware_encoder", lambda: None)
     return SimpleNamespace(moved=moved, found=found)
 
 
@@ -381,3 +383,86 @@ def test_camera_reports_its_kelvin_range():
     from multicam.vendor.camlink import camera as osmo
     table = bytes((20, 0, 100, 0))
     assert osmo.parse_capability("camcap_wb", b"\x01" + len(table).to_bytes(2, "little") + table) == (2000, 10000)
+
+
+def picture_row(cam):
+    return next((e["value"] for e in cam.state.extra if e["key"] == dji_osmo.PICTURE_KEY), None)
+
+
+async def test_software_path_is_shown(fake_camera):
+    cam = DjiOsmoCamera("d5", "Nano", {})
+    cam.start()
+    try:
+        await wait_for(lambda: cam.state.connected and cam.frames.seq > 3)
+        assert picture_row(cam) == "Software" and cam.frames.latest[:2] == b"\xff\xd8"
+    finally:
+        await cam.stop()
+
+
+async def test_pi_hardware_path(fake_camera, monkeypatch):
+    """On a Pi 4 the JPEGs come from the GStreamer pipeline (a fake here), at the preview's size."""
+    from test_hwdecode import FakeProc
+
+    procs = []
+
+    def spawn(command):
+        procs.append(FakeProc(command))
+        return procs[-1]
+
+    monkeypatch.setattr(dji_osmo.hwdecode, "hardware_encoder", lambda: "v4l2video31jpegenc")
+    monkeypatch.setattr(dji_osmo.hwdecode, "spawn_pipeline", spawn)
+    cam = DjiOsmoCamera("d6", "Nano", {})
+    await cam.set_preview("preview_quality", "Light")
+    cam.start()
+    try:
+        await wait_for(lambda: cam.state.connected and cam.frames.seq > 3)
+        assert picture_row(cam) == "Pi hardware"
+        assert "video/x-raw,width=160,height=90" in procs[0].command
+        assert "extra-controls=c,compression_quality=85" in procs[0].command
+        assert (cam.state.width, cam.state.height) == (320, 180)      # the camera's own size
+        assert cam.preview.frame_size == (160, 90)
+        seq, fed, start = cam.frames.seq, len(procs[0].got), time.monotonic()
+        await wait_for(lambda: time.monotonic() - start > 1.5)   # (asyncio.sleep is shortened here)
+        span = time.monotonic() - start
+        rate_in, rate_out = (len(procs[0].got) - fed) / span, (cam.frames.seq - seq) / span
+        assert rate_in > 20 and 9 <= rate_out <= 16    # ~30 fps in, capped at Light's 15     # 30 fps in, capped at Light's 15
+        await cam.set_preview("preview_quality", "Balanced")
+        await wait_for(lambda: len(procs) == 2)
+        assert "video/x-raw,width=320,height=180" in procs[1].command
+        assert "extra-controls=c,compression_quality=70" in procs[1].command
+    finally:
+        await cam.stop()
+
+
+async def test_a_failed_pairing_is_not_reused(fake_camera, monkeypatch):
+    """The camera answers "pair again in a moment": that half-made link (connected, but with no Wi-Fi
+    identity) is dropped and the next try pairs again, rather than looking for a camera called None."""
+    lib = dji_osmo.load_library()
+
+    class PairLater(FakeLink):
+        fails = 1
+
+        def __init__(self):
+            super().__init__()
+            self.ssid = self.password = None
+
+        async def connect(self, address, approve_timeout=90):
+            self.on_stage("connecting")
+            if PairLater.fails:
+                PairLater.fails -= 1
+                raise RuntimeError("The camera asked to pair again in a moment")
+            self.ssid, self.password = "OsmoNano-1234", "pw"
+
+    def find_camera(identity, hint, port, skip, keep_going):
+        return "192.168.1.77" if identity == "OsmoNano-1234" else None
+
+    monkeypatch.setattr(lib.ble, "BleLink", PairLater)
+    monkeypatch.setattr(lib.lan, "find_camera", find_camera)
+    cam = DjiOsmoCamera("d7", "Nano", {"network": "Home", "password": "secret"})
+    cam.start()
+    try:
+        await wait_for(lambda: cam.state.connected and cam.frames.seq > 3, 15)
+        first, second = FakeLink.instances
+        assert first.closed == 1 and second.ssid == "OsmoNano-1234" and second.joined == []
+    finally:
+        await cam.stop()

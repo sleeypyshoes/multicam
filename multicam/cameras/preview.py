@@ -340,7 +340,11 @@ LIGHT_IDLE = 10.0       # seconds without a viewer before the copy stops
 class LightFeed:
     """A lighter copy of one camera's live view (``/stream/<id>?q=light``), made once for every phone
     watching it: half size when the picture is large, JPEG quality 70, at most 15 fps. Costs work on
-    this computer only while someone watches it."""
+    this computer only while someone watches it.
+
+    A picture already no wider than ``LIGHT_MAX_WIDTH`` (the Light and Minimal presets, most relay
+    boxes) is passed on as it is: decoding and encoding it again only to lower its JPEG quality cost
+    a Pi 4 more processor time than the few kilobytes it saved over Wi-Fi."""
 
     def __init__(self, cam: "Camera"):
         from .base import FrameBuffer
@@ -375,7 +379,10 @@ class LightFeed:
                 continue
             next_due = max(next_due + 1 / LIGHT_FPS, now)
             size = jpeg_size(frame)
-            half = bool(size and size[0] > LIGHT_MAX_WIDTH)
+            if size and size[0] <= LIGHT_MAX_WIDTH:
+                await self.frames.put(frame)          # already light enough: passed on untouched
+                continue
+            half = bool(size)
             try:
                 out = await loop.run_in_executor(self._pool, shrink, frame, half, LIGHT_QUALITY)
             except Exception as exc:  # noqa: BLE001 - a bad frame mustn't stop the copy

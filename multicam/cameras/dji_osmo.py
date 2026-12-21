@@ -34,7 +34,9 @@ from types import SimpleNamespace
 from typing import Any
 
 from .base import KELVIN_KEY, Camera, CameraError, extra_setting, kelvin_note, snap_kelvin
-from .preview import JPEG
+from . import hwdecode
+from .preview import GROUP as PREVIEW_GROUP
+from .preview import JPEG, jpeg_size
 from .runtime import same_storage, storage_info
 
 log = logging.getLogger(__name__)
@@ -52,6 +54,7 @@ NANO = 0x0019
 TOPICS = ("cam_expo_param", "cam_image_effect", "camcap_base", "camcap_video_format", "camcap_iso",
           "camcap_shutter", "camcap_color_mode", "camcap_fov", "camcap_eis", "camcap_wb")
 NANO_TABLES = {"camcap_fov": [2, 1, 5], "camcap_eis": [0, 1]}   # until the camera sends its own
+PICTURE_KEY = "picture_path"   # the extra info row saying which path makes the pictures
 DJI_JPEG_QUALITY = 80   # the JPEG quality of the "Camera's own" choice: what this app always used
 
 FORMAT_KEYS = ("mode", "resolution", "frame_rate", "field_of_view", "stabilisation", "colour")
@@ -135,6 +138,7 @@ class DjiOsmoCamera(Camera):
         self._waiting: dict[tuple[int, int], list] = {}
         self._lock = threading.Lock()
         self._command = threading.Lock()
+        self._picture_path: str | None = None   # hwdecode.PATH_HARDWARE or PATH_SOFTWARE, once known
         # This app decodes the camera's H.264 live view and makes the JPEGs itself, so the preview
         # quality sets that picture's size, frame rate and JPEG quality. The DJI protocol has no
         # request for a lighter live view: the camera's Wi-Fi stream follows its recording format.
@@ -171,15 +175,25 @@ class DjiOsmoCamera(Camera):
             self._note(None)
 
     async def _bluetooth(self, lib) -> Any:
-        if self._link is not None and not self._link.disconnected.is_set():
+        # Reuse the link only if it finished pairing: one whose connect failed (the camera answered
+        # "pair again in a moment", say) is still connected but has no Wi-Fi identity, and with it the
+        # camera was taken for "another camera" on the shared network, for ever.
+        if self._link is not None and not self._link.disconnected.is_set() and self._link.ssid:
             return self._link
         if self._link is not None:
             with contextlib.suppress(Exception):
                 await self._link.close()
+            self._link = None
         link = lib.ble.BleLink()
         link.on_stage = self._stage
         self._link = link
-        await link.connect((self.options.get("address") or "").strip().upper() or None, 60)
+        try:
+            await link.connect((self.options.get("address") or "").strip().upper() or None, 60)
+        except BaseException:
+            self._link = None
+            with contextlib.suppress(Exception):
+                await link.close()
+            raise
         info = link.advert or {}
         self._model_id = info.get("model_id", self._model_id)
         self.state.model = info.get("model") or self.state.model or "DJI Osmo"
@@ -257,7 +271,7 @@ class DjiOsmoCamera(Camera):
         """Runs until the session ends. True if any video arrived."""
         if self._decoder is None:
             self._decoder_stop = threading.Event()
-            self._decoder = lib.VideoDecoder(self._on_frame, self._decoder_stop)
+            self._decoder = self._make_decoder(lib)
             self._decoder.start()
         self._decoder.reset()
         session = lib.datalink.Datalink(port=port, host=host, on_video=self._decoder.feed,
@@ -297,26 +311,93 @@ class DjiOsmoCamera(Camera):
                 await asyncio.shield(task)
         return bool(session.last_video)
 
+    # ----- the picture path -----------------------------------------------------
+    def _make_decoder(self, lib):
+        """The Pi 4's hardware where it is there (see hwdecode), else PyAV in software."""
+        def software():
+            return lib.VideoDecoder(self._on_frame, self._decoder_stop)
+
+        encoder = hwdecode.hardware_encoder()
+        if not encoder:
+            self._set_picture_path(hwdecode.PATH_SOFTWARE)
+            return software()
+        self._set_picture_path(hwdecode.PATH_HARDWARE)
+        return hwdecode.HardwareDecoder(self._on_jpeg, software, self._decoder_stop, self._jpeg_settings,
+                                        encoder, request_keyframe=self._want_keyframe,
+                                        on_path=self._set_picture_path)
+
+    def _jpeg_settings(self) -> tuple[bool, int]:
+        """(half size, JPEG quality) the preview quality asks for, as the software path makes them."""
+        p = self.preview
+        return p.half, JPEG.get(p.jpeg) or DJI_JPEG_QUALITY
+
+    def _want_keyframe(self) -> None:
+        def ask() -> None:
+            if self._session is not None:
+                with contextlib.suppress(OSError):
+                    self._session.request_keyframe()
+        if self._loop:
+            self._loop.call_soon_threadsafe(ask)
+
+    def _set_picture_path(self, path: str) -> None:
+        """Which path makes the pictures, shown with the preview settings. Safe from any thread."""
+        def apply() -> None:
+            if self._picture_path != path:
+                self._picture_path = path
+                self.refresh_preview_extra()
+        try:
+            running = asyncio.get_running_loop()
+        except RuntimeError:
+            running = None
+        if self._loop is not None and running is not self._loop:
+            self._loop.call_soon_threadsafe(apply)
+        else:
+            apply()
+
+    def refresh_preview_extra(self, notify: bool = True) -> None:
+        super().refresh_preview_extra(notify=False)
+        if self._picture_path:
+            self.state.extra.append(extra_setting(PICTURE_KEY, "Picture", PREVIEW_GROUP, "text",
+                                                  value=self._picture_path, readonly=True))
+        if notify:
+            self.notify()
+
     # ----- incoming (camera threads) -------------------------------------------
+    def _paced(self, now: float) -> bool:
+        """True if this picture is to be shown; False when the screen is still busy with the last one,
+        or the frame rate is capped."""
+        self._last_frame = now
+        gap = 1.0 / self.preview.fps_limit(float(self.options.get("fps") or 30))
+        return not (self._put_pending or now - self._last_jpeg < gap * 0.8)
+
+    def _deliver(self, jpeg: bytes, size: tuple[int, int] | None, source: tuple[int, int] | None,
+                 now: float) -> None:
+        self._last_jpeg = now
+        self._put_pending = True
+        if source:
+            self.state.width, self.state.height = source
+        self.preview.sent(jpeg, size)
+        asyncio.run_coroutine_threadsafe(self._put(jpeg), self._loop)
+
+    def _on_jpeg(self, jpeg: bytes) -> None:
+        """A picture from the Pi's hardware pipeline, already a JPEG at the preview's size."""
+        now = time.monotonic()
+        if self._paced(now):
+            decoder = self._decoder
+            self._deliver(jpeg, jpeg_size(jpeg), getattr(decoder, "source_size", None), now)
+
     def _on_frame(self, frame, _first_packet: float = 0.0) -> None:
         now = time.monotonic()
-        self._last_frame = now
-        p = self.preview
-        gap = 1.0 / p.fps_limit(float(self.options.get("fps") or 30))
-        if self._put_pending or now - self._last_jpeg < gap * 0.8:
+        if not self._paced(now):
             return   # the screen is still busy with the last picture, or the frame rate is capped: skip it
+        p = self.preview
         if p.half:   # scaled while converting to RGB, so it costs less than the full picture
             image = frame.to_image(width=max(2, frame.width // 2 // 2 * 2), height=max(2, frame.height // 2 // 2 * 2))
         else:
             image = frame.to_image()
         buf = io.BytesIO()
         image.save(buf, "JPEG", quality=JPEG.get(p.jpeg) or DJI_JPEG_QUALITY)
-        jpeg = buf.getvalue()
-        self._last_jpeg = now
-        self._put_pending = True
-        self.state.width, self.state.height = frame.width, frame.height
-        p.sent(jpeg, image.size)
-        asyncio.run_coroutine_threadsafe(self._put(jpeg), self._loop)
+        self._deliver(buf.getvalue(), image.size, (frame.width, frame.height), now)
 
     async def _put(self, jpeg: bytes) -> None:
         try:

@@ -8,7 +8,7 @@ async def test_api_flow(aiohttp_client, tmp_path):
     mgr.load()
     client = await aiohttp_client(make_app(mgr))
     page = await (await client.get("/")).text()
-    for name in ("style.css", "picture.js", "app.js"):
+    for name in ("style.css", "picture.js", "app.js", "pad.js"):
         assert f"/static/{name}?v=" in page
         assert (await client.get(f"/static/{name}")).status == 200
     r = await client.post("/api/cameras", json={"driver": "simulated", "name": "Wide",
