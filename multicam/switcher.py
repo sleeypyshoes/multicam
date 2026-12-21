@@ -1,0 +1,161 @@
+"""The live switcher: which camera is "live" (the one the presenter should look at), for a
+pre-recorded show cut as it is recorded.
+
+Nothing is mixed: a cut only notes the time and the camera, in the take's log and as a ``switch``
+event on /ws, so the PiPrompter (or an editor) can cut the cameras' own full-quality files to the
+same choices. Every viewer sees the same live camera. With the countdown on, a cut happens
+COUNTDOWN_SECONDS after it is asked for, so the presenter can turn to the new camera in time;
+asking again while it counts down cancels it.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+from typing import TYPE_CHECKING, Any
+
+from .cameras import CameraError
+from .takes import now_iso, stamp
+
+if TYPE_CHECKING:
+    from .manager import CameraManager
+
+log = logging.getLogger(__name__)
+
+COUNTDOWN_SECONDS = 5.0
+
+
+class Switcher:
+    def __init__(self, manager: "CameraManager", countdown_seconds: float = COUNTDOWN_SECONDS):
+        self.m = manager
+        self.countdown_seconds = countdown_seconds
+        self.pending: dict[str, Any] | None = None   # {camera_id, due (time.time())}
+        self._timer: asyncio.TimerHandle | None = None
+
+    # ----- saved with the config ----------------------------------------------------
+    @property
+    def _cfg(self) -> dict[str, Any]:
+        cfg = self.m.config.get("switcher")
+        if not isinstance(cfg, dict):
+            cfg = self.m.config["switcher"] = {}
+        return cfg
+
+    @property
+    def on(self) -> bool:
+        return bool(self._cfg.get("on")) and bool(self.m.cameras)
+
+    @property
+    def countdown(self) -> bool:
+        return bool(self._cfg.get("countdown"))
+
+    def live(self):
+        """The live camera (the first one if the saved one has gone), or None with no cameras."""
+        for c in self.m.cameras:
+            if c.id == self._cfg.get("camera_id"):
+                return c
+        return self.m.cameras[0] if self.m.cameras else None
+
+    def _camera(self, cam_id: str | None):
+        return next((c for c in self.m.cameras if c.id == cam_id), None)
+
+    # ----- what viewers see ----------------------------------------------------------
+    def to_dict(self) -> dict[str, Any]:
+        live = self.live()
+        pending = None
+        if self.pending:
+            target = self._camera(self.pending["camera_id"])
+            pending = {"camera_id": self.pending["camera_id"], "camera_name": target.name if target else "",
+                       "cut_at": now_iso(self.pending["due"]), "cut_ts": round(self.pending["due"] * 1000),
+                       "remaining_ms": max(0, round((self.pending["due"] - time.time()) * 1000))}
+        return {"on": self.on, "camera_id": live.id if live else None, "camera_name": live.name if live else "",
+                "countdown": self.countdown, "countdown_seconds": self.countdown_seconds, "pending": pending}
+
+    def _broadcast(self) -> None:
+        self.m.emit({"type": "switcher", "switcher": self.to_dict()})
+
+    # ----- changing it --------------------------------------------------------------------
+    def configure(self, on: bool | None = None, countdown: bool | None = None) -> dict[str, Any]:
+        was_on = self.on
+        if on is not None:
+            self._cfg["on"] = bool(on)
+        if countdown is not None:
+            self._cfg["countdown"] = bool(countdown)
+        if not self.on or countdown is False:
+            self._cancel()
+        if self.on and not was_on:
+            self._log_live("on")   # a take already rolling learns which camera was live from here
+        self.m.save()
+        self._broadcast()
+        return self.to_dict()
+
+    def cut(self, camera_id: str | None = None, step: int = 0, countdown: bool | None = None,
+            source: str = "page") -> str:
+        """Make a camera live: ``camera_id``, or ``step`` +1/-1 from the live one in camera order.
+
+        Returns "cut", "counting" (the countdown started), "cancelled" (one was counting down:
+        asking again stops it) or "already" (that camera is live already)."""
+        if not self.on:
+            raise CameraError("Live switching is off")
+        if self.pending:
+            self._cancel()
+            self._broadcast()
+            return "cancelled"
+        live = self.live()
+        if camera_id is None and step:
+            cams = self.m.cameras
+            i = cams.index(live) if live in cams else 0
+            target = cams[(i + (1 if step > 0 else -1)) % len(cams)]
+        else:
+            target = self._camera(camera_id)
+            if target is None:
+                raise CameraError("No such camera")
+        if target is live:
+            return "already"
+        if self.countdown if countdown is None else countdown:
+            self.pending = {"camera_id": target.id, "due": time.time() + self.countdown_seconds, "source": source}
+            self._timer = asyncio.get_running_loop().call_later(self.countdown_seconds, self._fire)
+            log.info("cut to %s in %.0f s", target.id, self.countdown_seconds)
+            self._broadcast()
+            return "counting"
+        self._do_cut(target, False, source)
+        return "cut"
+
+    def _fire(self) -> None:
+        self._timer = None
+        pending, self.pending = self.pending, None
+        target = pending and self._camera(pending["camera_id"])
+        if target:
+            self._do_cut(target, True, pending.get("source", "page"))
+        else:
+            self._broadcast()
+
+    def _cancel(self) -> None:
+        if self._timer:
+            self._timer.cancel()
+            self._timer = None
+        self.pending = None
+
+    def _do_cut(self, cam, countdown: bool, source: str) -> None:
+        self._cfg["camera_id"] = cam.id
+        self.m.save()
+        entry = {**stamp(), "camera_id": cam.id, "camera_name": cam.name, "countdown": countdown, "source": source}
+        take = self.m.takes.add("switch", entry)
+        log.info("live: %s%s", cam.id, " (after the countdown)" if countdown else "")
+        self.m.emit({"type": "switch", **entry, "take_id": take["id"] if take else None})
+        self._broadcast()
+
+    def _log_live(self, source: str) -> None:
+        """At a take's start (or the switcher turned on during one): which camera is live."""
+        live = self.live()
+        if self.on and live and self.m.takes.current:
+            self.m.takes.add("switch", {**stamp(), "camera_id": live.id, "camera_name": live.name,
+                                        "countdown": False, "source": source})
+
+    def take_started(self) -> None:
+        self._log_live("start")
+
+    def camera_removed(self) -> None:
+        if self.pending and not self._camera(self.pending["camera_id"]):
+            self._cancel()
+        self._broadcast()

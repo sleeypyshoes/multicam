@@ -305,6 +305,34 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None) -> web.A
         msg = manager.mark(str(data.get("source") or "api")[:20], bool(data.get("framed")))
         return web.json_response({"ok": True, "mark": msg})
 
+    # ----- the live switcher ----------------------------------------------------------------
+    @routes.get("/api/switcher")
+    async def switcher_state(_request):
+        return web.json_response({"ok": True, "switcher": manager.switcher.to_dict()})
+
+    @routes.post("/api/switcher")
+    async def switcher_change(request: web.Request):
+        """{on?, countdown?}: live switching on or off, the 5-second countdown on or off."""
+        data = await body(request)
+        s = manager.switcher.configure(
+            on=None if "on" not in data else bool(data["on"]),
+            countdown=None if "countdown" not in data else bool(data["countdown"]))
+        return web.json_response({"ok": True, "switcher": s})
+
+    @routes.post("/api/switch")
+    async def switch(request: web.Request):
+        """{camera_id} or {step: 1 | -1}, and optionally {countdown: bool} for this one cut."""
+        data = await body(request)
+        try:
+            result = manager.switcher.cut(
+                camera_id=str(data["camera_id"]) if data.get("camera_id") else None,
+                step=int(data.get("step") or 0),
+                countdown=None if data.get("countdown") is None else bool(data["countdown"]),
+                source=str(data.get("source") or "page")[:20])
+        except (CameraError, ValueError) as exc:
+            return json_error(str(exc))
+        return web.json_response({"ok": True, "result": result, "switcher": manager.switcher.to_dict()})
+
     @routes.get("/api/takes")
     async def takes(_request):
         return web.json_response({"ok": True, "takes": manager.takes.list()})

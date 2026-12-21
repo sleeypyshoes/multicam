@@ -86,3 +86,64 @@ send `{type: "multicam-pad", action: "mark"}` to press multicam's Mark button.
   The first row is `start` and the last `end`.
 
 Takes are kept in a `takes` folder next to multicam's config (the newest 200).
+
+## Live switching
+
+For a pre-recorded show cut as it is recorded. Nothing is mixed: a cut only notes the time and
+the camera, so the edit can be cut from the cameras' own full-quality files to the same choices.
+
+The Live button in the top bar turns it on for every viewer (phones and the PiPrompter's frame
+see the same live camera). The live camera is shown large with a red border and a LIVE badge;
+the others are thumbnails. To cut: tap a thumbnail, or LB / RB on a controller (the camera
+before or after the live one). Tapping the live camera opens its settings. With **5 s
+countdown** on, a cut happens 5 seconds after it is asked for: the camera about to go live gets
+an amber border and the seconds left, and any tap or LB / RB during the countdown cancels it.
+
+### Messages
+
+Every cut, on `/ws`:
+
+```json
+{"type": "switch", "camera_id": "e5f6a7b8", "camera_name": "Close", "at": "...", "ts": 1798047230100,
+ "take_id": "20261221-173314", "countdown": false, "source": "page"}
+```
+
+`take_id` is null when nothing is recording (the cut is then not logged). `countdown` is true for
+a cut made at the end of a countdown, and `at` is then the moment of the cut, not of the press.
+`source` is `page`, `pad` (LB / RB) or whatever was sent to `/api/switch`.
+
+Inside the PiPrompter's frame, multicam's page also posts each cut to the parent window:
+
+```json
+{"type": "multicam-switch", "camera_id": "e5f6a7b8", "camera_name": "Close", "at": "...",
+ "ts": 1798047230100, "countdown": false}
+```
+
+(The same cut arrives on `/ws` too: use one or the other, not both.)
+
+The switcher's state, on `/ws` whenever it changes and as `switcher` in the snapshot:
+
+```json
+{"type": "switcher", "switcher": {"on": true, "camera_id": "a1b2c3d4", "camera_name": "Wide",
+  "countdown": true, "countdown_seconds": 5.0,
+  "pending": {"camera_id": "e5f6a7b8", "camera_name": "Close", "cut_at": "...", "cut_ts": 1798047235100,
+              "remaining_ms": 4980}}}
+```
+
+`pending` is null unless a countdown is running. While `on` is true, LB and RB are multicam's
+cut buttons, so the prompter should pass them on as it does today.
+
+### HTTP
+
+- `GET /api/switcher`: the state above.
+- `POST /api/switcher` `{"on": true, "countdown": false}` (either or both).
+- `POST /api/switch` `{"camera_id": "e5f6a7b8"}` or `{"step": 1}` / `{"step": -1}`, optionally
+  `"countdown": false` to skip the countdown for this one cut, and `"source"`. Answers
+  `{"ok": true, "result": "cut" | "counting" | "cancelled" | "already", "switcher": {...}}`.
+  During a countdown any `/api/switch` cancels it. An error (400) when switching is off.
+
+In the take's log the first `switch` entry has `source: "start"`: the camera that was live as the
+take started (or `"on"` when switching was turned on during a take).
+
+The switch log (Live > Switch log) lists every take with its cuts and marks, and downloads each
+as CSV or JSON.

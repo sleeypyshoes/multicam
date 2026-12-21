@@ -13,7 +13,7 @@
 (() => {
   "use strict";
   const PICK = 'button, a[href], select, input:not([type="hidden"]), textarea, .tile';
-  const LAYERS = ["#quick", "#copySheet", "#toolSheet", "#picker", "#manager", "#focus"];
+  const LAYERS = ["#quick", "#copySheet", "#logSheet", "#toolSheet", "#picker", "#manager", "#focus"];
   const inFrame = window.parent !== window;
   let cur = null;
 
@@ -103,7 +103,9 @@
     }
     if (action === "b") { back(); settle(scope); }
     if (action === "lb" || action === "rb") {
+      // In one camera's view: the next camera. With live switching on, on the grid: cut (see app.js)
       if (typeof state !== "undefined" && state.focusId && typeof stepFocus === "function") stepFocus(action === "rb" ? 1 : -1);
+      else if (scope === document.body && typeof liveStep === "function") liveStep(action === "rb" ? 1 : -1);
     }
   }
   function back() {

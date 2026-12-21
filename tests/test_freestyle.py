@@ -117,3 +117,70 @@ async def test_a_mark_with_nothing_recording_is_sent_but_not_logged():
     mgr.add_listener(events.append)
     msg = mgr.mark()
     assert msg["take_id"] is None and events[-1] is msg
+
+
+async def test_live_switching_cuts_logs_and_tells_every_viewer(aiohttp_client, tmp_path):
+    mgr = await started(3, tmp_path)
+    client = await aiohttp_client(make_app(mgr))
+    await until(lambda: all(c.state.connected for c in mgr.cameras), "cameras")
+    r = await client.post("/api/switch", json={"camera_id": "s1"})
+    assert r.status == 400 and "off" in (await r.json())["error"]
+
+    async with client.ws_connect("/ws") as phone, client.ws_connect("/ws") as prompter:
+        snap = await next_of(phone, "snapshot")
+        assert snap["switcher"]["on"] is False and snap["switcher"]["camera_id"] == "s0"
+        await next_of(prompter, "snapshot")
+        await client.post("/api/switcher", json={"on": True})
+        assert (await next_of(phone, "switcher"))["switcher"]["on"] is True
+
+        await client.post("/api/record_all", json={"on": True})
+        take = (await next_of(prompter, "take"))["take"]
+        r = await (await client.post("/api/switch", json={"camera_id": "s2"})).json()
+        assert r["result"] == "cut" and r["switcher"]["camera_id"] == "s2"
+        ev = await next_of(prompter, "switch")
+        assert (ev["camera_id"], ev["camera_name"], ev["take_id"], ev["countdown"]) == ("s2", "Cam C", take["id"], False)
+        assert (await next_of(phone, "switcher"))["switcher"]["camera_id"] == "s2"   # phones follow
+
+        r = await (await client.post("/api/switch", json={"step": 1, "source": "pad"})).json()
+        assert r["switcher"]["camera_name"] == "Cam A"   # past the last camera comes round to the first
+        assert (await (await client.post("/api/switch", json={"camera_id": "s0"})).json())["result"] == "already"
+        r = await client.post("/api/switch", json={"camera_id": "gone"})
+        assert r.status == 400
+        await client.post("/api/record_all", json={"on": False})
+
+    saved = mgr.takes.load(take["id"])
+    switches = [(e["camera_id"], e["source"]) for e in saved["events"] if e["kind"] == "switch"]
+    assert switches == [("s0", "start"), ("s2", "page"), ("s0", "pad")]
+    csv_rows = (await (await client.get(f"/api/takes/{take['id']}.csv")).text()).splitlines()
+    assert sum(r.startswith("switch,") for r in csv_rows) == 3 and ",Cam C," in csv_rows[3]
+    assert '"camera_id": "s0"' in (tmp_path / "config.json").read_text()   # the live camera is kept
+
+
+async def test_the_countdown_cuts_later_and_asking_again_cancels_it(aiohttp_client):
+    mgr = await started(2)
+    mgr.switcher.countdown_seconds = 0.3
+    client = await aiohttp_client(make_app(mgr))
+    await client.post("/api/switcher", json={"on": True, "countdown": True})
+    events = []
+    mgr.add_listener(events.append)
+
+    r = await (await client.post("/api/switch", json={"camera_id": "s1"})).json()
+    assert r["result"] == "counting" and r["switcher"]["camera_id"] == "s0"
+    assert r["switcher"]["pending"]["camera_name"] == "Cam B" and 0 < r["switcher"]["pending"]["remaining_ms"] <= 300
+    r = await (await client.post("/api/switch", json={"step": 1})).json()
+    assert r["result"] == "cancelled" and r["switcher"]["pending"] is None
+    await asyncio.sleep(0.45)
+    assert mgr.switcher.live().id == "s0" and not any(e["type"] == "switch" for e in events)
+
+    await client.post("/api/switch", json={"camera_id": "s1"})
+    await until(lambda: any(e["type"] == "switch" for e in events), "the cut")
+    ev = next(e for e in events if e["type"] == "switch")
+    assert ev["camera_id"] == "s1" and ev["countdown"] is True and ev["take_id"] is None
+    assert mgr.switcher.to_dict()["pending"] is None
+
+    # One cut can skip the countdown; turning switching off drops a countdown in progress
+    r = await (await client.post("/api/switch", json={"camera_id": "s0", "countdown": False})).json()
+    assert r["result"] == "cut"
+    await client.post("/api/switch", json={"camera_id": "s1"})
+    await client.post("/api/switcher", json={"on": False})
+    assert mgr.switcher.pending is None

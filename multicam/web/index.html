@@ -28,6 +28,7 @@
   <symbol id="i-card" viewBox="0 0 24 24"><path d="M8 3h8l3 3v14a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V6a3 3 0 0 1 3-3z"/><path d="M9 3v4M12 3v4M15 3v4"/></symbol>
   <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
   <symbol id="i-flag" viewBox="0 0 24 24"><path d="M5 21V4M5 4h11l-2 4 2 4H5"/></symbol>
+  <symbol id="i-live" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M6.3 6.3a8 8 0 0 0 0 11.4M17.7 6.3a8 8 0 0 1 0 11.4"/></symbol>
   <symbol id="i-full-exit" viewBox="0 0 24 24"><path d="M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5"/></symbol>
 </svg>
 <div id="app">
@@ -40,12 +41,24 @@
     <div class="top-actions">
       <button class="btn quiet square full-btn hidden" id="fullBtn" aria-label="Full screen" title="Full screen"><svg class="icon"><use href="#i-full"/></svg></button>
       <button class="btn quiet" id="layoutBtn" title="Change layout"><svg class="icon"><use href="#i-grid"/></svg><span id="layoutLabel">Auto</span></button>
+      <button class="btn quiet live-btn" id="liveBtn" title="Live switching: pick the live camera as you record" aria-pressed="false"><svg class="icon"><use href="#i-live"/></svg><span class="word">Live</span></button>
       <button class="btn quiet" id="toolsBtn" title="Monitoring tools"><svg class="icon"><use href="#i-tools"/></svg><span class="word">Tools</span></button>
       <button class="btn quiet" id="camerasBtn" title="Manage cameras"><svg class="icon"><use href="#i-camera"/></svg><span class="word">Cameras</span></button>
       <button class="btn mark-btn hidden" id="markBtn" title="Mark: that went wrong"><svg class="icon"><use href="#i-flag"/></svg><span class="word">Mark</span></button>
       <button class="btn rec-all" id="recAllBtn"><span class="dot"></span><span id="recAllLabel">Record all</span></button>
     </div>
   </header>
+
+  <!-- Live switching: which camera is live, the countdown, the log -->
+  <div id="liveBar" class="live-bar hidden">
+    <span class="tally-now"><span class="tally-dot"></span>LIVE <b id="liveCam"></b></span>
+    <button class="btn cut-pending hidden" id="livePending"></button>
+    <span class="live-hint" id="liveHint">Tap a camera to cut to it</span>
+    <span class="live-actions">
+      <button class="btn quiet toggle" id="countdownBtn" aria-pressed="false" title="Cut 5 seconds after you ask, so the presenter can turn in time">5 s countdown</button>
+      <button class="btn quiet" id="logBtn">Switch log</button>
+    </span>
+  </div>
 
   <!-- Grid of live views -->
   <main id="grid" class="grid"></main>
@@ -58,6 +71,7 @@
       <div class="legend hidden" id="legend"></div>
       <div class="frozen hidden"></div>
       <div class="focus-badges">
+        <span class="badge tally hidden" id="focusLive">LIVE</span>
         <span class="badge rec hidden" id="focusRec"><span class="dot"></span><span class="timer">00:00</span></span>
         <span class="badge hidden" id="focusFormat"></span>
       </div>
@@ -106,6 +120,14 @@
         <div class="tool-rows monitor-rows" id="toolRows"></div>
       </div>
       <input type="file" id="lutFile" accept=".cube" class="hidden">
+    </div>
+  </div>
+
+  <!-- The switch log: each recording's cuts and marks, to download for the edit -->
+  <div id="logSheet" class="sheet-backdrop hidden">
+    <div class="sheet">
+      <div class="sheet-head"><span>Switch log</span><button class="btn quiet" id="logClose">Done</button></div>
+      <div class="sheet-body"><div class="tool-rows" id="logRows"></div></div>
     </div>
   </div>
 

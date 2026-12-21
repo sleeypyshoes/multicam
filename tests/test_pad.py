@@ -25,3 +25,20 @@ def test_b_closes_the_top_layer_as_escape_does():
 
 def test_a_controller_on_this_machine_only_when_multicam_is_the_whole_page():
     assert "if (inFrame || !navigator.getGamepads) return;" in PAD
+
+
+def test_x_marks_only_when_multicam_is_the_whole_page():
+    # Inside the PiPrompter, X while recording is the prompter's own mark; it may send "mark" instead
+    assert 'if (action === "mark" || (action === "x" && !inFrame && rolling())) {' in PAD
+    assert '2: "x"' in PAD
+
+
+def test_lb_and_rb_cut_when_live_switching_is_on():
+    assert 'else if (scope === document.body && typeof liveStep === "function") liveStep(action === "rb" ? 1 : -1);' in PAD
+    assert '"#logSheet"' in PAD
+
+
+def test_buttons_the_prompter_keeps_are_not_used():
+    # View, Menu and both stick presses belong to the PiPrompter (HANDOVER-multicam-freestyle.md)
+    for action in ('"menu"', '"ls"', '"rs"', '"view"'):
+        assert action not in PAD

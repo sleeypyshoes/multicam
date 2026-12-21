@@ -111,7 +111,8 @@ def summary(take: dict[str, Any], recording: bool = False) -> dict[str, Any]:
     events = take.get("events", [])
     return {"id": take.get("id"), "started": take.get("started"), "ended": take.get("ended"),
             "recording": recording,
-            "switches": sum(e.get("kind") == "switch" for e in events),
+            # cuts: not the entry saying which camera was live as the take (or switching) started
+            "switches": sum(e.get("kind") == "switch" and e.get("source") not in ("start", "on") for e in events),
             "marks": sum(e.get("kind") == "mark" for e in events)}
 
 
