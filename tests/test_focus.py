@@ -138,6 +138,18 @@ async def test_a7iv_spot_when_touch_is_off(a7iv):
     assert extra(a7iv, "focus_area")["value"] == "Wide" and a7iv.state.touch["reset"] is None
 
 
+async def test_a7iv_recording_is_what_the_camera_says(a7iv, monkeypatch):
+    await a7iv.set_recording(True)
+    assert a7iv.state.recording
+    await a7iv.set_recording(False)
+    assert not a7iv.state.recording
+    monkeypatch.setattr("multicam.cameras.sony_crsdk.CONFIRM_WAIT", 0.3)
+    await a7iv._send({"cmd": "stick", "prop": "recording"})
+    with pytest.raises(CameraError, match="didn't start"):
+        await a7iv.set_recording(True)
+    assert not a7iv.state.recording
+
+
 async def test_a7iv_kelvin(a7iv):
     await a7iv.set_setting(KELVIN_KEY, "4320")
     assert a7iv.state.settings["white_balance"] == "Kelvin" and extra(a7iv, KELVIN_KEY)["value"] == "4300"

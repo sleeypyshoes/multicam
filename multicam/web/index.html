@@ -78,7 +78,10 @@
         <div class="panel-title"><b id="focusName"></b><span id="focusMeta"></span></div>
         <button class="btn quiet square full-btn hidden" id="focusFullBtn" aria-label="Full screen" title="Full screen"><svg class="icon"><use href="#i-full"/></svg></button>
       </div>
-      <button class="btn big rec" id="focusRecBtn"><span class="dot"></span><span class="label">Record</span></button>
+      <div class="panel-actions">
+        <button class="btn big rec" id="focusRecBtn"><span class="dot"></span><span class="label">Record</span></button>
+        <button class="btn big" id="largeBtn">Large picture</button>
+      </div>
       <div class="tabs" id="tabs">
         <button data-tab="exposure">Exposure</button>
         <button data-tab="recording">Recording</button>
@@ -168,7 +171,7 @@
       <button class="btn quiet square" id="quickClose" aria-label="Close" title="Close"><svg class="icon"><use href="#i-close"/></svg></button>
     </div>
     <div class="qp-body">
-      <div class="qp-options" id="quickOptions"></div>
+      <div class="qp-sections" id="quickOptions"></div>
       <div class="qp-kelvin hidden" id="quickKelvin"></div>
     </div>
     <div class="qp-status" id="quickStatus" role="status" aria-live="polite"></div>

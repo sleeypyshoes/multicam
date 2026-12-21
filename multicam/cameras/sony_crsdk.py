@@ -626,5 +626,15 @@ class SonyCrSdkCamera(Camera):
 
     async def set_recording(self, recording: bool) -> None:
         await self._send({"cmd": "record", "on": recording})
+        # The camera only says it took the command: wait until it says it's recording (or has stopped)
+        known = _val(self._props, "recording") is not None
+        end = asyncio.get_running_loop().time() + CONFIRM_WAIT
+        while known and (_val(self._props, "recording") == 1) != recording:
+            self._props_changed.clear()
+            try:
+                await asyncio.wait_for(self._props_changed.wait(), max(0.0, end - asyncio.get_running_loop().time()))
+            except asyncio.TimeoutError:
+                raise CameraError("The camera didn't start recording. Check its card and its mode" if recording
+                                  else "The camera didn't stop recording. Stop it on the camera") from None
         self.state.recording = recording
         self.notify()

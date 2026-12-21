@@ -139,7 +139,8 @@ def main():
             send_props()
             send_boxes()
         elif cmd == "record":
-            props["recording"] = 1 if c.get("on") else 0
+            if "recording" not in stuck:
+                props["recording"] = 1 if c.get("on") else 0
             send_json({"req": req, "ok": True})
             send_props()
         elif cmd == "quit":

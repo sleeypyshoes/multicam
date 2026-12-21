@@ -122,7 +122,7 @@ badge; on the right (below it on a phone) is the switcher: every camera in a fix
 its number, the countdown length, the last few cuts and **Back to grid**. To cut: tap a camera
 in the switcher, press its number key (1 to 4), or with a controller move the highlight onto it
 (d-pad, or LB / RB for the camera before or after) and press A. The highlight stays on that
-camera after the cut. Tapping the live picture opens its settings.
+camera after the cut. Tapping the live picture focuses there, on cameras that can; its ⋯ button opens its settings.
 
 With a countdown set (Off, 2, 3, 5, 10 s, or any length from 0.5 to 60 s, kept between runs),
 a cut happens that long after it is asked for: the camera about to go live gets an amber border
@@ -213,7 +213,7 @@ uses:
 
 | Button | Multicam |
 |---|---|
-| A | press the highlighted button |
+| A | press the highlighted button. On a camera's picture: focus in the middle, and again to let go (⋯ in the strip under it opens its settings) |
 | B | close the top layer (as Escape) |
 | D-pad, left stick | move the highlight |
 | Right stick up/down | scroll |

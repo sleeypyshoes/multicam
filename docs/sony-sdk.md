@@ -34,7 +34,7 @@ https://support.d-imaging.sony.co.jp/app/sdk/en/index.html
 
 **Status (SDK v2.02.00):** works on Windows 11 with a real A7 IV over Wi-Fi (December 2026):
 1024 x 576 live view at just under 30 fps, 70 or so settings, touch to focus and tracking, battery and card
-time. Recording hasn't been tried from the app yet. Not yet built on Linux or a Pi. The Python side is
+time, and starting and stopping a recording. Not yet built on Linux or a Pi. The Python side is
 also tested against a fake helper (`tools/fake_crsdk_bridge.py`) that speaks the same protocol.
 
 ## Camera setup (A7 IV)
@@ -53,11 +53,11 @@ If the aperture can be read but not changed, turn the lens's aperture ring to **
 
 ## Touch to focus
 
-In the single-camera view, tap the picture. In the grid, press and hold it (a tap still opens the camera).
-What a tap does is the camera's own setting, *Focus › Touching the picture*:
+Tap the picture, in the grid or in the large view (⋯ opens the camera's settings).
+What a tap does is the camera's own setting, *When you tap*, in the focus button's panel and the Focus tab:
 
 - **Touch tracking**: follows what you tap until you press *Cancel touch focus*.
-- **Off**: moves the focus area to where you tap (switching to Spot M first if needed). *Back to ...* undoes it.
+- **Move focus spot** ("Off" on the camera): moves the focus area to where you tap (switching to Spot M first if needed). *Back to ...* undoes it.
 
 Neither works in manual focus. The frames on the picture are the camera's own (*Monitoring tools › Focus boxes*);
 green is in focus.

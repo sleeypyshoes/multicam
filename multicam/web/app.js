@@ -133,6 +133,7 @@ const state = {
   previewPresets: [],
   maxCameras: 4,
   focusId: null,
+  drawer: false,      // its settings are open beside the grid, not with the large picture
   drivers: [],
   recStart: {},   // camId -> ms timestamp when recording started (for timers)
   editingId: null,
@@ -366,7 +367,7 @@ function syncPlayers() {
     const cam = state.cameras.find((c) => c.id === id);
     if (!cam || !hasPicture(cam)) players.get(id).destroy();
   }
-  const shown = state.focusId ? [focusCam()] : liveOn() ? liveOrder() : state.cameras.slice(0, gridCount());
+  const shown = largeView() ? [focusCam()] : liveOn() ? liveOrder() : state.cameras.slice(0, gridCount());
   playOnly(shown.filter((c) => c && hasPicture(c)).map((c) => c.id));
   for (const tile of document.querySelectorAll(".tile[data-id]")) {
     const cam = state.cameras.find((c) => c.id === tile.dataset.id);
@@ -400,14 +401,14 @@ function markAllFrozen() {
   if ($("#focusFps")) $("#focusFps").textContent = fpsText();
   for (const cam of state.cameras) {
     const tile = document.querySelector(`.tile[data-id="${cam.id}"] .pic`);
-    if (tile && !state.focusId) markFrozen(tile, cam);
-    if (state.focusId === cam.id) markFrozen($(".focus-view"), cam);
+    if (tile && !largeView()) markFrozen(tile, cam);
+    if (largeView() && state.focusId === cam.id) markFrozen($(".focus-view"), cam);
   }
 }
 
 function buildTile(cam) {
-  const tile = el("div", { class: "tile", "data-id": cam.id, onclick: () => tileTap(cam.id) },
-    holdToFocus(el("div", { class: "pic" },
+  const tile = el("div", { class: "tile", "data-id": cam.id, onclick: (e) => tileTap(e, cam.id) },
+    el("div", { class: "pic", oncontextmenu: (e) => e.preventDefault() },
       el("canvas"),
       el("div", { class: "offline" }),
       el("div", { class: "frozen hidden" }),
@@ -419,7 +420,9 @@ function buildTile(cam) {
         el("span", { class: "badge rec hidden" }, el("span", { class: "dot" }), el("span", { class: "timer" }, "00:00")),
         el("span", { class: "badge power hidden" }, "Low power"),
         el("span", { class: "badge card hidden" }, icon("card"), el("span", { class: "card-text" })),
-        el("span", { class: "badge batt hidden" }))), cam.id),
+        el("span", { class: "badge batt hidden" })),
+      el("button", { class: "btn focus-reset hidden", tabindex: "-1",
+        onclick: (e) => { e.stopPropagation(); applySetting(cam.id, "focus_reset", "1"); } })),
     el("div", { class: "bottom" }));
   fillTile(tile, cam);
   return tile;
@@ -436,6 +439,8 @@ function fillTile(tile, cam) {
   off.classList.toggle("hidden", hasPicture(cam));
   fill(off, [cam.name, text], () => [el("b", {}, cam.name), el("span", {}, text)]);
   markFrozen(tile.querySelector(".pic"), cam);
+  fillTouch(tile.querySelector(".pic canvas"), tile.querySelector(".focus-reset"), cam);
+  tile.classList.toggle("editing", !!state.drawer && state.focusId === cam.id);
   const batt = tile.querySelector(".badge.batt");
   const battText = s.connected ? batteryShort(s) : "";
   batt.classList.toggle("hidden", !battText);
@@ -463,7 +468,7 @@ function fillTile(tile, cam) {
 function updateCamera(cam) {
   const tile = document.querySelector(`.tile[data-id="${cam.id}"]`);
   if (tile) fillTile(tile, cam);
-  else if (!state.focusId) renderGrid();
+  else if (!largeView()) renderGrid();
   if (state.quick?.camId === cam.id) renderQuick();
   syncPlayers();
   if (state.focusId === cam.id) renderFocus();
@@ -515,20 +520,44 @@ function tickTimers() {
 // ---------------------------------------------------------------- focus view
 function focusCam() { return state.cameras.find((c) => c.id === state.focusId); }
 
-function openFocus(id) {
+// ⋯ opens a camera's settings beside the pictures, which stay where they are (a "drawer", on the side away
+// from that camera). "Large picture", and small or upright screens, give the camera the whole window.
+const largeView = () => !!state.focusId && !state.drawer;
+const roomForDrawer = () => innerWidth >= 900 && innerWidth > innerHeight;
+
+function openFocus(id, large = false) {
+  if (!large && state.drawer && state.focusId === id) return closeFocus();   // ⋯ again
   closeQuick();
   state.focusId = id;
+  state.drawer = !large && roomForDrawer();
   closePicker();
+  placeDrawer();
   $("#focus").classList.remove("hidden");
   renderFocus();
+  refreshTiles();
+}
+
+function placeDrawer() {
+  const box = $("#focus"), tile = document.querySelector(`.tile[data-id="${state.focusId}"]`)?.getBoundingClientRect();
+  box.classList.toggle("drawer", state.drawer);
+  box.classList.toggle("at-left", state.drawer && !!tile && tile.left + tile.width / 2 > innerWidth * 0.55);
+}
+
+function refreshTiles() {
+  for (const tile of document.querySelectorAll(".tile[data-id]")) {
+    const cam = state.cameras.find((c) => c.id === tile.dataset.id);
+    if (cam) fillTile(tile, cam);
+  }
 }
 
 function closeFocus() {
   state.focusId = null;
+  state.drawer = false;
   closePicker();
   detachView($("#focusImg"));
   $("#focus").classList.add("hidden");
   renderGrid();
+  refreshTiles();
 }
 
 function stepFocus(dir) {
@@ -537,14 +566,16 @@ function stepFocus(dir) {
   const next = state.cameras[(i + dir + state.cameras.length) % state.cameras.length];
   state.focusId = next.id;
   closePicker();
+  placeDrawer();
   renderFocus();
+  refreshTiles();
 }
 
 function renderFocus() {
   const cam = focusCam();
   if (!cam) return closeFocus();
   const s = cam.state;
-  if (hasPicture(cam)) attachView($("#focusImg"), cam.id, $("#histogram")); else detachView($("#focusImg"));
+  if (hasPicture(cam) && !state.drawer) attachView($("#focusImg"), cam.id, $("#histogram")); else detachView($("#focusImg"));
   syncPlayers();   // the other cameras' streams pause here, which saves CPU on the Pi
   markFrozen($(".focus-view"), cam);
   const [, text] = statusOf(cam);
@@ -584,12 +615,12 @@ function renderFocus() {
   renderSettings($("#exposureSettings"), cam, SETTING_ORDER);
   renderSettings($("#recordingSettings"), cam, recordingKeys);
   const extra = s.extra || [];
-  renderExtra($("#exposureExtra"), cam, extra.filter((e) => e.group === "Exposure"));
+  renderExtra($("#exposureExtra"), cam, inSections("Exposure", extra.filter((e) => e.group === "Exposure")));
   const groups = EXTRA_TABS.filter((g) => extra.some((e) => e.group === g));
   syncExtraTabs(groups);
   for (const g of groups) renderExtra(document.querySelector(`.tab[data-tab="x-${g}"] .settings`), cam,
-    [...(g === "Focus" ? touchItems(cam) : []), ...extra.filter((e) => e.group === g)]);
-  renderTouch(cam);
+    inSections(g, [...(g === "Focus" ? touchItems(cam) : []), ...extra.filter((e) => e.group === g)]));
+  fillTouch($("#focusImg"), $("#focusReset"), cam);
   const tabs = ["exposure", "monitor", ...(recordingKeys.length ? ["recording"] : []), ...groups.map((g) => `x-${g}`)];
   showTab(tabs.includes(state.tab) ? state.tab : "exposure", recordingKeys.length > 0);
   $("#copyBtn").classList.toggle("hidden", !multi);
@@ -619,18 +650,71 @@ function syncExtraTabs(groups) {
   }
 }
 
+// How each tab is laid out: [heading, settings], most used first. A camera shows the ones it has; any that
+// aren't listed come last. The first heading of a tab can be null.
+const SECTIONS = {
+  Exposure: [[null, ["exposure_comp", "metering", "exposure_mode", "ae_lock"]],
+    ["White balance", ["kelvin", "wb_lock", "wb_priority", "wb_shift_ab", "wb_shift_gm"]],
+    ["Auto exposure", ["iso_auto_min", "iso_auto_max", "auto_slow_shutter", "face_metering"]]],
+  Focus: [["Tap to focus", ["touch_info", "touch_function", "remote_touch_function", "focus_reset"]],
+    ["Focus", ["focus_mode", "focus_area", "autofocus", "af_hold", "tracking", "tracking_af_on"]],
+    ["Faces and subjects", ["subject_recognition", "recognition_target", "eye_select", "face_eye_af", "registered_face_priority"]],
+    ["How autofocus behaves", ["af_transition_speed", "af_subject_shift", "af_assist"]],
+    ["Manual focus", ["focus_nudge", "focus_position", "magnifier", "magnifier_move", "magnifier_time", "touch_function_mf"]],
+    ["On the camera's own screen", ["touch_operation", "face_frame_display", "focus_map"]],
+    ["Photos", ["af_tracking_sensitivity", "af_priority_s", "af_priority_c", "af_with_shutter", "pre_af", "af_illuminator",
+      "aperture_drive_af", "magnifier_initial", "magnifier_af"]]],
+  Image: [["Look", ["picture_profile", "creative_look", "dro", "soft_skin", "picture_effect"]],
+    ["Adjust the creative look", ["look_contrast", "look_highlights", "look_shadows", "look_fade", "look_saturation",
+      "look_sharpness", "look_clarity"]],
+    ["Lens corrections", ["lens_breathing", "lens_shading", "lens_chromatic", "lens_distortion"]],
+    ["What the camera's screen shows", ["gamma_assist", "gamma_assist_type", "liveview_effect"]]],
+  Movie: [["Recording", ["movie_format", "movie_frame_rate", "movie_setting", "movie_media"]],
+    ["Stabiliser and crop", ["steadyshot", "aps_c"]],
+    ["Sound", ["audio_recording", "wind_noise", "audio_level"]],
+    ["Cards and proxies", ["auto_switch_media", "proxy_recording", "proxy_format"]],
+    ["Slow and quick motion", ["sq_record_rate", "sq_frame_rate"]],
+    ["Time code", ["timecode_run", "timecode_make", "userbit_time"]]],
+  Other: [["Camera", ["priority_key", "liveview_quality", "overheating", "auto_power_off_temp", "usb_power", "zoom_setting",
+      "body_lock", "beeps"]],
+    ["HDMI", ["hdmi_info", "hdmi_resolution", "hdmi_rec_media", "hdmi_audio", "hdmi_timecode", "hdmi_control"]],
+    ["The camera's own screen", ["display_mode", "finder_monitor", "grid_lines", "grid_type", "screen_counter"]]],
+};
+
+function inSections(group, items) {
+  const plan = SECTIONS[group];
+  if (!plan) return items;
+  const left = new Map(items.map((e) => [e.key, e])), out = [];
+  const add = (heading, some) => {
+    if (some.length && heading) out.push({ key: `h:${heading}`, type: "heading", label: heading });
+    out.push(...some);
+  };
+  for (const [heading, keys] of plan) {
+    const some = keys.map((k) => left.get(k)).filter(Boolean);
+    for (const e of some) left.delete(e.key);
+    add(heading, some);
+  }
+  add(out.length ? "More" : null, [...left.values()]);
+  return out;
+}
+
 function renderExtra(box, cam, items) {
   const s = cam.state;
   const rows = items.map((e) => ({ ...e, asked: state.pending[`${cam.id}/${e.key}`] }));
   fill(box, [cam.id, s.connected, rows], () => rows.map((e) => {
+    if (e.type === "heading") return el("h4", {}, e.label);
     const value = String(e.asked ?? e.value ?? "—");
     const off = !s.connected || e.readonly ? { disabled: "" } : {};
     const cls = "setting" + (e.asked !== undefined ? " pending" : "");
     const head = el("small", {}, e.label);
     const hint = e.hint ? el("em", { class: "hint" }, e.hint) : null;
+    if (e.type === "button" && e.options.length === 1) {   // one button: the same size as a setting
+      return el("button", { class: cls + " one", onclick: () => applySetting(cam.id, e.key, e.options[0]), ...off },
+        head, el("span", { class: "long" }, e.options[0]), hint);
+    }
     if (e.type === "button") {
       return el("div", { class: "setting wide action" }, head, hint,
-        el("div", { class: "action-row" }, (e.options.length ? e.options : ["Go"]).map((o) =>
+        el("div", { class: "action-row", style: `--n:${e.options.length > 4 ? 3 : e.options.length || 1}` }, (e.options.length ? e.options : ["Go"]).map((o) =>
           el("button", { class: "btn", onclick: () => applySetting(cam.id, e.key, o), ...off }, o))));
     }
     if (e.type === "range") {
@@ -677,9 +761,7 @@ function renderSettings(box, cam, keys) {
 }
 
 // ---------------------------------------------------------------- touch to focus
-// Tap the picture in the single-camera view, or press and hold it in the grid (where a tap opens or
-// picks the camera). Cameras without it (cam.state.touch is null) ignore both.
-const HOLD_MS = 500, HOLD_MOVE = 12;
+// Tap a picture, in the grid or in the large view, to focus there. cam.state.touch is null on cameras without it.
 
 async function focusAt(camId, canvas, clientX, clientY) {
   const cam = state.cameras.find((c) => c.id === camId), touch = cam?.state.touch;
@@ -694,44 +776,43 @@ async function focusAt(camId, canvas, clientX, clientY) {
   if (last && last.x === x && last.y === y) markTap(camId, x, y, result.ok ? "ok" : "error");
 }
 
-function holdToFocus(pic, camId) {
-  let timer = null, from = null, held = false;
-  const stop = () => { clearTimeout(timer); timer = null; };
-  pic.addEventListener("pointerdown", (e) => {
-    held = false;
-    stop();
-    if (e.button !== 0 || !e.isPrimary) return;
-    from = [e.clientX, e.clientY];
-    timer = setTimeout(() => {
-      timer = null;
-      if (!state.cameras.find((c) => c.id === camId)?.state.touch) return;
-      held = true;
-      focusAt(camId, pic.querySelector("canvas"), ...from);
-    }, HOLD_MS);
-  });
-  pic.addEventListener("pointermove", (e) => {
-    if (timer && Math.hypot(e.clientX - from[0], e.clientY - from[1]) > HOLD_MOVE) stop();
-  });
-  for (const type of ["pointerup", "pointercancel", "pointerleave"]) pic.addEventListener(type, stop);
-  pic.addEventListener("click", (e) => { if (held) { held = false; e.stopPropagation(); } });   // not also a tap
-  pic.addEventListener("contextmenu", (e) => e.preventDefault());
-  return pic;
+// A tap on a camera's picture focuses there; ⋯ opens the camera. In live switching a tap also cancels a cut
+// that is counting down. A on a controller has no place on the picture: it uses the middle, or lets go again.
+const toldNoTouch = new Set();
+function tileTap(e, camId) {
+  const tile = e.currentTarget, pad = e.detail === 0;
+  if (!pad && !e.target.closest(".pic")) return;
+  if (liveOn() && (state.switcher.pending || camId !== state.switcher.camera_id)) return cutTo({ camera_id: camId });
+  const cam = state.cameras.find((c) => c.id === camId);
+  if (!cam?.state.connected) return;
+  if (!cam.state.touch) {
+    if (!toldNoTouch.has(camId)) toast(`${cam.name}: tap to focus isn't available on this camera. ⋯ opens its settings`);
+    toldNoTouch.add(camId);
+    return;
+  }
+  const canvas = tile.querySelector(".pic canvas");
+  if (!pad) return focusAt(camId, canvas, e.clientX, e.clientY);
+  if (cam.state.touch.reset) return applySetting(camId, "focus_reset", "1");
+  const r = canvas.getBoundingClientRect();
+  focusAt(camId, canvas, r.left + r.width / 2, r.top + r.height / 2);
 }
 
 // The top of the Focus tab: whether a tap works now, and the way back
 function touchItems(cam) {
   const t = cam.state.touch;
   if (!t) return [];
-  const items = [{ key: "touch_info", label: "Touch to focus", type: "text", options: [],
-    value: t.available ? (t.how === "tracking" ? "Tap the picture to track" : "Tap the picture") : "Not now",
-    hint: t.available ? null : t.reason }];
-  if (t.reset) items.push({ key: "focus_reset", label: "Focus point", type: "button", options: [t.reset] });
+  const items = [];
+  if (!t.available || !extraOf(cam, "touch_function")) items.push({ key: "touch_info", label: "Tap to focus", type: "text",
+    options: [], value: t.available ? "Tap the picture" : "Not now", hint: t.available ? null : t.reason });
+  // always there, so nothing moves when you tap
+  items.push({ key: "focus_reset", label: "Let go", type: "button", options: [t.reset || "Nothing to cancel"], readonly: !t.reset });
   return items;
 }
 
-function renderTouch(cam) {
-  const t = cam.state.connected ? cam.state.touch : null, btn = $("#focusReset");
-  $("#focusImg").classList.toggle("can-focus", !!t?.available);
+// The crosshair over a picture that can be tapped, and the button that lets go again
+function fillTouch(canvas, btn, cam) {
+  const t = cam.state.connected ? cam.state.touch : null;
+  canvas.classList.toggle("can-focus", !!t?.available);
   btn.classList.toggle("hidden", !t?.reset);
   btn.disabled = state.pending[`${cam.id}/focus_reset`] !== undefined;
   setText(btn, t?.reset || "");
@@ -852,7 +933,8 @@ function renderLive() {
   btn.setAttribute("aria-pressed", on ? "true" : "false");
   btn.disabled = !state.cameras.length;
   renderPending();
-  if (state.focusId) renderFocus(); else renderGrid();
+  if (!largeView()) renderGrid();
+  if (state.focusId) renderFocus();
 }
 
 // The countdown, in the switcher and on the camera that is about to go live
@@ -873,13 +955,6 @@ async function cutTo(body) {
 }
 // LB / RB on a controller: the camera before or after the live one
 function liveStep(dir) { if (liveOn()) cutTo({ step: dir, source: "pad" }); }
-
-function tileTap(camId) {
-  if (!liveOn()) return openFocus(camId);
-  // Any tap while a cut counts down cancels it; the live camera's picture opens its settings
-  if (state.switcher.pending || camId !== state.switcher.camera_id) cutTo({ camera_id: camId });
-  else openFocus(camId);
-}
 
 async function toggleLive() {
   try { setSwitcher((await api("POST", "/api/switcher", { on: !state.switcher.on })).switcher); renderLive(); }
@@ -1308,9 +1383,9 @@ function fillStrip(bottom, cam) {
   const focus = s.connected ? quickItem(cam, "focus_mode") : null;
   if (focus) Object.assign(focus, { shown: state.pending[`${cam.id}/focus_mode`] ?? focus.value,
     pending: state.pending[`${cam.id}/focus_mode`] !== undefined, lock: quickLock(cam, focus) });
-  const area = s.connected ? quickItem(cam, "focus_area") : null;
-  if (area) Object.assign(area, { shown: state.pending[`${cam.id}/focus_area`] ?? area.value,
-    pending: state.pending[`${cam.id}/focus_area`] !== undefined, lock: quickLock(cam, area) });
+  const area = focus && quickItem(cam, "focus_area");
+  if (area) area.shown = state.pending[`${cam.id}/focus_area`] ?? area.value;
+  if (focus && focusSections(cam).length) focus.lock = null;   // something in the focus panel can be changed
   const af = s.connected ? extraOf(cam, "autofocus") : null;
   const afBusy = state.pending[`${cam.id}/autofocus`] !== undefined;
   const afLock = af && (af.readonly ? "The camera won't autofocus right now"
@@ -1318,7 +1393,7 @@ function fillStrip(bottom, cam) {
   const armed = state.recArm?.camId === cam.id && state.recArm.until > now;
   const open = state.quick?.camId === cam.id ? state.quick.key : null;
   const shows = [items.map((i) => [i.key, i.shown, i.pending, i.lock]), focus && [focus.shown, focus.pending, focus.lock],
-    area && [area.shown, area.pending, area.lock],
+    area && area.shown,
     af && [afBusy, afLock], s.connected, s.recording, armed, open, state.recBusy[cam.id]];
   fill(bottom, shows, () => {
     const readouts = items.map((it) => {
@@ -1332,15 +1407,11 @@ function fillStrip(bottom, cam) {
     });
     const actions = [];
     if (focus) actions.push(el("button", { class: "chip q focus_mode" + (focus.pending ? " pending" : "") + (open === "focus_mode" ? " open" : ""),
-      "data-key": "focus_mode", title: focus.lock || `Focus mode: ${focus.shown}. Tap to change`,
-      "aria-label": `Focus mode ${focus.shown}`, "aria-haspopup": "dialog", ...(focus.lock ? { "aria-disabled": "true" } : {}),
+      "data-key": "focus_mode", title: focus.lock || `Focus: ${focus.shown}${area ? `, ${area.shown}` : ""}. Tap to change`,
+      "aria-label": `Focus ${focus.shown}${area ? `, ${area.shown}` : ""}`, "aria-haspopup": "dialog", ...(focus.lock ? { "aria-disabled": "true" } : {}),
       onclick: (e) => { e.stopPropagation(); if (!focus.lock) openQuick(cam.id, "focus_mode", e.currentTarget); } },
-    focusShort(focus.shown)));
-    if (area) actions.push(el("button", { class: "chip q focus_area" + (area.pending ? " pending" : "") + (open === "focus_area" ? " open" : ""),
-      "data-key": "focus_area", title: area.lock || `Focus area: ${area.shown}. Tap to change`,
-      "aria-label": `Focus area ${area.shown}`, "aria-haspopup": "dialog", ...(area.lock ? { "aria-disabled": "true" } : {}),
-      onclick: (e) => { e.stopPropagation(); if (!area.lock) openQuick(cam.id, "focus_area", e.currentTarget); } },
-    areaShort(area.shown)));
+    el("span", {}, focusShort(focus.shown)),
+    area && !isManualFocus(focus.shown) ? el("span", { class: "area" }, areaShort(area.shown)) : null));
     if (af) actions.push(el("button", { class: "chip af" + (afBusy ? " pending" : ""), "data-key": "autofocus",
       title: afLock || "Focus now (one-shot autofocus)", "aria-label": "Autofocus now", ...(afLock ? { "aria-disabled": "true" } : {}),
       onclick: (e) => { e.stopPropagation(); if (!afLock && !afBusy) quickAutofocus(cam); } }, afBusy ? "AF…" : "AF"));
@@ -1383,6 +1454,17 @@ function quickRecord(camId) {
   refreshCam(camId);
   toggleRecord(cam).finally(() => { delete state.recBusy[camId]; refreshCam(camId); });
 }
+
+// The focus button on the strip opens one panel with what you change while filming, not only the mode.
+function focusSections(cam) {
+  return ["focus_mode", "touch_function", "focus_area", "tracking", "subject_recognition", "recognition_target"]
+    .map((k) => quickItem(cam, k)).filter((it) => it && it.options.length > 1 && !quickLock(cam, it));
+}
+const quickSections = (cam, key) => {
+  if (key === "focus_mode") return focusSections(cam);
+  const item = quickItem(cam, key);
+  return item && !quickLock(cam, item) ? [item] : [];
+};
 
 // ---------------------------------------------------------------- quick picker
 // A small popover over the picture, anchored to the value tapped (a sheet from the bottom on a phone).
@@ -1434,30 +1516,35 @@ function renderQuick() {
   const q = state.quick;
   if (!q) return;
   const cam = state.cameras.find((c) => c.id === q.camId);
-  const item = cam && quickItem(cam, q.key);
-  if (!cam || !item || quickLock(cam, item)) return closeQuick();
+  const sections = cam ? quickSections(cam, q.key) : [];
+  if (!sections.length) return closeQuick();
+  const item = sections[0], many = sections.length > 1;
   const pop = $("#quick");
-  const values = sortedOptions(q.key, item.options);
   const kelvin = q.key === "white_balance" ? extraOf(cam, KELVIN_KEY) : null;
-  const words = values.some((v) => String(v).length > 7);
-  const key = JSON.stringify([q.camId, q.key, values, !!kelvin, kelvin?.min, kelvin?.max]);
+  const key = JSON.stringify([q.camId, q.key, sections.map((it) => [it.key, it.options]), !!kelvin, kelvin?.min, kelvin?.max]);
   if (pop._built !== key) {
     pop._built = key;
-    setText($("#quickTitle"), item.label);
+    setText($("#quickTitle"), many ? "Focus" : item.label);
     setText($("#quickCam"), cam.name);
     const box = $("#quickOptions");
-    box.classList.toggle("words", words);
-    box.replaceChildren(...values.map((v) => el("button", { "data-value": v,
-      onclick: () => quickApply(q.camId, q.key, v) }, q.key === "exposure_comp" ? evText(v) : v)));
+    const at = box.parentElement.scrollTop, had = box.contains(document.activeElement) && document.activeElement.dataset;
+    box.replaceChildren(...sections.flatMap((it) => {
+      const values = sortedOptions(it.key, it.options);
+      return [many ? el("small", { class: "qp-name" }, it.label) : null,
+        el("div", { class: "qp-options" + (values.some((v) => String(v).length > 7) ? " words" : "") },
+          values.map((v) => el("button", { "data-key": it.key, "data-value": v,
+            onclick: () => quickApply(q.camId, it.key, v) }, it.key === "exposure_comp" ? evText(v) : v)))].filter(Boolean);
+    }));
+    box.parentElement.scrollTop = at;
+    if (had) quickButtons().find((b) => b.dataset.key === had.key && b.dataset.value === had.value)?.focus({ preventScroll: true });
     $("#quickKelvin").replaceChildren(...(kelvin ? kelvinEntry(cam, kelvin) : []));
   }
   $("#quickKelvin").classList.toggle("hidden", !kelvin || kelvin.readonly);
-  const current = q.asked ?? item.value;
-  for (const b of $("#quickOptions").children) {
-    const v = b.dataset.value;
-    b.classList.toggle("current", v === String(current));
-    b.classList.toggle("asking", q.asked !== null && v === q.asked);
-    b.setAttribute("aria-pressed", v === String(item.value) ? "true" : "false");
+  for (const b of quickButtons()) {
+    const it = sections.find((i) => i.key === b.dataset.key), v = b.dataset.value, asked = q.asked !== null && q.askedKey === it.key;
+    b.classList.toggle("current", v === String(asked ? q.asked : it.value));
+    b.classList.toggle("asking", asked && v === q.asked);
+    b.setAttribute("aria-pressed", v === String(it.value) ? "true" : "false");
   }
   if (kelvin) {
     const num = $("#quickKelvin input[type=number]"), range = $("#quickKelvin input[type=range]");
@@ -1468,7 +1555,7 @@ function renderQuick() {
     }
   }
   const status = $("#quickStatus");
-  const label = q.key === "kelvin" ? "Kelvin" : item.label;
+  const label = q.askedKey === KELVIN_KEY ? "Kelvin" : (sections.find((i) => i.key === q.askedKey) || item).label;
   const text = q.error ? q.error : q.asked !== null ? `Setting ${label.toLowerCase()} to ${q.key === "exposure_comp" ? evText(q.asked) : q.asked}…` : "";
   status.className = "qp-status" + (q.error ? " error" : q.asked !== null ? " busy" : "");
   status.setAttribute("role", q.error ? "alert" : "status");
@@ -1494,15 +1581,22 @@ function kelvinEntry(cam, e) {
     el("div", { class: "qp-kelvin-row" }, num, el("span", { class: "unit" }, "K"), range)];
 }
 
+const quickButtons = () => [...$("#quickOptions").querySelectorAll("button")];
+
 async function quickApply(camId, key, value) {
   const q = state.quick;
   if (!q || q.asked !== null) return;
   q.asked = value;
+  q.askedKey = key;
   q.error = null;
   renderQuick();
   const r = await applySetting(camId, key, value, true);
   if (state.quick !== q) return;   // closed meanwhile
-  if (r.ok) {
+  const cam = state.cameras.find((c) => c.id === camId);
+  if (r.ok && cam && quickSections(cam, q.key).length > 1) {   // a panel stays open for the next change
+    q.asked = null;
+    renderQuick();
+  } else if (r.ok) {
     closeQuick(true);
     flashReadout(camId, key === KELVIN_KEY ? "white_balance" : key);
   } else {
@@ -1524,7 +1618,7 @@ function flashReadout(camId, key) {
 // Arrow keys move between the values (up and down by a row), Home/End to the ends, Enter picks.
 function quickKeys(e) {
   if (!state.quick) return;
-  const opts = [...$("#quickOptions").children];
+  const opts = quickButtons();
   const i = opts.indexOf(document.activeElement);
   if (e.key === "Tab") {   // keep the keyboard inside the picker while it's open
     const all = [...$("#quick").querySelectorAll("button, input")].filter((b) => b.offsetParent !== null);
@@ -1872,6 +1966,11 @@ async function init() {
   $("#focusRecBtn").onclick = () => { const c = focusCam(); if (c) toggleRecord(c); };
   $("#focusImg").onclick = (e) => { if (state.focusId) focusAt(state.focusId, e.currentTarget, e.clientX, e.clientY); };
   $("#focusReset").onclick = () => { if (state.focusId) applySetting(state.focusId, "focus_reset", "1"); };
+  $("#largeBtn").onclick = () => openFocus(state.focusId, true);
+  addEventListener("resize", () => {
+    if (!state.drawer) return;
+    if (roomForDrawer()) placeDrawer(); else openFocus(state.focusId, true);
+  });
   $("#toolsBtn").onclick = () => openTools();
   $("#updateBtn").onclick = onUpdateClick;
   $("#toolSheetClose").onclick = closeTools;

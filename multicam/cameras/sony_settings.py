@@ -162,11 +162,11 @@ SETTINGS = [
     Setting("magnifier_af", "Autofocus while magnified", "Focus", OFF_ON, "toggle", locked=_PHOTO),
     Setting("touch_operation", "Touch operation", "Focus", {1: "Off", 2: "On", 3: "Playback only"},
             hint="The camera's own touch screen and pad"),
-    Setting("touch_function", "Touching the picture", "Focus",
-            {1: "Off", 2: "Touch shutter", 3: "Touch focus", 4: "Touch tracking", 5: "Touch exposure",
+    Setting("touch_function", "When you tap", "Focus",
+            {1: "Move focus spot", 2: "Touch shutter", 3: "Touch focus", 4: "Touch tracking", 5: "Touch exposure",
              6: "Shutter + exposure", 7: "Shutter, no exposure", 8: "Focus + exposure", 9: "Focus, no exposure",
              10: "Tracking + exposure", 11: "Tracking, no exposure"},
-            hint="What a tap does: focus on that spot, or follow what you tap"),
+            locked=_AF_ONLY),
     Setting("touch_function_mf", "Touching in manual focus", "Focus", {1: "Tracking AF", 2: "Spot focus"}),
     Setting("remote_touch_function", "Touching from this app", "Focus",
             {1: "Tracking AF", 2: "Spot AF", 3: "Move focus area"}),
@@ -292,7 +292,7 @@ def touch_state(props: dict[str, Any]) -> dict[str, Any]:
     elif val("touch_operation") == 1:
         out["reason"] = "Touch operation is off. Turn it on under Focus"
     elif val("touch_function") == 1:
-        out["reason"] = "Touching the picture is set to Off. Pick Touch focus or Touch tracking under Focus"
+        out["reason"] = "Moving the focus spot isn't possible in the camera's current mode. Under Focus, set When you tap to Touch tracking"
     else:
         out["reason"] = "The camera won't take a touch in its current mode"
     return out
