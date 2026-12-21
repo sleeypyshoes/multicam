@@ -1002,6 +1002,72 @@ async function cycleLayout() {
   try { await api("POST", "/api/layout", { layout: next }); } catch (e) { toast(e.message, true); }
 }
 
+// ---------------------------------------------------------------- full screen
+// Browser bars take a lot of room on a phone or tablet. This makes the whole page full screen,
+// so it stays that way while you move between all cameras and one camera. Android Chrome and
+// iPad Safari (iPadOS 12+, prefixed before 16.4) can; iPhone Safari can't, so there's no button.
+const FS_KEY = "multicam.fullscreen";
+const fsElement = () => document.fullscreenElement || document.webkitFullscreenElement || null;
+const fsSupported = () => !!(document.fullscreenEnabled || document.webkitFullscreenEnabled);
+// Opened from the Home Screen there are no browser bars to hide.
+const standalone = () => matchMedia("(display-mode: standalone), (display-mode: fullscreen)").matches
+  || navigator.standalone === true;
+
+async function enterFullscreen() {
+  const root = document.documentElement;
+  try {
+    if (root.requestFullscreen) await root.requestFullscreen({ navigationUI: "hide" });
+    else if (root.webkitRequestFullscreen) root.webkitRequestFullscreen();
+  } catch (e) { /* refused: no tap behind it, or the browser said no */ }
+}
+
+async function exitFullscreen() {
+  try {
+    if (document.exitFullscreen) await document.exitFullscreen();
+    else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
+  } catch (e) { /* already out */ }
+}
+
+function toggleFullscreen() {
+  if (fsElement()) { localStorage.setItem(FS_KEY, "0"); exitFullscreen(); }
+  else { localStorage.setItem(FS_KEY, "1"); enterFullscreen(); }
+}
+
+function renderFullscreen() {
+  const on = !!fsElement();
+  document.documentElement.classList.toggle("is-fullscreen", on);
+  for (const b of document.querySelectorAll(".full-btn")) {
+    b.classList.toggle("hidden", !fsSupported() || (standalone() && !on));
+    const label = on ? "Exit full screen" : "Full screen";
+    b.setAttribute("aria-label", label);
+    b.title = label;
+    b.querySelector("use").setAttribute("href", on ? "#i-full-exit" : "#i-full");
+  }
+}
+
+function initFullscreen() {
+  for (const b of document.querySelectorAll(".full-btn")) b.onclick = toggleFullscreen;
+  const changed = () => {
+    // Left with the system's own way out (Back on Android, the X or a swipe on iPad, Esc):
+    // that's a choice too, so a reload won't put it back.
+    if (!fsElement() && !document.hidden) localStorage.setItem(FS_KEY, "0");
+    renderFullscreen();
+  };
+  document.addEventListener("fullscreenchange", changed);
+  document.addEventListener("webkitfullscreenchange", changed);
+  matchMedia("(display-mode: standalone)").addEventListener?.("change", renderFullscreen);
+  renderFullscreen();
+  // A page can only go full screen from a tap. After a reload (an update, the PC restarting),
+  // the first tap anywhere puts it back if it was full screen before.
+  if (fsSupported() && !standalone() && localStorage.getItem(FS_KEY) === "1") {
+    const again = (e) => {
+      document.removeEventListener("click", again, true);
+      if (!fsElement() && !e.target.closest?.(".full-btn")) enterFullscreen();
+    };
+    document.addEventListener("click", again, true);
+  }
+}
+
 // ---------------------------------------------------------------- wiring
 function renderAll() {
   renderTop();
@@ -1053,6 +1119,7 @@ async function init() {
   $("#camForm").onsubmit = saveCamera;
   $("#cancelEditBtn").onclick = resetForm;
   $("#discoverBtn").onclick = discover;
+  initFullscreen();
   // swipe left/right in focus view to change camera
   let x0 = null;
   $("#focus").addEventListener("touchstart", (e) => { x0 = e.touches[0].clientX; }, { passive: true });

@@ -24,6 +24,8 @@
   <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
   <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></symbol>
   <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></symbol>
+  <symbol id="i-full" viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></symbol>
+  <symbol id="i-full-exit" viewBox="0 0 24 24"><path d="M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5"/></symbol>
 </svg>
 <div id="app">
   <header class="topbar">
@@ -33,6 +35,7 @@
       <span class="summary" id="summary"></span>
     </div>
     <div class="top-actions">
+      <button class="btn quiet square full-btn hidden" id="fullBtn" aria-label="Full screen" title="Full screen"><svg class="icon"><use href="#i-full"/></svg></button>
       <button class="btn quiet" id="layoutBtn" title="Change layout"><svg class="icon"><use href="#i-grid"/></svg><span id="layoutLabel">Auto</span></button>
       <button class="btn quiet" id="toolsBtn" title="Monitoring tools"><svg class="icon"><use href="#i-tools"/></svg><span class="word">Tools</span></button>
       <button class="btn quiet" id="camerasBtn" title="Manage cameras"><svg class="icon"><use href="#i-camera"/></svg><span class="word">Cameras</span></button>
@@ -62,6 +65,7 @@
       <div class="panel-head">
         <button class="btn quiet square" id="backBtn" aria-label="All cameras" title="All cameras"><svg class="icon"><use href="#i-back"/></svg></button>
         <div class="panel-title"><b id="focusName"></b><span id="focusMeta"></span></div>
+        <button class="btn quiet square full-btn hidden" id="focusFullBtn" aria-label="Full screen" title="Full screen"><svg class="icon"><use href="#i-full"/></svg></button>
       </div>
       <button class="btn big rec" id="focusRecBtn"><span class="dot"></span><span class="label">Record</span></button>
       <div class="tabs" id="tabs">

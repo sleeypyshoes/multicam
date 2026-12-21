@@ -81,6 +81,14 @@ address, a QR code and a PIN. Phones get a lighter copy of each picture, and
 Add to Home Screen makes it look like an app. Nothing changes in Windows
 Firewall by itself; the screen says what to allow if phones can't connect.
 
+The full screen button (top bar, and next to the camera name in the single
+camera view) hides the browser's bars on Android and iPad; it stays on while
+you move between cameras, and after a reload the first tap brings it back.
+iPhone Safari can't do this, so the button isn't shown there. On iPad, Add to
+Home Screen opens without Safari's bars at all. On Android, Add to Home screen
+over a plain `http://` address only makes a shortcut that opens in Chrome, so
+use the button there.
+
 ## Preview quality
 
 Tools > **Preview quality** (Full, Balanced, Light, Minimal) sets every camera

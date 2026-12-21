@@ -262,9 +262,17 @@ canvas { display: block; }
 .picker.hidden { transform: translateX(40px); }
 @media (prefers-reduced-motion: reduce) { * { transition-duration: .01ms !important; } }
 
-/* ---------- phones: notches and home bars, no accidental zoom or selection ---------- */
-body { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
-  -webkit-tap-highlight-color: transparent; }
+/* ---------- phones and tablets: notches, rounded corners and home bars ----------
+   The app box stops short of them (0 on a PC), and everything inside is placed against the box,
+   so nothing sits under a corner or the home bar, in full screen or from the Home Screen. */
+#app { position: fixed; top: env(safe-area-inset-top, 0px); right: env(safe-area-inset-right, 0px);
+  bottom: env(safe-area-inset-bottom, 0px); left: env(safe-area-inset-left, 0px); }
+.sheet { padding-bottom: env(safe-area-inset-bottom, 0px); }
+.sheet-backdrop { padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) 0 env(safe-area-inset-left, 0px); }
+.toast { bottom: calc(24px + env(safe-area-inset-bottom, 0px)); }
+html:fullscreen { background: var(--bg); }
+html:-webkit-full-screen { background: var(--bg); }
+.panel-head .full-btn { margin-left: auto; flex-shrink: 0; }
 .btn, .tile, .setting { touch-action: manipulation; }
 
 /* ---------- smaller and taller windows ---------- */
