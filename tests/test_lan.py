@@ -149,6 +149,37 @@ async def test_phones_get_a_lighter_picture(aiohttp_client, tmp_path):
     assert jpeg_size(full) == (960, 540) and jpeg_size(light) == (480, 270)
 
 
+async def test_a_picture_already_light_is_passed_to_phones_untouched(aiohttp_client, tmp_path):
+    """No more than LIGHT_MAX_WIDTH wide (the Light preset, a relay box): no decode and re-encode."""
+    manager = CameraManager(tmp_path / "config.json")
+    manager.config["cameras"] = [{"id": "s1", "name": "Sim", "driver": "simulated",
+                                  "options": {"width": 640, "height": 360}}]
+    manager.load()
+    manager.config["lan_access"] = False
+    lan = LanAccess(manager.config, manager.save)
+    client = await aiohttp_client(make_app(manager, lan=lan))
+    cam = manager.get("s1")
+    while not cam.frames.latest:
+        await asyncio.sleep(0.05)
+    calls = []
+    import multicam.cameras.preview as preview
+    real = preview.shrink
+    preview.shrink = lambda *a: calls.append(a) or real(*a)
+    try:
+        r = await client.get("/stream/s1?q=light")
+        buf = b""
+        while True:
+            buf += await r.content.readany()
+            m = re.search(rb"Content-Length: (\d+)\r\n.*?\r\n\r\n", buf, re.S)
+            if m and len(buf) >= m.end() + int(m[1]):
+                r.close()
+                break
+    finally:
+        preview.shrink = real
+    assert jpeg_size(buf[m.end():m.end() + int(m[1])]) == (640, 360)
+    assert calls == []
+
+
 def test_qr_sizes():
     assert QrCode("http://192.168.1.20:8080/").version == 2
     assert QrCode("x" * 200).version == 10
