@@ -20,7 +20,7 @@ from pathlib import Path
 
 from aiohttp import WSMsgType, web
 
-from . import __version__, selfupdate
+from . import API_VERSION, __version__, selfupdate
 from .cameras import DRIVER_FIELDS, DRIVERS, SETTING_LABELS, CameraError
 from .cameras.dji_osmo import discover as dji_discover
 from .cameras.preview import LightFeed
@@ -189,7 +189,8 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None) -> web.A
     @routes.get("/api/ping")
     async def ping(_request):
         """Lets the window (and a second start of the app) know this server is up and ours."""
-        return web.json_response({"app": "multicam-viewer", "version": __version__, "pid": os.getpid()})
+        return web.json_response({"app": "multicam-viewer", "version": __version__, "api": API_VERSION,
+                                  "pid": os.getpid()})
 
     @routes.post("/api/window/show")
     async def window_show(request: web.Request):
@@ -389,11 +390,12 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None) -> web.A
 
     @routes.post("/api/record_all")
     async def record_all(request: web.Request):
+        """{on?, source?}: ``source`` says who asked, and comes back in the ``recording`` event and the take."""
         data = await body(request)
         on = data.get("on")
         if on is None:
             on = not any(c.state.recording and c.state.connected for c in manager.cameras)
-        errors = await manager.record_all(bool(on))
+        errors = await manager.record_all(bool(on), str(data.get("source") or "all")[:20])
         return web.json_response({"ok": not any(errors.values()), "errors": errors})
 
     @routes.post("/api/preview_quality")

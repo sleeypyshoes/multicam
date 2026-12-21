@@ -51,6 +51,22 @@ def main():
         page.route(BASE + "/__prompter/", lambda r: r.fulfill(body=PARENT, content_type="text/html"))
         page.goto(BASE + "/__prompter/")
         page.wait_for_function("msgs.some((m) => m.ready)")
+        ready = page.evaluate("msgs.find((m) => m.ready)")
+        ping = page.request.get(BASE + "/api/ping").json()
+        check("ready and /api/ping give the same contract version", ready["version"] == ping.get("api"), f"{ready} {ping}")
+        # The prompter starts and stops the cameras: its name comes back, and the page in the frame follows
+        # (the feed is read from the frame: the browser won't let the made-up prompter page open it)
+        inner = page.frames[1]
+        inner.evaluate("""(base) => { window.feed = []; const ws = new WebSocket(base.replace('http', 'ws') + '/ws');
+            ws.onmessage = (e) => feed.push(JSON.parse(e.data)); }""", BASE)
+        inner.wait_for_function("feed.some((m) => m.type === 'snapshot' && m.cameras.every((c) => c.state.connected))", timeout=10000)
+        for on, state in ((True, "started"), (False, "stopped")):
+            page.request.post(BASE + "/api/record_all", data={"on": on, "source": "piprompter"})
+            inner.wait_for_function("(s) => feed.some((m) => m.type === 'recording' && m.state === s)", arg=state)
+            ev = inner.evaluate("(s) => feed.find((m) => m.type === 'recording' && m.state === s)", state)
+            check(f"the prompter's name comes back when it has {state} the cameras", ev["source"] == "piprompter", ev)
+            inner.wait_for_function("(on) => /^Stop all/.test(document.querySelector('#recAllLabel').textContent) === on", arg=on)
+            check(f"the page in the frame shows it {state}", True)
         frame = page.frame_locator("#f")
         f = page.frames[1]
         f.wait_for_selector(".tile[data-id] .bottom button")

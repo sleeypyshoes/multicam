@@ -90,7 +90,7 @@ async def test_luts(aiohttp_client, tmp_path):
 
 async def test_desktop_ping_and_show(aiohttp_client, tmp_path):
     """A second start of the desktop app finds this one (ping) and brings its window up."""
-    from multicam import __version__
+    from multicam import API_VERSION, __version__
 
     mgr = CameraManager(tmp_path / "config.json")
     mgr.load()
@@ -98,6 +98,7 @@ async def test_desktop_ping_and_show(aiohttp_client, tmp_path):
     client = await aiohttp_client(app)
     r = await client.get("/api/ping")
     assert (await r.json())["app"] == "multicam-viewer" and (await r.json())["version"] == __version__
+    assert (await r.json())["api"] == API_VERSION
     r = await client.post("/api/window/show")
     assert (await r.json()) == {"shown": False}          # no window (yet, or any more)
     shown = []

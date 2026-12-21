@@ -8,6 +8,28 @@ Times are given twice: `at` is the time of day on the multicam computer, as ISO 
 with its UTC offset, to the millisecond (`2026-12-21T17:33:14.215+00:00`). `ts` is the same moment
 in milliseconds since 1970 (UTC). Both are from multicam's clock, not the phone's.
 
+## Which version of this
+
+`GET /api/ping` answers:
+
+```json
+{"app": "multicam-viewer", "version": "0.12.0", "api": 1, "pid": 1062}
+```
+
+`version` is the app's. `api` is the version of what this document describes, and is the same number
+as `version` in the page's `ready` message (see "Captions from the prompter"). It goes up whenever
+something here is added or changed, so a newer prompter can tell what an older multicam can do.
+Multicam 0.11.0 and earlier don't send `api`, although their `ready` already says 1: they also ignore
+the `source` of `/api/record_all`.
+
+## Starting and stopping every camera
+
+`POST /api/record_all` `{"on": true, "source": "piprompter"}`. `on` false stops them; left out, it
+stops them if any is recording and starts them if not. `source` is optional (up to 20 characters;
+`all` when left out) and says who asked. It comes back as `source` in the `recording` event and in
+the take, for the start and the stop separately. Don't send `camera`, which multicam uses for one
+camera's own REC button. Answers `{"ok": true, "errors": {"a1b2c3d4": null}}`, an entry a connected camera.
+
 ## The WebSocket, `/ws`
 
 Connect to `ws://<multicam>/ws`. The first message is a `snapshot` of everything. After that,
@@ -15,8 +37,8 @@ Connect to `ws://<multicam>/ws`. The first message is a `snapshot` of everything
 
 ### Recording started or stopped
 
-Sent as soon as the cameras have answered, after REC ALL (`source: "all"`) or one camera's REC
-button (`source: "camera"`):
+Sent as soon as the cameras have answered, after REC ALL (`source: "all"`), one camera's REC
+button (`source: "camera"`) or `/api/record_all` with a `source` of its own (that `source`):
 
 ```json
 {"type": "recording", "state": "started", "source": "all",
@@ -39,11 +61,13 @@ A take is one recording: it starts when the first camera starts recording and en
 one stops. Its marks and live switches are logged under its `id`.
 
 ```json
-{"type": "take", "take": {"id": "20261221-173314", "started": {"at": "...", "ts": 1798047194215},
-  "ended": null, "recording": true, "switches": 0, "marks": 0}}
+{"type": "take", "take": {"id": "20261221-173314", "started": {"at": "...", "ts": 1798047194215,
+  "source": "piprompter"}, "ended": null, "recording": true, "switches": 0, "marks": 0}}
 ```
 
-When it ends, the same message comes with `recording: false` and `ended` filled in. The snapshot
+When it ends, the same message comes with `recording: false` and `ended` filled in, in the same shape
+as `started`. `source` is who started (or stopped) it, as in the `recording` event, or null when
+multicam wasn't asked (it was done on the camera itself, or the last camera dropped off). Takes recorded before this was added have no `source`. The snapshot
 carries the take in progress as `take` (or null).
 
 ### Mark: "that went wrong"
@@ -83,7 +107,7 @@ send `{type: "multicam-pad", action: "mark"}` to press multicam's Mark button.
   Each event has `kind` (`mark` or `switch`), `at` and `ts`, and the fields of its message.
 - `GET /api/takes/<id>.csv`: the same, a row an event, with `seconds_in` (seconds since the take
   started) for lining up with the clips: `kind,at,seconds_in,camera_id,camera_name,source,countdown`.
-  The first row is `start` and the last `end`.
+  The first row is `start` and the last `end`, with who started and stopped it in `source`.
 
 Takes are kept in a `takes` folder next to multicam's config (the newest 200).
 
