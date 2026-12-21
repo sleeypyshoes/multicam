@@ -65,7 +65,8 @@ async def test_simulated_preview_is_saved_with_the_camera():
         await cam.change_setting(pv.QUALITY_KEY, "Light")
         assert jpeg_size(await next_frames(cam)) == (160, 90)
         assert saves[-1] == {"preset": "Light", "size": "Half size", "fps": "15", "jpeg": "High"}
-        assert cam.to_dict()["state"]["extra"][0]["value"] == "Light"
+        quality = next(e for e in cam.to_dict()["state"]["extra"] if e["key"] == pv.QUALITY_KEY)
+        assert quality["value"] == "Light"
     finally:
         await cam.stop()
     again = SimulatedCamera("sim0", "Test", {"preview": saves[-1]})

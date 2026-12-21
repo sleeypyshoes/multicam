@@ -14,7 +14,7 @@ import time
 
 from PIL import Image, ImageDraw, ImageEnhance, ImageFont
 
-from .base import Camera, CameraError
+from .base import KELVIN_KEY, Camera, CameraError, extra_setting, kelvin_note, snap_kelvin
 from .runtime import storage_info
 
 SIM_CARD_GB = 64
@@ -24,7 +24,12 @@ SIM_BITRATE = 100                     # Mbit/s
 ISO_VALUES = ["AUTO", "100", "200", "400", "800", "1600", "3200", "6400", "12800"]
 SHUTTER_VALUES = ["1/25", "1/30", "1/50", "1/60", "1/100", "1/125", "1/250", "1/500", "1/1000"]
 APERTURE_VALUES = ["F1.8", "F2.8", "F4.0", "F5.6", "F8.0", "F11", "F16"]
-WB_VALUES = ["Auto", "Daylight", "Shade", "Cloudy", "Tungsten", "Fluorescent"]
+WB_VALUES = ["Auto", "Daylight", "Shade", "Cloudy", "Tungsten", "Fluorescent", "Kelvin"]
+# Like the A7 III over USB: exposure compensation, focus mode and a one-shot autofocus as extra settings.
+EV_VALUES = ["-3.0", "-2.0", "-1.7", "-1.3", "-1.0", "-0.7", "-0.3", "0", "+0.3", "+0.7", "+1.0", "+1.3", "+1.7",
+             "+2.0", "+3.0"]
+FOCUS_MODES = ["Manual", "Automatic", "AF-C", "DMF"]
+KELVIN_RANGE = (2500, 9900, 100)
 
 PALETTES = [
     ((22, 60, 110), (240, 150, 60)),
@@ -41,6 +46,12 @@ WB_TINT = {
     "Tungsten": (0.78, 0.92, 1.25),
     "Fluorescent": (0.92, 1.05, 1.08),
 }
+
+
+def _kelvin_tint(k: float) -> tuple[float, float, float]:
+    """Warmer below 5500K, bluer above (the picture is corrected the other way, as a camera does)."""
+    d = (k - 5500) / 4000
+    return (1.0 + 0.25 * d, 1.0, 1.0 - 0.25 * d)
 
 
 def _font(size: int) -> ImageFont.ImageFont:
@@ -97,6 +108,10 @@ class SimulatedCamera(Camera):
             "aperture": APERTURE_VALUES,
             "white_balance": WB_VALUES,
         }
+        self._kelvin = 5600
+        self._ev = "0"
+        self._focus = "AF-C"
+        self._refresh_extra()
         self._rec_started: float | None = None
         self._bg: Image.Image | None = None
         self._font_big = _font(self.height // 9)
@@ -124,10 +139,11 @@ class SimulatedCamera(Camera):
         for i, c in enumerate(bars):
             d.rectangle((w // 4 + i * bw, h * 0.86, w // 4 + (i + 1) * bw, h * 0.94), fill=c)
         s = self.state.settings
-        gain = _exposure_gain(s["iso"], s["shutter"], s["aperture"])
+        gain = _exposure_gain(s["iso"], s["shutter"], s["aperture"]) * 2 ** float(self._ev)
         bg = ImageEnhance.Brightness(bg).enhance(gain)
         r, g, b = bg.split()
-        tr, tg, tb = WB_TINT.get(s["white_balance"], (1, 1, 1))
+        tr, tg, tb = (_kelvin_tint(self._kelvin) if s["white_balance"] == "Kelvin"
+                      else WB_TINT.get(s["white_balance"], (1, 1, 1)))
         r = r.point(lambda v: min(255, int(v * tr)))
         g = g.point(lambda v: min(255, int(v * tg)))
         b = b.point(lambda v: min(255, int(v * tb)))
@@ -191,9 +207,54 @@ class SimulatedCamera(Camera):
                 self.notify()
             await asyncio.sleep(max(0.0, interval - (time.monotonic() - start - t)))
 
-    async def set_setting(self, key: str, value: str) -> None:
+    def _refresh_extra(self) -> None:
+        kelvin_on = self.state.settings.get("white_balance") == "Kelvin"
+        lo, hi, step = KELVIN_RANGE
+        mine = [
+            extra_setting("exposure_comp", "Exposure comp.", "Exposure", "choice", value=self._ev, options=EV_VALUES),
+            extra_setting(KELVIN_KEY, "Kelvin", "Exposure", "range", value=str(self._kelvin) if kelvin_on else None,
+                          min=lo, max=hi, step=step, hint="Setting this switches white balance to Kelvin"),
+            extra_setting("focus_mode", "Focus mode", "Focus", "choice", value=self._focus, options=FOCUS_MODES),
+            extra_setting("autofocus", "Autofocus", "Focus", "button", options=["Focus now"]),
+        ]
+        self.state.extra = mine + [e for e in self.state.extra if e.get("group") == "Preview"]
+
+    async def set_setting(self, key: str, value: str) -> str | None:
         if self.handles_preview(key):
             return await self.set_preview(key, value)
+        if key == "exposure_comp":
+            if value not in EV_VALUES:
+                raise CameraError(f"{value} is not a valid exposure compensation")
+            self._ev = value
+        elif key == "focus_mode":
+            if value not in FOCUS_MODES:
+                raise CameraError(f"{value} is not a valid focus mode")
+            self._focus = value
+        elif key == "autofocus":
+            if self._focus == "Manual":
+                raise CameraError("Autofocus needs an AF focus mode (the camera is on manual focus)")
+            await asyncio.sleep(0.3)
+            return None
+        elif key == KELVIN_KEY:
+            try:
+                asked = float(value)
+            except ValueError:
+                raise CameraError(f"{value} is not a colour temperature") from None
+            self._kelvin = snap_kelvin(asked, *KELVIN_RANGE)
+            self.state.settings["white_balance"] = "Kelvin"
+            self._bg = None
+            self._refresh_extra()
+            self.notify()
+            return kelvin_note(asked, self._kelvin)
+        else:
+            return await self._set_main(key, value)
+        await asyncio.sleep(0.05)
+        self._bg = None
+        self._refresh_extra()
+        self.notify()
+        return None
+
+    async def _set_main(self, key: str, value: str) -> None:
         if key not in self.state.options:
             raise CameraError(f"Unknown setting {key}")
         if value not in self.state.options[key]:
@@ -201,6 +262,7 @@ class SimulatedCamera(Camera):
         await asyncio.sleep(0.05)
         self.state.settings[key] = value
         self._bg = None
+        self._refresh_extra()
         self.notify()
 
     def _update_card(self) -> None:

@@ -3,9 +3,11 @@ import asyncio
 import sys
 from pathlib import Path
 
+import pytest
 from aiohttp import web
 
 from multicam.cameras import sony_crsdk, sony_remote_api
+from multicam.cameras.base import CameraError
 from multicam.cameras.simulated import SimulatedCamera
 from multicam.cameras.sony_crsdk import SonyCrSdkCamera
 from multicam.cameras.sony_remote_api import SonyRemoteApiCamera
@@ -35,6 +37,30 @@ async def test_simulated_camera():
         assert cam.state.recording
     finally:
         await cam.stop()
+
+
+async def test_simulated_camera_quick_controls():
+    """The extra settings the tile strip uses: EV, focus mode, one-shot AF and a typed Kelvin."""
+    cam = SimulatedCamera("sim0", "Test", {"width": 320, "height": 180})
+    extra = lambda key: cam.state.get_extra(key)
+    assert extra("exposure_comp")["value"] == "0" and "+1.0" in extra("exposure_comp")["options"]
+    assert extra("focus_mode")["options"][0] == "Manual"
+    assert extra("autofocus")["type"] == "button"
+    await cam.set_setting("exposure_comp", "+1.0")
+    assert extra("exposure_comp")["value"] == "+1.0"
+    await cam.set_setting("focus_mode", "Manual")
+    with pytest.raises(CameraError, match="manual focus"):
+        await cam.set_setting("autofocus", "Focus now")
+    await cam.set_setting("focus_mode", "AF-C")
+    await cam.set_setting("autofocus", "Focus now")
+    assert await cam.set_setting("kelvin", "4550") == "Nearest supported: 4600K"
+    assert cam.state.settings["white_balance"] == "Kelvin" and extra("kelvin")["value"] == "4600"
+    await cam.set_setting("white_balance", "Auto")
+    assert extra("kelvin")["value"] is None   # not in use
+    with pytest.raises(CameraError):
+        await cam.set_setting("exposure_comp", "+9")
+    # the preview settings are still there beside them
+    assert extra("preview_quality") is not None
 
 
 async def test_sony_remote_api_against_fake_a7iii(unused_tcp_port):

@@ -6,6 +6,9 @@ for a slim Raspberry Pi touchscreen monitor (Pi 5 / CM5 with a ~7" screen).
 - 1, 2 or 4 camera grid with live view, camera name, battery, REC status, ISO,
   shutter, aperture and white balance on each tile
 - Battery time left, recording time left on the card, and the relay box's own power
+- Quick settings under each tile: tap ISO, shutter, aperture, white balance (with a
+  typed Kelvin) or exposure compensation to change it right there; focus mode and a
+  one-tap AF where the camera has them; a REC button per camera (tap twice)
 - Tap a camera for a full-screen view with controls; swipe or use the arrows to
   move between cameras
 - Change ISO, shutter, aperture and white balance from the touchscreen

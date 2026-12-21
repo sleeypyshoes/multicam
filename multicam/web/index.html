@@ -26,6 +26,7 @@
   <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></symbol>
   <symbol id="i-full" viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></symbol>
   <symbol id="i-card" viewBox="0 0 24 24"><path d="M8 3h8l3 3v14a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V6a3 3 0 0 1 3-3z"/><path d="M9 3v4M12 3v4M15 3v4"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
   <symbol id="i-full-exit" viewBox="0 0 24 24"><path d="M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5"/></symbol>
 </svg>
 <div id="app">
@@ -140,6 +141,20 @@
         </form>
       </div>
     </div>
+  </div>
+
+  <!-- Quick picker for a value under a camera's picture -->
+  <div id="quickBackdrop" class="quick-backdrop hidden"></div>
+  <div id="quick" class="quick-pop hidden" role="dialog" aria-modal="true" aria-labelledby="quickTitle">
+    <div class="qp-head">
+      <div class="qp-title"><b id="quickTitle"></b><span id="quickCam"></span></div>
+      <button class="btn quiet square" id="quickClose" aria-label="Close" title="Close"><svg class="icon"><use href="#i-close"/></svg></button>
+    </div>
+    <div class="qp-body">
+      <div class="qp-options" id="quickOptions"></div>
+      <div class="qp-kelvin hidden" id="quickKelvin"></div>
+    </div>
+    <div class="qp-status" id="quickStatus" role="status" aria-live="polite"></div>
   </div>
 
   <div id="toast" class="toast hidden" role="status"></div>
