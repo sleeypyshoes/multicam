@@ -391,11 +391,11 @@ class HardwareDecoder(threading.Thread):
                     if self._software is not None:
                         self._software.reset()
                     continue
-                self._handle(*item)
+                self._take(*item)
         finally:
             self._end_pipeline()
 
-    def _handle(self, data: bytes, first_packet: float) -> None:
+    def _take(self, data: bytes, first_packet: float) -> None:
         from ..vendor.camlink.nal import codec_of
 
         kind = codec_of(data)
@@ -448,9 +448,9 @@ class HardwareDecoder(threading.Thread):
         if self._pipe is not None and self._pipe.settings != want:
             self._end_pipeline()
         if self._pipe is None:
-            self._start(want)
+            self._launch(want)
 
-    def _start(self, want: tuple) -> None:
+    def _launch(self, want: tuple) -> None:
         half, quality = want
         out = output_size(*self.source_size, half)
         command = pipeline_command(*out, quality, self.encoder)
