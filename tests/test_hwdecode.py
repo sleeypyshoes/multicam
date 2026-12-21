@@ -165,7 +165,7 @@ class FakeSoftware:
     def start(self):
         self.started = True
 
-    def feed(self, data, first_packet=0.0):
+    def feed(self, data, first_packet=0.0, show=True):
         self.fed.append(data)
 
     def reset(self):
@@ -327,5 +327,46 @@ def test_h265_keeps_the_software_path():
         rig.play([KEY, DELTA])                        # an H.264 stream after it goes to the hardware again
         wait(lambda: len(rig.jpegs) == 2)
         assert rig.software.resets == 1 and rig.dec.path == hwdecode.PATH_HARDWARE
+    finally:
+        rig.close()
+
+
+def test_damaged_video_is_decoded_but_not_shown():
+    """A lost packet: the pipeline still gets the video, the pictures are held until a good keyframe's."""
+    rig = Rig()
+    held = []
+    rig.dec.on_held = lambda: held.append(1)
+    try:
+        rig.play([KEY] + [DELTA] * 3)
+        wait(lambda: len(rig.jpegs) == 4)
+        for _ in range(5):
+            rig.dec.feed(DELTA, 0.0, False)
+        wait(lambda: len(held) == 5)
+        assert len(rig.jpegs) == 4 and len(rig.procs[0].got) == 9
+        rig.play([KEY, DELTA])
+        wait(lambda: len(rig.jpegs) == 6)
+        assert len(rig.procs) == 1                    # the same pipeline all along
+    finally:
+        rig.close()
+
+
+def test_pictures_still_in_the_pipeline_are_not_taken_for_the_keyframes():
+    """JPEGs come out later than their video goes in: the ones before the keyframe's are still damaged."""
+    rig = Rig(modes=("late",))
+    held = []
+    rig.dec.on_held = lambda: held.append(1)
+    try:
+        rig.dec.feed(KEY)
+        for _ in range(3):
+            rig.dec.feed(DELTA, 0.0, False)
+        rig.dec.feed(KEY)
+        wait(lambda: rig.procs and len(rig.procs[0].got) == 5)
+        out = rig.procs[0].stdout.q
+        for _ in range(4):
+            out.put(jpeg())
+        wait(lambda: len(held) == 4)
+        assert rig.jpegs == []
+        out.put(jpeg())
+        wait(lambda: len(rig.jpegs) == 1)
     finally:
         rig.close()

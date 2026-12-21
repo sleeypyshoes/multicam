@@ -54,6 +54,7 @@ ELEMENTS = ("h264parse", "v4l2h264dec", "v4l2convert")
 ENCODERS = ("v4l2video31jpegenc", "v4l2jpegenc")    # the image encoder first: see above
 NICE = 10
 FIRST_PICTURE = 3.0      # seconds a new pipeline has to give its first picture, once it has a keyframe
+HELD_LAG = 0.35          # after damaged video, seconds to wait at most for the good keyframe's own picture
 STALL = 3.0              # seconds without a picture while video goes in: the pipeline has hung
 GAP = 1.0                # a pause this long in the video (Wi-Fi trouble) starts the count again
 DEATHS = 3               # pipelines lost within DEATH_WINDOW before the camera keeps to software
@@ -244,6 +245,7 @@ class _Pipeline:
         self.waiting_since: float | None = None   # first write since the last picture, video unbroken
         self.writing_since: float | None = None   # a write that has not returned yet
         self.pictures = 0
+        self.written = 0
         self.errors: collections.deque[str] = collections.deque(maxlen=6)
         self._on_jpeg = on_jpeg
         self.reader = threading.Thread(target=self._read, daemon=True, name="hw-jpeg-reader")
@@ -286,6 +288,7 @@ class _Pipeline:
             self.proc.stdin.flush()
         finally:
             self.writing_since = None
+        self.written += 1
         now = time.monotonic()
         last, since = self.last_jpeg, self.waiting_since
         answered = last is not None and since is not None and last >= since
@@ -347,7 +350,11 @@ class HardwareDecoder(threading.Thread):
 
     ``settings()`` gives (half size, JPEG quality); when it changes, the pipeline is started again
     at the next keyframe with the new size and quality. The frame rate is capped by the consumer,
-    which skips pictures (the hardware's cost per picture is small)."""
+    which skips pictures (the hardware's cost per picture is small).
+
+    Video fed with ``show=False`` (smeared by a lost packet, see camlink.damage) still goes through the
+    pipeline, which needs it, but its JPEGs only call ``on_held()``. JPEGs come out a few pictures after
+    their video goes in, so showing starts again with the JPEG of the first good keyframe."""
 
     def __init__(self, on_jpeg: Callable[[bytes], None], software: Callable[[], Any], stop: threading.Event,
                  settings: Callable[[], tuple[bool, int]], encoder: str = ENCODERS[0],
@@ -365,7 +372,10 @@ class HardwareDecoder(threading.Thread):
         self.on_path = on_path or (lambda path: None)
         self.spawn = spawn or spawn_pipeline
         self.probe = probe or probe_size
-        self._queue: queue.Queue[tuple[bytes, float] | None] = queue.Queue(maxsize=90)
+        self.on_held: Callable[[], None] = lambda: None
+        self._show = True
+        self._show_from: tuple[int, float] | None = None   # (picture number, latest time) to show again from
+        self._queue: queue.Queue[tuple[bytes, float, bool] | None] = queue.Queue(maxsize=90)
         self._pipe: _Pipeline | None = None
         self._software: Any = None
         self._codec: str | None = None
@@ -379,12 +389,15 @@ class HardwareDecoder(threading.Thread):
         self.frames = 0
 
     # ----- the camera's side (any thread) ---------------------------------------------------------
-    def feed(self, data: bytes, first_packet: float = 0.0) -> None:
+    def feed(self, data: bytes, first_packet: float = 0.0, show: bool = True) -> bool:
+        """False if it was dropped (this computer is too busy)."""
         self.check()
         try:
-            self._queue.put_nowait((data, first_packet))
+            self._queue.put_nowait((data, first_packet, show))
         except queue.Full:
             self.dropped += 1
+            return False
+        return True
 
     def reset(self) -> None:
         """A new live view session: drop what is queued and wait for a keyframe."""
@@ -425,7 +438,7 @@ class HardwareDecoder(threading.Thread):
         finally:
             self._end_pipeline()
 
-    def _take(self, data: bytes, first_packet: float) -> None:
+    def _take(self, data: bytes, first_packet: float, show: bool = True) -> None:
         from ..vendor.camlink.nal import codec_of
 
         kind = codec_of(data)
@@ -434,7 +447,7 @@ class HardwareDecoder(threading.Thread):
         if self.failed or (self._codec and self._codec != H264):
             if self._codec and self._codec != H264:
                 self._end_pipeline()
-            self._soft(data, first_packet)
+            self._soft(data, first_packet, show)
             return
         if self._codec is None:
             return                                    # no keyframe yet
@@ -446,11 +459,12 @@ class HardwareDecoder(threading.Thread):
         if kind:
             self._keyframe(data)
             if self.failed:
-                self._soft(data, first_packet)
+                self._soft(data, first_packet, show)
                 return
         pipe = self._pipe
         if pipe is None:
             return                                    # waiting for a keyframe to start on
+        self._hold(pipe, show)
         try:
             pipe.write(data)
         except (OSError, ValueError):
@@ -459,6 +473,15 @@ class HardwareDecoder(threading.Thread):
         if kind and pipe.fed_keyframe is None:
             pipe.fed_keyframe = time.monotonic()
         self.frames += 1
+
+    def _hold(self, pipe: _Pipeline, show: bool) -> None:
+        if not show:
+            self._show, self._show_from = False, None
+        elif not self._show and self._show_from is None:
+            # Pictures still in the pipeline are the damaged ones: at most a few, whatever the count says
+            # (a decoder may have left damaged ones out)
+            waiting = min(8, max(0, pipe.written - pipe.pictures))
+            self._show_from = pipe.pictures + waiting, time.monotonic() + HELD_LAG
 
     def _keyframe(self, data: bytes) -> None:
         """At each keyframe: (re)start the pipeline if there is none, or the stream or settings changed."""
@@ -489,6 +512,7 @@ class HardwareDecoder(threading.Thread):
         except Exception as error:  # noqa: BLE001
             self._give_up(f"could not start GStreamer: {error}")
             return
+        self._show, self._show_from = True, None      # nothing older in it
         self._pipe = _Pipeline(proc, self.source_size, out, want, self._picture)
         log.info("hardware pipeline started: %dx%d -> %dx%d, JPEG quality %d", *self.source_size, *out, quality)
 
@@ -528,13 +552,20 @@ class HardwareDecoder(threading.Thread):
     def _picture(self, jpeg: bytes) -> None:
         if self.path != PATH_HARDWARE:
             self._set_path(PATH_HARDWARE)
+        if not self._show:
+            pipe, again = self._pipe, self._show_from
+            if pipe is None or again is None or (pipe.pictures <= again[0] and time.monotonic() < again[1]):
+                self.on_held()
+                return
+            self._show, self._show_from = True, None
         self.on_jpeg(jpeg)
 
-    def _soft(self, data: bytes, first_packet: float) -> None:
+    def _soft(self, data: bytes, first_packet: float, show: bool = True) -> None:
         if self._software is None:
             self._software = self._make_software()
+            self._software.on_held = self.on_held
             self._software.start()
-        self._software.feed(data, first_packet)
+        self._software.feed(data, first_packet, show)
         if self.path != PATH_SOFTWARE:
             self._set_path(PATH_SOFTWARE)
 

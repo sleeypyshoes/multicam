@@ -368,7 +368,9 @@ function syncPlayers() {
   }
   const shown = [...(liveOn() ? liveOrder() : state.cameras.slice(0, gridCount()))];
   if (state.focusId && !shown.includes(focusCam())) shown.push(focusCam());
-  playOnly(shown.filter((c) => c && hasPicture(c)).map((c) => c.id));
+  const waiting = liveOn() && (IN_FRAME || streamLight)
+    ? shown.filter((c) => c && c.id !== liveCam().id && c.id !== state.focusId).map((c) => c.id) : [];
+  playOnly(shown.filter((c) => c && hasPicture(c)).map((c) => c.id), waiting);
   for (const tile of document.querySelectorAll(".tile[data-id]")) {
     const cam = state.cameras.find((c) => c.id === tile.dataset.id);
     const canvas = tile.querySelector(".pic canvas");
@@ -487,20 +489,64 @@ function renderTop() {
   $("#summary").textContent = state.cameras.length
     ? `${live}/${state.cameras.length} live${recording ? ` · ${recording} recording` : ""}`
     : "No cameras yet";
-  const btn = $("#recAllBtn");
-  btn.classList.toggle("recording", recording > 0);
-  $("#recAllLabel").textContent = recording > 0 ? "Stop all" : "Record all";
-  btn.disabled = live === 0;
+  // Inside the PiPrompter the button is its freestyle button: it shows what the prompter says
+  const btn = $("#recAllBtn"), on = IN_FRAME ? shoot.recording : recording > 0;
+  btn.classList.toggle("hidden", IN_FRAME && !shoot.known);
+  btn.classList.toggle("recording", on);
+  setText($("#recAllLabel"), on ? "Stop all" : "Record all");
+  btn.title = IN_FRAME ? shoot.label : "";
+  btn.disabled = !IN_FRAME && live === 0;
   const rolling = state.cameras.some((c) => c.state.recording);
   const mark = $("#markBtn");
   mark.classList.toggle("off", !rolling);   // keeps its place, so nothing in the bar moves
   mark.disabled = !rolling;
   setText($("#recAllTime"), recAllTimer());
-  $("#layoutLabel").textContent = { auto: "Auto", "1": "1", "2": "1×2", "4": "2×2" }[state.layout] || "Auto";
+  setText($("#layoutLabel"), { auto: "Auto", "1": "1", "2": "1×2", "4": "2×2" }[state.layout] || "Auto");
+  fitTopbar();
 }
+
+// The top bar is always one line: what doesn't fit is made shorter, then goes into the More menu (the
+// steps are in style.css). Measured, not guessed from the window's width, as the bar's buttons vary.
+let fittedFor = "";
+function fitTopbar() {
+  const bar = $(".topbar"), brand = $(".brand"), hidden = (id) => $(id).classList.contains("hidden");
+  const what = [bar.clientWidth, getComputedStyle(bar).height, hidden("#fullBtn"), hidden("#layoutBtn"), hidden("#recAllBtn"),
+    hidden("#updateBtn"), $("#updateBtn").textContent, state.version].join("|");
+  if (what === fittedFor || !bar.clientWidth) return;
+  fittedFor = what;
+  const summary = $("#summary");
+  summary.classList.remove("hidden");
+  const fits = () => bar.scrollWidth <= bar.clientWidth && brand.scrollWidth <= brand.clientWidth + 1;
+  for (let step = 0; step <= 4; step++) {
+    for (let i = 1; i <= 4; i++) bar.classList.toggle(`fit-${i}`, i <= step);
+    if (fits()) break;
+  }
+  summary.classList.toggle("hidden", summary.clientWidth < 80);   // a few letters and dots say nothing
+  if (!bar.classList.contains("fit-3")) closeMore();
+}
+
+const MORE = [["#layoutBtn", () => `Layout: ${$("#layoutLabel").textContent}`], ["#toolsBtn", () => "Tools"],
+  ["#camerasBtn", () => "Cameras"], ["#fullBtn", () => $("#fullBtn").title || "Full screen"]];
+function openMore() {
+  $("#moreMenu").replaceChildren(...MORE.filter(([id]) => !$(id).classList.contains("hidden")).map(([id, label]) => {
+    const text = el("span", {}, label());
+    return el("button", { class: "btn quiet", role: "menuitem", id: `more-${id.slice(1)}`, onclick: () => {
+      if (id !== "#layoutBtn") closeMore();   // the layout has several steps to go through
+      $(id).click();
+    } }, $(id).querySelector(".icon").cloneNode(true), text);
+  }));
+  $("#moreMenu").classList.remove("hidden");
+  $("#moreBtn").setAttribute("aria-expanded", "true");
+}
+function closeMore() {
+  $("#moreMenu").classList.add("hidden");
+  $("#moreBtn").setAttribute("aria-expanded", "false");
+}
+const moreOpen = () => !$("#moreMenu").classList.contains("hidden");
 
 // How long the longest-running camera has been recording, for Stop all ("" when none is)
 function recAllTimer() {
+  if (IN_FRAME) return shoot.recording && shoot.started ? fmtTimer(Math.max(0, Date.now() - shoot.started)) : "";
   const starts = state.cameras.filter((c) => c.state.recording && state.recStart[c.id]).map((c) => state.recStart[c.id]);
   return starts.length ? fmtTimer(Date.now() - Math.min(...starts)) : "";
 }
@@ -936,6 +982,7 @@ function renderLive() {
   btn.classList.toggle("on", on);
   btn.setAttribute("aria-pressed", on ? "true" : "false");
   btn.disabled = !state.cameras.length;
+  fitTopbar();
   renderPending();
   renderGrid();
   if (state.focusId) renderFocus();
@@ -979,15 +1026,18 @@ function closeLog() { $("#logSheet").classList.add("hidden"); }
 function renderPictures(p) {
   const set = (change) => () => api("POST", "/api/take_pictures", change).then(renderPictures).catch((e) => toast(e.message, true));
   const used = p.used_bytes >= 1e9 ? `${(p.used_bytes / 1e9).toFixed(1)} GB` : `${Math.ceil(p.used_bytes / 1e6)} MB`;
-  $("#picRows").replaceChildren(
-    optionRow("Save camera pictures with each take", [["On", p.on, set({ on: true })], ["Off", !p.on, set({ on: false })]],
-      p.paused ? `Paused: less than ${p.min_free_gb} GB free on this computer` : `Small copies for reviewing takes, not your recordings. Using ${used}`),
+  for (const box of [$("#picRows"), $("#toolPicRows")]) box.replaceChildren(
+    optionRow("Review copies", [["On", p.on, set({ on: true })], ["Off", !p.on, set({ on: false })]],
+      p.paused ? `Paused: less than ${p.min_free_gb} GB free on this computer` : ["Keeps a small copy of every camera with each take, to look at when reviewing it on the prompter. "
+        + "This slows a Raspberry Pi down; a PC has no trouble with it. Your recordings aren't affected.", p.used_bytes ? ` Using ${used}.` : ""].join("")),
     ...(p.on ? [optionRow("Delete them after", [[1, "1 day"], [7, "7 days"], [30, "30 days"], [0, "Only when space runs low"]]
       .map(([d, text]) => [text, p.keep_days === d, set({ keep_days: d })]))] : []));
 }
 
+const loadPictures = () => api("GET", "/api/take_pictures").then(renderPictures).catch(() => {});
+
 async function loadLog() {
-  api("GET", "/api/take_pictures").then(renderPictures).catch(() => {});
+  loadPictures();
   try {
     const r = await api("GET", "/api/takes");
     let events = null;
@@ -1039,10 +1089,15 @@ function parentOrigin() {
   } catch { return null; }
 }
 
-function captionMessage(e) {
-  if (!IN_FRAME || e.source !== window.parent || e.data?.type !== "multicam-captions") return false;
+// A message of that type from the page that holds multicam in its frame, and from nothing else
+function fromParent(e, type) {
+  if (!IN_FRAME || e.source !== window.parent || e.data?.type !== type) return false;
   const origin = parentOrigin();
-  if (origin && e.origin !== origin) return false;
+  return !origin || e.origin === origin;
+}
+
+function captionMessage(e) {
+  if (!fromParent(e, "multicam-captions")) return false;
   const phrases = Array.isArray(e.data.phrases) ? e.data.phrases : [];
   const text = phrases.slice(-2).map((p) => String(p?.text ?? "").trim()).filter(Boolean).join(" ").slice(-300);
   captions.text = text;
@@ -1059,6 +1114,28 @@ function renderCaptions() {
   $("#app").classList.toggle("captions-on", show);
   setText($("#captions span"), show ? captions.text : "");
 }
+
+// ---------------------------------------------------------------- the prompter's record button
+// Inside the PiPrompter, Record all is the prompter's own record button (its freestyle): a press only
+// tells the prompter, which starts or stops it and says how things stand:
+// {type: "multicam-record-state", state: "idle" | "recording", started_at, take_label?}.
+// Until it has said so once the button isn't shown: an older prompter has its own.
+const shoot = { known: false, recording: false, started: 0, label: "" };
+
+function recordStateMessage(e) {
+  if (!fromParent(e, "multicam-record-state")) return;
+  const d = e.data;
+  if (d.state !== "idle" && d.state !== "recording") return;
+  shoot.known = true;
+  shoot.recording = d.state === "recording";
+  shoot.started = shoot.recording ? Number(d.started_at) || 0 : 0;
+  shoot.label = typeof d.take_label === "string" ? d.take_label.slice(0, 200) : "";
+  renderTop();
+}
+
+// From the start: the prompter answers pad.js's "ready" at once, before init() has its answers
+window.addEventListener("message", captionMessage);
+window.addEventListener("message", recordStateMessage);
 
 // ---------------------------------------------------------------- mark
 // "That went wrong". Inside the PiPrompter the prompter is told directly (it logs the mark as it does
@@ -1101,6 +1178,7 @@ function openTools() {
   $("#toolSheet").classList.remove("hidden");
   renderPreviewRows();
   renderTools();
+  loadPictures();
   loadLutList();
 }
 // Preview quality for every camera at once, and what it does on each one.
@@ -1925,6 +2003,7 @@ function renderFullscreen() {
     b.title = label;
     b.querySelector("use").setAttribute("href", on ? "#i-full-exit" : "#i-full");
   }
+  fitTopbar();
 }
 
 function initFullscreen() {
@@ -1968,6 +2047,7 @@ async function init() {
   } catch (e) { toast("Could not load camera types", true); }
 
   $("#recAllBtn").onclick = async () => {
+    if (IN_FRAME) { window.parent.postMessage({ type: "multicam-pad", action: "record", press: true }, "*"); return; }
     const anyRec = state.cameras.some((c) => c.state.recording && c.state.connected);
     try {
       const r = await api("POST", "/api/record_all", { on: !anyRec });
@@ -1975,7 +2055,8 @@ async function init() {
     } catch (e) { toast(e.message, true); }
   };
   $("#markBtn").onclick = doMark;
-  window.addEventListener("message", captionMessage);
+  $("#moreBtn").onclick = () => (moreOpen() ? closeMore() : openMore());
+  document.addEventListener("pointerdown", (e) => { if (moreOpen() && !e.target.closest("#moreMenu, #moreBtn")) closeMore(); });
   $("#liveBtn").onclick = toggleLive;
   $("#logClose").onclick = closeLog;
   $("#logSheet").onclick = (e) => { if (e.target.id === "logSheet") closeLog(); };
@@ -2026,6 +2107,7 @@ async function init() {
   });
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {   // close whatever is on top
+      if (moreOpen()) { closeMore(); return; }
       if (state.quick) { e.preventDefault(); closeQuick(true); return; }
       const open = [["#copySheet", closeCopy], ["#logSheet", closeLog], ["#toolSheet", closeTools],
         ["#manager", closeManager], ["#picker", closePicker]].find(([id]) => !$(id).classList.contains("hidden"));
@@ -2044,6 +2126,8 @@ async function init() {
   });
   setInterval(() => { tickTimers(); markAllFrozen(); }, 500);
   setInterval(() => { if (state.switcher.pending) renderPending(); }, 200);
+  new ResizeObserver(fitTopbar).observe($(".topbar"));
+  document.fonts?.ready.then(() => { fittedFor = ""; fitTopbar(); });
   const resized = new ResizeObserver(redrawAll);
   resized.observe($("#app"));
   resized.observe($("#grid"));   // the live bar and captions change its size, not the window's

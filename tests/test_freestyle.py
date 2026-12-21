@@ -217,8 +217,9 @@ async def test_the_countdown_cuts_later_and_asking_again_cancels_it(aiohttp_clie
 def test_captions_only_from_the_page_holding_multicam_in_its_frame():
     from pathlib import Path
     app = (Path(__file__).parents[1] / "multicam" / "web" / "app.js").read_text(encoding="utf-8")
-    assert 'if (!IN_FRAME || e.source !== window.parent || e.data?.type !== "multicam-captions") return false;' in app
-    assert "if (origin && e.origin !== origin) return false;" in app
+    assert 'if (!fromParent(e, "multicam-captions")) return false;' in app
+    assert "if (!IN_FRAME || e.source !== window.parent || e.data?.type !== type) return false;" in app
+    assert "return !origin || e.origin === origin;" in app
     assert "location.ancestorOrigins[0]" in app
     assert 'window.addEventListener("message", captionMessage);' in app
 

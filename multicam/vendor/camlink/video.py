@@ -22,21 +22,26 @@ class VideoDecoder(threading.Thread):
     def __init__(self, on_frame: Callable[[av.VideoFrame, float], None], stop: threading.Event) -> None:
         super().__init__(daemon=True, name="video-decoder")
         self.on_frame = on_frame
+        self.on_held: Callable[[], None] = lambda: None   # multicam-viewer: a picture decoded but not shown
         self.stop_event = stop
         # Small queue: a 720p frame decodes in a few ms, so it stays near empty. The cap keeps a hiccup
         # from piling up seconds of stale frames, which would show up as lag.
-        self._queue: queue.Queue[tuple[bytes, float] | None] = queue.Queue(maxsize=90)
+        self._queue: queue.Queue[tuple[bytes, float, bool] | None] = queue.Queue(maxsize=90)
         self.frames = 0
         self.errors = 0               # access units FFmpeg could not decode
         self.dropped = 0
         self.callback_errors = 0
         self.codec_name: str | None = None   # nal.H264 or nal.HEVC, once known
 
-    def feed(self, data: bytes, first_packet: float = 0.0) -> None:
+    def feed(self, data: bytes, first_packet: float = 0.0, show: bool = True) -> bool:
+        """`show` False (multicam-viewer): decode it, for the pictures that build on it, but don't show it.
+        False if it was dropped."""
         try:
-            self._queue.put_nowait((data, first_packet))
+            self._queue.put_nowait((data, first_packet, show))
         except queue.Full:
             self.dropped += 1
+            return False
+        return True
 
     def reset(self) -> None:
         """A new live view session starts: drop what is still queued (stale) and restart the decoder."""
@@ -67,7 +72,7 @@ class VideoDecoder(threading.Thread):
             if item is None:
                 codec, self.codec_name = None, None   # a new session: the codec is found again
                 continue
-            data, first_packet = item
+            data, first_packet, show = item
             kind = codec_of(data)
             if kind and kind != self.codec_name:
                 codec, self.codec_name = self._codec(kind), kind
@@ -82,6 +87,9 @@ class VideoDecoder(threading.Thread):
             for index, frame in enumerate(frames):
                 self.frames += 1
                 try:
+                    if not show:
+                        self.on_held()
+                        continue
                     self.on_frame(frame, first_packet if index == 0 else 0.0)
                 except Exception as error:  # noqa: BLE001 - a failing consumer must not stop the decoder
                     self.callback_errors += 1

@@ -13,7 +13,7 @@ in milliseconds since 1970 (UTC). Both are from multicam's clock, not the phone'
 `GET /api/ping` answers:
 
 ```json
-{"app": "multicam-viewer", "version": "0.12.0", "api": 2, "pid": 1062}
+{"app": "multicam-viewer", "version": "0.13.0", "api": 3, "pid": 1062}
 ```
 
 `version` is the app's. `api` is the version of what this document describes, and is the same number
@@ -21,6 +21,8 @@ as `version` in the page's `ready` message (see "Captions from the prompter"). I
 something here is added or changed, so a newer prompter can tell what an older multicam can do.
 Multicam 0.11.0 and earlier don't send `api`, although their `ready` already says 1: they also ignore
 the `source` of `/api/record_all`. `api` 2 added a camera's picture during a take, and RT passed up as `record`.
+`api` 3 added the record button inside the frame, `fps` on the live pictures, and turned the pictures
+during a take off until someone turns them on.
 
 ## Starting and stopping every camera
 
@@ -113,7 +115,10 @@ Takes are kept in a `takes` folder next to multicam's config (the newest 200).
 
 ### A camera's picture during a take
 
-While anything records, multicam keeps a small copy of every connected camera's live picture, so a
+**Off unless turned on** (since 0.13): it slows a Raspberry Pi down. `on` in `GET /api/take_pictures` says
+which, and is worth reading before offering a review with pictures. Takes already copied stay readable.
+
+While it is on and anything records, multicam keeps a small copy of every connected camera's live picture, so a
 take can be looked back at with a camera beside its sound. Pictures only, no sound. They are the
 live view JPEGs as they come, never encoded again: up to 15 a second when the preview is phone-sized
 (the Light preview), up to 10 when it is larger. Every time is `ts` as above, so to line one up with
@@ -125,13 +130,13 @@ a sound recording: `ts` = when the sound started + the position in it.
 | `GET /api/takes/<take_id>/cameras/<camera_id>/proxy` | `{"ok": true, "take_id", "camera_id", "times": [1798047194215, ...]}`: when each picture was taken, in order. 404 if there are none |
 | `GET /api/takes/<take_id>/cameras/<camera_id>/proxy/frame?ts=1798047200000` | the JPEG on screen at that moment (the nearest end, outside the take). `X-Frame-Ts` and `X-Frame-N` say which |
 | `GET /api/takes/<take_id>/cameras/<camera_id>/proxy/frame?n=120` | picture number 120, counted from 0. May be cached, so better for playing |
-| `GET /api/take_pictures` | the setting: `{"ok": true, "on": true, "keep_days": 7, "min_free_gb": 3, "paused": false, "used_bytes": 0}` |
+| `GET /api/take_pictures` | the setting: `{"ok": true, "on": false, "keep_days": 7, "min_free_gb": 3, "paused": false, "used_bytes": 0}` |
 | `POST /api/take_pictures` | changes `on`, `keep_days` (0: until the space is needed) or `min_free_gb` |
 
 Pictures are written about once a second, so they can be read while the take is still going. They are
 deleted after `keep_days`, and sooner, oldest first, if the disk has less than `min_free_gb` free. If
 that isn't enough no more are saved (`paused`). They are in `take-pictures` next to multicam's config.
-The setting is in Live > Switch log. A page from another address can show the pictures in an `<img>`,
+The setting is Review copies, in Tools and in Live > Switch log. A page from another address can show the pictures in an `<img>`,
 but its scripts can't read the JSON (the browser stops that), so read the lists from a server.
 
 ## Live switching
@@ -227,8 +232,36 @@ The `ready` message multicam sends its parent now says what it can do, so the pr
 can stop drawing its own captions:
 
 ```json
-{"type": "multicam-pad", "ready": true, "version": 2, "captions": true, "switcher": true}
+{"type": "multicam-pad", "ready": true, "version": 3, "captions": true, "switcher": true,
+ "recordButton": true}
 ```
+
+## The record button in the frame
+
+Inside the frame, multicam's Record all button is the prompter's own record button. Multicam starts
+nothing itself: it tells the prompter, and shows what the prompter says.
+
+1. `recordButton: true` in `ready` says this multicam has the button. Without it (0.12 and earlier) the
+   prompter keeps a button of its own.
+2. The prompter answers `ready`, and every change after it, with:
+
+   ```json
+   {"type": "multicam-record-state", "state": "recording", "started_at": 1798047194215, "take_label": "Take 3"}
+   ```
+
+   `state` is `idle` or `recording`. `started_at` is milliseconds since 1970, for the running time (left
+   out: no time shown). `take_label` is optional. Accepted from the parent window only, as captions are.
+   The button stays hidden until the first of these arrives, so an older prompter never gets two buttons.
+3. A press (tap, click, or A on it) posts `{"type": "multicam-pad", "action": "record", "press": true}`:
+   start if idle, stop if recording. Multicam's button doesn't change until the prompter says so.
+4. RT only moves the highlight to the button. Where the button isn't shown, multicam posts
+   `{"type": "multicam-pad", "action": "record"}` without `press`: move to your own button, start nothing.
+
+## Fewer pictures a second
+
+`/frames?...&fps=10` (WebSocket) and `/stream/<camera_id>?q=light&fps=10` (for an `<img>`) send at most
+that many pictures a second of each camera, for small views on a slow machine. On an open `/frames`
+the text message `fps=10` changes it, and `fps=0` takes the limit off.
 
 ## Controller buttons
 
@@ -242,7 +275,7 @@ uses:
 | D-pad, left stick | move the highlight |
 | Right stick up/down | scroll |
 | LB, RB | a camera's settings (⋯): the tab before or after. Otherwise: the camera before or after in the live switcher (A cuts to it), turning live switching on first if it is off |
-| RT | straight to Record all / Stop all, closing anything open over the page (then A). In the prompter's frame that button isn't shown: multicam closes what is open and posts `{type: "multicam-pad", action: "record"}` to its parent |
+| RT | straight to Record all / Stop all, closing anything open over the page (then A). In the prompter's frame, see "The record button in the frame" |
 | X | mark, only while recording and only when multicam is the whole page |
 | Y | into the highlighted camera's quick settings (on the grid, the live picture or a camera in the switcher), and again to come back |
 | LT | free |
