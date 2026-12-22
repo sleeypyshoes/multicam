@@ -76,7 +76,8 @@ def _exposure_gain(iso: str, shutter: str, aperture: str) -> float:
     return max(0.08, min(gain, 4.0))
 
 
-SIM_LENS = [[0, 0.19], [13000, 0.3], [26000, 0.5], [39000, 1.0], [52000, 3.0], [60000, 10.0], [65535, None]]
+# From far to near, as the A7 IV gives them, with a very large distance for infinity
+SIM_LENS = [[0, 655.35], [5500, 10.0], [13500, 3.0], [26500, 1.0], [39500, 0.5], [52500, 0.3], [65535, 0.19]]
 
 
 class SimulatedCamera(Camera):
