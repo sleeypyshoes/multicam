@@ -23,7 +23,7 @@ Multicam 0.11.0 and earlier don't send `api`, although their `ready` already say
 the `source` of `/api/record_all`. `api` 2 added a camera's picture during a take, and RT passed up as `record`.
 `api` 3 added the record button inside the frame, `fps` on the live pictures, and turned the pictures
 during a take off until someone turns them on. `api` 4 added cameras that are turned off, cameras on hold,
-`?view=` for the sizes and passing messages up to the prompter.
+turned pictures, `?view=` for the sizes and passing messages up to the prompter.
 
 ## Starting and stopping every camera
 
@@ -57,6 +57,18 @@ A change to a camera on hold is refused with status 423 and
 
 Turning off the live camera makes the first one left live: a `switch` like any other, with `source: "camera_off"`.
 Turning one off here doesn't stop it if it is recording.
+
+## Turned pictures
+
+`rotation` on every camera: how far each screen turns its picture, in degrees clockwise (0, 90, 180 or 270; 0 when left
+out). It is for viewing only: the camera, its recordings and the pictures multicam sends are never turned, so a page
+that draws them itself has to turn them. `focus_boxes` and a `focus_point` stay in the camera's own frame.
+It works on hold and during a take, and is kept between runs.
+
+| Address | Does |
+|---|---|
+| `POST /api/cameras/<id>/rotation` `{"rotation": 90}` | turns one camera's picture |
+| `POST /api/rotation` `{"rotation": 90}` | every camera |
 
 ## The WebSocket, `/ws`
 

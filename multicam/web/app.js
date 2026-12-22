@@ -238,6 +238,7 @@ function connectWs() {
     const msg = JSON.parse(ev.data);
     if (msg.type === "snapshot") {
       state.cameras = msg.cameras;
+      state.cameras.forEach(keepTurn);
       state.layout = msg.layout;
       state.maxCameras = msg.max_cameras;
       state.version = msg.version || "";
@@ -248,7 +249,7 @@ function connectWs() {
       state.holdRec = !!msg.hold_rec;
       setSwitcher(msg.switcher);
       state.cameras.forEach(trackRec);
-      state.cameras.forEach((c) => setFocusBoxes(c.id, c.state.focus_boxes));
+      state.cameras.forEach((c) => { setFocusBoxes(c.id, c.state.focus_boxes); setRotation(c.id, c.rotation); });
       renderAll();
     } else if (msg.type === "freestyle_mark") {
       toast(msg.take_id ? "Marked" : "Marked (nothing is recording)", msg.take_id ? "ok" : "warning");
@@ -269,6 +270,8 @@ function connectWs() {
       setFocusBoxes(msg.camera_id, msg.boxes);
     } else if (msg.type === "camera") {
       setFocusBoxes(msg.camera.id, msg.camera.state.focus_boxes);
+      keepTurn(msg.camera);
+      setRotation(msg.camera.id, msg.camera.rotation);
       const i = state.cameras.findIndex((c) => c.id === msg.camera.id);
       if (i >= 0) state.cameras[i] = msg.camera; else state.cameras.push(msg.camera);
       trackRec(msg.camera);
@@ -319,6 +322,41 @@ async function holdCamera(cam, on) {
 }
 
 // The two switches at the top of a camera's settings
+// ---------------------------------------------------------------- turned pictures
+// For viewing only, and the same on every screen. The camera isn't touched, so it works on hold too.
+const turning = new Map();   // camId -> { rotation, asks }: asked for here and not answered yet
+async function setRotationOf(cam, rotation) {
+  if (!cam) return api("POST", "/api/rotation", { rotation }).catch((e) => toast(e.message, "error"));
+  const was = cam.rotation, id = cam.id;
+  turning.set(id, { rotation, asks: (turning.get(id)?.asks || 0) + 1 });
+  showRotation(cam, rotation);   // at once, so quick taps add up
+  let failed = false;
+  try { await api("POST", `/api/cameras/${id}/rotation`, { rotation }); } catch (e) { failed = true; toast(e.message, "error"); }
+  const t = turning.get(id);
+  if (--t.asks) return;
+  turning.delete(id);
+  const now = state.cameras.find((c) => c.id === id);
+  if (failed && now) showRotation(now, was);
+}
+function showRotation(cam, rotation) {
+  cam.rotation = rotation;
+  setRotation(cam.id, rotation);
+  updateCamera(cam);
+}
+// News from the server that is older than the last tap mustn't turn the picture back for a moment
+const keepTurn = (cam) => { if (turning.has(cam.id)) cam.rotation = turning.get(cam.id).rotation; };
+function turnCam(camId) {
+  const cam = state.cameras.find((c) => c.id === camId);
+  if (cam) setRotationOf(cam, ((cam.rotation || 0) + 90) % 360);
+}
+
+function renderRotateRows() {
+  const cams = state.cameras, item = (label, r) => [label, cams.every((c) => (c.rotation || 0) === r), () => setRotationOf(null, r)];
+  fill($("#rotateRows"), cams.map((c) => c.rotation), () => cams.length ? [
+    optionRow("Rotate all", [item("Horizontal", 0), item("Vertical (90°)", 90), item("Vertical (270°)", 270)],
+      "Turns the pictures on every screen, for viewing only. Recordings aren't changed. ⟳ under a picture turns just that one.")] : []);
+}
+
 function renderSwitches(cam) {
   const on = isOn(cam), held = !!cam.held;
   fill($("#camSwitches"), [cam.id, on, held, state.holdRec], () => [
@@ -433,12 +471,32 @@ function statusOf(cam) {
   return ["", "Offline"];
 }
 
+// Turning a picture never moves a tile or its buttons. Only when turning is over does the grid change, once and in
+// one step, and only where upright pictures gain from it: every picture upright (all side by side), or one of two
+// (it needs less width). Tiles always keep their order.
+const isUpright = (cam) => (cam.rotation || 0) % 180 === 90;
+const GRID_SETTLES_MS = 1000;
+let gridShape = null, gridNext = null, gridTimer = null;   // "uw": the first shown camera is upright, the second is wide
+
+function settleGrid() {
+  if (liveOn()) { clearTimeout(gridTimer); gridShape = gridNext = null; return; }
+  const want = camsOn().slice(0, gridCount()).map((c) => (isUpright(c) ? "u" : "w")).join("");
+  if (gridShape?.length !== want.length) { clearTimeout(gridTimer); gridShape = gridNext = want; }
+  if (want === gridNext) return;
+  gridNext = want;
+  clearTimeout(gridTimer);
+  if (want !== gridShape) gridTimer = setTimeout(() => { gridShape = gridNext; renderGrid(); drawAllNow(); }, GRID_SETTLES_MS);
+}
+
 function renderGrid() {
+  settleGrid();
   if (liveOn()) return renderLiveGrid();
   const grid = $("#grid");
   const n = gridCount(), on = camsOn(), off = state.cameras.filter((c) => !isOn(c));
   const shown = on.slice(0, n);
-  grid.className = "grid" + (n === 2 ? " n2" : n === 4 ? " n4" : "");
+  grid.className = "grid" + (n === 2 ? " n2" : n === 4 ? " n4" : "")
+    + (/^uu+$/.test(gridShape) ? " all-upright" : n === 2 && /^(uw|wu)$/.test(gridShape) ? ` ${gridShape}` : "");
+  grid.style.setProperty("--shown", shown.length);
   const old = new Map([...grid.querySelectorAll(".tile[data-id]")].map((t) => [t.dataset.id, t]));
   fill(grid, [n, shown.map((c) => c.id), state.cameras.length < state.maxCameras, off.map((c) => [c.id, c.name])], () =>
     [...Array.from({ length: n }, (_, i) => {
@@ -534,6 +592,7 @@ function fillTile(tile, cam) {
   const s = cam.state;
   const [cls, text] = statusOf(cam);
   tile.classList.toggle("recording", s.recording);
+  tile.classList.toggle("upright", isUpright(cam));
   fillTally(tile, cam);
   tile.querySelector(".status").className = "status " + cls;
   setText(tile.querySelector(".label"), cam.name);
@@ -571,7 +630,7 @@ function fillTile(tile, cam) {
 
 function updateCamera(cam) {
   const tile = document.querySelector(`.tile[data-id="${cam.id}"]`);
-  if (tile && isOn(cam)) fillTile(tile, cam);
+  if (tile && isOn(cam)) { fillTile(tile, cam); settleGrid(); }
   else renderGrid();
   fillCardStrip(cam);
   if (state.quick?.camId === cam.id) renderQuick();
@@ -579,7 +638,7 @@ function updateCamera(cam) {
   if (state.focusId === cam.id) renderFocus();
   renderTop();
   if (!$("#manager").classList.contains("hidden")) renderCamList();
-  if (!$("#toolSheet").classList.contains("hidden")) { renderPreviewRows(); renderHoldRows(); }
+  if (!$("#toolSheet").classList.contains("hidden")) { renderPreviewRows(); renderHoldRows(); renderRotateRows(); }
 }
 
 // ---------------------------------------------------------------- top bar
@@ -913,8 +972,9 @@ async function focusAt(camId, canvas, clientX, clientY) {
   if (!touch || !cam.state.connected) return;
   if (cam.held) return heldToast(cam);
   const r = canvas.getBoundingClientRect();
-  const x = (clientX - r.left) / r.width, y = (clientY - r.top) / r.height;
-  if (!(x >= 0 && x <= 1 && y >= 0 && y <= 1)) return;   // the black beside the picture
+  const u = (clientX - r.left) / r.width, v = (clientY - r.top) / r.height;
+  if (!(u >= 0 && u <= 1 && v >= 0 && v <= 1)) return;   // the black beside the picture
+  const [x, y] = toCamera(cam.rotation || 0, u, v);   // the camera's own frame, whichever way the picture is shown
   if (!touch.available) { markTap(camId, x, y, "error"); toast(`${cam.name}: ${touch.reason}`, "warning"); return; }
   markTap(camId, x, y, "asking");
   const result = await applySetting(camId, "focus_point", `${x.toFixed(4)},${y.toFixed(4)}`);
@@ -1058,6 +1118,7 @@ function renderPane() {
 function fillCardStrip(cam) {
   const item = document.querySelector(`.switch-item[data-cam="${cam.id}"]`);
   if (!item) return;
+  item.classList.toggle("upright", isUpright(cam));
   const strip = item.querySelector(".card-strip");
   strip.classList.toggle("stale", !cam.state.connected);
   fillStrip(strip, cam, true);
@@ -1268,7 +1329,11 @@ function renderToolButtons() {
   const id = state.focusId, mine = camTools(id);
   const button = (label, on, onclick) => el("button", { class: "btn toggle" + (on ? " on" : ""), onclick }, label);
   const flip = (key) => () => { tools[key] = !tools[key]; saveTools(); renderToolButtons(); };
-  fill($("#toolButtons"), [id, tools, mine], () => [
+  const cam = focusCam();
+  if (!cam) return;
+  $(".focus-view").classList.toggle("upright", isUpright(cam));
+  fill($("#toolButtons"), [id, tools, mine, cam.rotation], () => [
+    button(cam.rotation ? `Rotate · ${cam.rotation}°` : "Rotate", !!cam.rotation, () => turnCam(id)),
     ...TOOL_BUTTONS.map(([key, label]) => button(label, tools[key], flip(key))),
     button("LUT", mine.lutOn && mine.lut, () => {
       if (!mine.lut) return openTools();
@@ -1286,6 +1351,7 @@ function openTools() {
   $("#toolSheet").classList.remove("hidden");
   renderPreviewRows();
   renderHoldRows();
+  renderRotateRows();
   renderTools();
   loadPictures();
   loadLutList();
@@ -1615,7 +1681,7 @@ function fillStrip(bottom, cam, pane = false) {
   const open = state.quick?.camId === cam.id && state.quick.pane === pane ? state.quick.key : null;
   const shows = [items.map((i) => [i.key, i.shown, i.pending, i.lock]), focus && [focus.shown, focus.pending, focus.lock],
     area && area.shown,
-    af && [afBusy, afLock], s.connected, s.recording, armed, open, state.recBusy[cam.id], cam.held, recLocked(cam)];
+    af && [afBusy, afLock], s.connected, s.recording, armed, open, state.recBusy[cam.id], cam.held, recLocked(cam), cam.rotation];
   fill(bottom, shows, () => {
     const readouts = items.map((it) => {
       const text = it.key === "exposure_comp" ? evText(it.shown) : String(it.shown);
@@ -1648,6 +1714,9 @@ function fillStrip(bottom, cam, pane = false) {
       el("span", { class: "dot" }), s.recording && !armed ? el("span", { class: "timer" },
         state.recStart[cam.id] ? fmtTimer(now - state.recStart[cam.id]) : "00:00") : el("span", { class: "rec-word" }, label)));
     }
+    actions.push(el("button", { class: "chip rotate", "data-key": "rotate",
+      title: `Turn the picture 90° on every screen, for viewing only${cam.rotation ? `. Now ${cam.rotation}°` : ""}`, "aria-label": `Rotate ${cam.name}`,
+      onclick: (e) => { e.stopPropagation(); turnCam(cam.id); } }, icon("rotate")));
     actions.push(el("button", { class: "chip hold" + (cam.held ? " on" : ""), "data-key": "hold", "aria-pressed": cam.held ? "true" : "false",
       title: cam.held ? "On hold: nobody can change its settings. Tap to release" : "Hold: lock this camera's settings for everyone",
       "aria-label": cam.held ? `Release ${cam.name}` : `Hold ${cam.name}`,
@@ -2168,7 +2237,7 @@ function renderAll() {
   renderTop();
   renderLive();   // the live bar, then the focus view or the grid
   if (!$("#manager").classList.contains("hidden")) renderCamList();
-  if (!$("#toolSheet").classList.contains("hidden")) { renderPreviewRows(); renderHoldRows(); }
+  if (!$("#toolSheet").classList.contains("hidden")) { renderPreviewRows(); renderHoldRows(); renderRotateRows(); }
 }
 
 async function init() {

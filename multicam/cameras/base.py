@@ -269,6 +269,9 @@ class Camera:
         self.enabled = True
         # On hold (locked) by the user: nobody can change its settings, on any screen
         self.held = False
+        # How far every screen turns its picture, in degrees clockwise: 0, 90, 180 or 270. For viewing only: the
+        # camera and its recordings never change.
+        self.rotation = 0
         self.restarting = asyncio.Lock()   # held while it is stopped or started, so quick changes don't cross
 
     def check_hold(self) -> None:
@@ -471,6 +474,7 @@ class Camera:
             "options": {k: v for k, v in self.options.items() if k not in ("password",)},
             "enabled": self.enabled,
             "held": self.held,
+            "rotation": self.rotation,
             "state": {**self.state.to_dict(), "battery_time": self.battery_time()},
         }
 

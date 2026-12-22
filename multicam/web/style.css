@@ -100,6 +100,15 @@ button, input, select { font: inherit; color: inherit; }
   padding: 0 6px 6px; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
 .grid.n2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .grid.n4 { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(2, minmax(0, 1fr)); }
+/* Upright pictures (turned 90 or 270 degrees). See settleGrid(): tiles keep their order, and change size once. */
+.grid.n2.uw { grid-template-columns: minmax(0, .6fr) minmax(0, 1fr); }
+.grid.n2.wu { grid-template-columns: minmax(0, 1fr) minmax(0, .6fr); }
+@media (min-aspect-ratio: 1/1) {
+  .grid.all-upright { grid-template-columns: repeat(var(--shown), minmax(0, 1fr)); grid-template-rows: minmax(0, 1fr); }
+  .grid.all-upright > .tile.empty { display: none; }
+}
+/* Beside an upright picture: the panel's colour, not black bars */
+.tile.upright > .pic, .focus-view.upright, .switch-item.upright .card-pic { background: var(--panel); }
 .tile { position: relative; background: #000; border-radius: var(--radius); overflow: hidden; display: flex;
   flex-direction: column; cursor: pointer; min-height: 0; min-width: 0; container-type: inline-size; }
 .tile::after { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; z-index: 3;
@@ -190,11 +199,12 @@ canvas { display: block; }
   .chip.rec-btn:not(.armed):not(.on) .rec-word { display: none; }
 }
 @container (max-width: 340px) { .bottom .q.exposure_comp { display: none; } }
-@container (max-width: 300px) { .readouts { flex-wrap: wrap; justify-content: flex-start; } .quick-actions { flex: 1 0 100%; justify-content: flex-end; } }
+@container (max-width: 300px) { .readouts { flex-wrap: wrap; justify-content: flex-start; } .quick-actions { flex: 1 0 100%; gap: 3px; }
+  .quick-actions .chip { flex: 1 1 36px; min-width: 0; padding: 0 3px; } }
 
 /* On hold: the values stay readable, with a padlock, and can't be tapped open */
 .chip .icon { width: 1.3em; height: 1.3em; }
-.chip.hold { padding: 0 8px; }
+.chip.hold, .chip.rotate { padding: 0 8px; }
 .chip.hold.on { background: var(--accent); color: var(--on-accent); }
 .bottom .q .icon { width: .7em; height: .7em; margin-right: 4px; color: var(--accent); }
 .bottom .q + .q .icon { display: none; }   /* one padlock for the row */
@@ -492,7 +502,7 @@ html:-webkit-full-screen { background: var(--bg); }
   .preview-cams .hint { grid-column: 1 / -1; margin-bottom: 4px; }
 }
 @media (max-aspect-ratio: 1/1) {
-  .grid.n2 { grid-template-columns: minmax(0, 1fr); grid-template-rows: repeat(2, minmax(0, 1fr)); }
+  .grid.n2, .grid.n2.uw, .grid.n2.wu { grid-template-columns: minmax(0, 1fr); grid-template-rows: repeat(2, minmax(0, 1fr)); }
 }
 /* A phone or an upright tablet: the buttons get a row of their own */
 @media (max-width: 820px) {

@@ -31,7 +31,7 @@ from .qr import qr_svg
 from .cameras.sony_remote_api import discover as sony_discover
 from .wifi_list import networks as wifi_networks
 from .copy_settings import COPY_KEYS, copy_settings
-from .manager import CameraManager
+from .manager import ROTATIONS, CameraManager
 from .takes import to_csv
 
 log = logging.getLogger(__name__)
@@ -333,6 +333,23 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None) -> web.A
             return json_error("Send on: true or false")
         manager.set_held(data["on"], cam.id)
         return web.json_response({"ok": True, "camera": cam.to_dict()})
+
+    async def rotate(request: web.Request, cam_id: str | None):
+        rotation = (await body(request)).get("rotation")
+        if type(rotation) is not int or rotation not in ROTATIONS:   # not True, 90.0 or "90"
+            return json_error("Send rotation: 0, 90, 180 or 270")
+        manager.set_rotation(rotation, cam_id)
+        return web.json_response({"ok": True, "rotation": {c.id: c.rotation for c in manager.cameras}})
+
+    @routes.post("/api/cameras/{cam_id}/rotation")
+    async def rotate_one(request: web.Request):
+        """{rotation}: how far every screen turns this camera's picture, clockwise. The camera isn't touched."""
+        return await rotate(request, cam_or_404(request).id)
+
+    @routes.post("/api/rotation")
+    async def rotate_all(request: web.Request):
+        """The same for every camera."""
+        return await rotate(request, None)
 
     @routes.post("/api/hold")
     async def hold_all(request: web.Request):

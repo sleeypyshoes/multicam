@@ -24,6 +24,7 @@ log = logging.getLogger(__name__)
 MAX_CAMERAS = 4
 TICK_SECONDS = 20   # how often time-based readouts (battery time left) are checked for a change
 
+ROTATIONS = (0, 90, 180, 270)
 DEFAULT_CONFIG: dict[str, Any] = {
     "layout": "auto",  # auto | 1 | 2 | 4
     "preview_quality": "",   # the last preset chosen for every camera at once ("" = never)
@@ -69,7 +70,7 @@ class CameraManager:
             return
         self.config["cameras"] = [
             {"id": c.id, "name": c.name, "driver": c.driver, "enabled": c.enabled, "held": c.held,
-             "options": c.options} for c in self.cameras
+             "rotation": c.rotation, "options": c.options} for c in self.cameras
         ]
         tmp = self.config_path.with_suffix(".tmp")
         tmp.write_text(json.dumps(self.config, indent=2), encoding="utf-8")
@@ -84,6 +85,7 @@ class CameraManager:
                   dict(entry.get("options") or {}))
         cam.enabled = entry.get("enabled") is not False
         cam.held = entry.get("held") is True
+        cam.rotation = entry.get("rotation") if entry.get("rotation") in ROTATIONS else 0
         cam.add_listener(self._on_camera_change)
         cam.on_options_changed = self.save
         cam.on_boxes = self._on_boxes
@@ -209,6 +211,17 @@ class CameraManager:
             cam.held = on
         if changed:
             log.info("%s: %s", "on hold" if on else "released", ", ".join(c.id for c in changed))
+            self.save()
+        for cam in changed:
+            cam.notify()
+
+    def set_rotation(self, rotation: int, cam_id: str | None = None) -> None:
+        """Turn a camera's picture (or every camera's) on every screen. Nothing is sent to the camera, so it works
+        on hold and during a take."""
+        changed = [c for c in ([self.get(cam_id)] if cam_id else self.cameras) if c.rotation != rotation]
+        for cam in changed:
+            cam.rotation = rotation
+        if changed:
             self.save()
         for cam in changed:
             cam.notify()

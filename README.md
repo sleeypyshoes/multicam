@@ -21,6 +21,8 @@ for a slim Raspberry Pi touchscreen monitor (Pi 5 / CM5 with a ~7" screen).
 - If a camera drops out, its last picture stays up, clearly marked **NOT LIVE**,
   while the app reconnects
 - Turn a camera off without removing it: nothing looks for it until you turn it on again
+- **Rotate** a picture (⟳ under it, or every camera in Tools) to frame upright shots, alone or next to wide ones.
+  For viewing only: the recording isn't changed
 - **Hold** a camera (the padlock): its settings and focus can't be changed from any screen
 - Add, edit, reorder and remove cameras on the device; settings are saved
 - A simulated camera so you can try everything without a camera

@@ -378,6 +378,8 @@ function playerFor(id) {
   return players.get(id);
 }
 function redrawAll() { for (const p of players.values()) p.redraw(); }
+// At once rather than on the next frame: when the layout changes, the pictures change size in the same step
+function drawAllNow() { for (const p of players.values()) for (const v of p.views) drawView(v, p); }
 
 // Shows a camera in a canvas. `hist` is an optional canvas for the histogram.
 function attachView(canvas, camId, hist = null) {
@@ -407,12 +409,27 @@ function playOnly(ids, slow = []) {
   for (const id of ids) { playerFor(id).setLimit(slow.includes(id) ? SLOW_FPS : 0); playerFor(id).start(); }
 }
 
+// ---------------------------------------------------------------- turned pictures
+// A camera's picture can be shown turned clockwise by 0, 90, 180 or 270 degrees, the same on every screen. Only the
+// drawing turns. Places on the picture (taps, focus frames) stay in the camera's own frame, 0..1 from its top left.
+const rotations = new Map();   // camId -> degrees
+const rotationOf = (id) => rotations.get(id) || 0;
+function setRotation(id, degrees = 0) {
+  if (rotationOf(id) === degrees) return;
+  rotations.set(id, degrees);
+  players.get(id)?.redraw();
+}
+// A place in the camera's frame -> where it is on the turned picture, and back
+const toScreen = (rot, x, y) => (rot === 90 ? [1 - y, x] : rot === 180 ? [1 - x, 1 - y] : rot === 270 ? [y, 1 - x] : [x, y]);
+const toCamera = (rot, u, v) => toScreen((360 - rot) % 360, u, v);
+
 // ---------------------------------------------------------------- drawing
 function drawView(view, player) {
   const { canvas, ctx } = view, bmp = player.bitmap, box = canvas.parentElement;
   if (!bmp || !box || !box.clientWidth || !box.clientHeight) return;
   const cam = camTools(view.camId);
-  const shape = (bmp.width * cam.squeeze) / bmp.height;
+  const rotation = rotationOf(view.camId), upright = rotation % 180 === 90;
+  const own = (bmp.width * cam.squeeze) / bmp.height, shape = upright ? 1 / own : own;
   const cssW = Math.min(box.clientWidth, box.clientHeight * shape), cssH = cssW / shape;
   const scale = Math.min(window.devicePixelRatio || 1, 1920 / cssW);
   const w = Math.max(1, Math.round(cssW * scale)), h = Math.max(1, Math.round(cssH * scale));
@@ -422,7 +439,16 @@ function drawView(view, player) {
 
   const lut = cam.lutOn && cam.lut ? cam.lut : "";
   const needsGpu = tools.zebra || tools.peaking || tools.falseColour || lut;
-  if (!needsGpu || !gpu.draw(ctx, bmp, w, h, lut, scale)) ctx.drawImage(bmp, 0, 0, w, h);
+  // The picture is drawn the camera's way up (pw x ph) onto a turned canvas; the rest is drawn the viewer's way up
+  const [pw, ph] = upright ? [h, w] : [w, h];
+  if (rotation) {
+    ctx.save();
+    ctx.translate(w / 2, h / 2);
+    ctx.rotate((rotation * Math.PI) / 180);
+    ctx.translate(-pw / 2, -ph / 2);
+  }
+  if (!needsGpu || !gpu.draw(ctx, bmp, pw, ph, lut, scale)) ctx.drawImage(bmp, 0, 0, pw, ph);
+  if (rotation) ctx.restore();
   if (tools.guides) drawGuides(ctx, w, h, scale);
   drawFocus(ctx, view.camId, w, h, scale);
 
@@ -492,12 +518,17 @@ function bracket(ctx, x, y, w, h, colour, scale) {
 }
 
 function drawFocus(ctx, id, w, h, scale) {
-  if (tools.focusBoxes) for (const b of focusBoxes.get(id) || [])
-    bracket(ctx, b.x * w, b.y * h, b.w * w, b.h * h, BOX_COLOURS[b.state] || "#fff", scale);
+  const rot = rotationOf(id);
+  if (tools.focusBoxes) for (const b of focusBoxes.get(id) || []) {
+    const [u1, v1] = toScreen(rot, b.x, b.y), [u2, v2] = toScreen(rot, b.x + b.w, b.y + b.h);
+    bracket(ctx, Math.min(u1, u2) * w, Math.min(v1, v2) * h, Math.abs(u2 - u1) * w, Math.abs(v2 - v1) * h,
+      BOX_COLOURS[b.state] || "#fff", scale);
+  }
   const tap = tapMarks.get(id);
   if (!tap || (tap.state !== "asking" && performance.now() - tap.at > TAP_SHOWS_MS)) return;
   const r = Math.max(18 * scale, Math.min(w, h) * 0.05), ring = new Path2D();
-  ring.arc(tap.x * w, tap.y * h, r, 0, Math.PI * 2);
+  const [u, v] = toScreen(rot, tap.x, tap.y);
+  ring.arc(u * w, v * h, r, 0, Math.PI * 2);
   ctx.strokeStyle = "rgba(0,0,0,.6)"; ctx.lineWidth = 5 * scale; ctx.stroke(ring);
   ctx.strokeStyle = tap.state === "error" ? "#ff5a50" : "#f2b84b"; ctx.lineWidth = 2.5 * scale; ctx.stroke(ring);
 }
