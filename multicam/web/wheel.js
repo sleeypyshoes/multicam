@@ -339,7 +339,7 @@ function renderFocusBar() {
 function placeFocusBar() {
   const strip = focusBar.on && document.querySelector(stripOf(focusBar.on));
   if (!strip) return;
-  const r = strip.getBoundingClientRect(), app = $("#app").getBoundingClientRect(), bar = $("#focusBar");
+  const r = (phoneLook() && strip.querySelector(".readouts") || strip).getBoundingClientRect(), app = $("#app").getBoundingClientRect(), bar = $("#focusBar");
   Object.assign(bar.style, { left: `${r.left - app.left}px`, top: `${r.top - app.top}px`, width: `${r.width}px`, height: `${r.height}px` });
   bar.classList.toggle("two", r.height >= 84);
 }

@@ -539,7 +539,7 @@ function bracket(ctx, x, y, w, h, colour, scale) {
 
 function drawFocus(ctx, id, w, h, scale) {
   const rot = rotationOf(id);
-  if (tools.focusBoxes) for (const b of focusBoxes.get(id) || []) {
+  if (tools.focusBoxes && !cleanHides(id)) for (const b of focusBoxes.get(id) || []) {
     const [u1, v1] = toScreen(rot, b.x, b.y), [u2, v2] = toScreen(rot, b.x + b.w, b.y + b.h);
     bracket(ctx, Math.min(u1, u2) * w, Math.min(v1, v2) * h, Math.abs(u2 - u1) * w, Math.abs(v2 - v1) * h,
       BOX_COLOURS[b.state] || "#fff", scale);

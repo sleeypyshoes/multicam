@@ -215,7 +215,8 @@ const TOAST_CLEAR = ".captions, .tile .bottom, .card-strip, .off-tile, .form-act
 function placeToasts() {
   if (!toasts.cards.length) return;
   const box = $("#toasts"), app = $("#app").getBoundingClientRect(), left = box.getBoundingClientRect().left;
-  const rows = [...document.querySelectorAll(TOAST_CLEAR)].map((n) => n.getBoundingClientRect())
+  const rows = [...document.querySelectorAll(phoneLook() ? TOAST_CLEAR.replace(".tile .bottom", ".tile .readouts") : TOAST_CLEAR)]
+    .filter((n) => getComputedStyle(n).visibility !== "hidden").map((n) => n.getBoundingClientRect())
     .filter((r) => r.height && r.right > left && r.bottom > app.top).sort((a, b) => b.bottom - a.bottom);
   let edge = app.bottom - 12;
   for (const r of rows) if (r.top < edge && r.bottom > edge - 60) edge = r.top - 8;
@@ -475,14 +476,27 @@ function statusOf(cam) {
 
 // Turning a picture never moves a tile or its buttons. Only when turning is over does the grid change, once and in
 // one step, and only where upright pictures gain from it: every picture upright (all side by side), or one of two
-// (it needs less width). Tiles always keep their order.
+// (it needs less width). On phones and in the clean view a mix is fitted too: see placePictures().
 const isUpright = (cam) => (cam.rotation || 0) % 180 === 90;
 const GRID_SETTLES_MS = 1000;
+// Upright on screen: turned, or a camera that sends an upright picture itself (then a turn makes it wide)
+const sentTall = new Map();
+function showsTall(cam) {
+  const b = players.get(cam.id)?.bitmap;
+  if (b) sentTall.set(cam.id, b.height > b.width);
+  return isUpright(cam) !== !!sentTall.get(cam.id);
+}
+// The cameras in the grid, how many places it has, and those a phone shows as one slim row each (never connected yet)
+function gridCams() {
+  const waiting = phoneLook() ? notSeen() : [], on = camsOn().filter((c) => !waiting.includes(c));
+  const n = phoneLook() && state.layout === "auto" ? Math.max(1, Math.min(4, on.length)) : gridCount();
+  return { waiting, on, n, shown: on.slice(0, n) };
+}
 let gridShape = null, gridNext = null, gridTimer = null;   // "uw": the first shown camera is upright, the second is wide
 
 function settleGrid() {
   if (liveOn()) { clearTimeout(gridTimer); gridShape = gridNext = null; return; }
-  const want = camsOn().slice(0, gridCount()).map((c) => (isUpright(c) ? "u" : "w")).join("");
+  const want = gridCams().shown.map((c) => (showsTall(c) ? "u" : "w")).join("");
   if (gridShape?.length !== want.length) { clearTimeout(gridTimer); gridShape = gridNext = want; }
   if (want === gridNext) return;
   gridNext = want;
@@ -494,13 +508,12 @@ function renderGrid() {
   settleGrid();
   if (liveOn()) return renderLiveGrid();
   const grid = $("#grid");
-  const n = gridCount(), on = camsOn(), off = state.cameras.filter((c) => !isOn(c));
-  const shown = on.slice(0, n);
+  const { waiting, on, n, shown } = gridCams(), off = [...waiting, ...state.cameras.filter((c) => !isOn(c))];
   grid.className = "grid" + (n === 2 ? " n2" : n === 4 ? " n4" : "")
     + (/^uu+$/.test(gridShape) ? " all-upright" : n === 2 && /^(uw|wu)$/.test(gridShape) ? ` ${gridShape}` : "");
   grid.style.setProperty("--shown", shown.length);
   const old = new Map([...grid.querySelectorAll(".tile[data-id]")].map((t) => [t.dataset.id, t]));
-  fill(grid, [n, shown.map((c) => c.id), state.cameras.length < state.maxCameras, off.map((c) => [c.id, c.name])], () =>
+  fill(grid, [n, shown.map((c) => c.id), state.cameras.length < state.maxCameras, off.map((c) => [c.id, c.name, isOn(c)])], () =>
     [...Array.from({ length: n }, (_, i) => {
       const cam = shown[i];
       if (cam) return old.get(cam.id) || buildTile(cam);
@@ -511,8 +524,9 @@ function renderGrid() {
     }),
     // The cameras that are off: one slim row under the pictures
     off.length ? el("div", { class: "off-row" }, off.map((c) => el("div", { class: "off-tile", "data-off": c.id },
-      icon("power"), el("b", {}, c.name), el("span", {}, "Off"),
-      el("button", { class: "btn", id: `turn-on-${c.id}`, onclick: () => turnCamera(c, true) }, "Turn on")))) : null]);
+      icon("power"), el("b", {}, c.name), el("span", {}, isOn(c) ? "Not connected" : "Off"),
+      el("button", { class: "btn", id: `turn-on-${c.id}`, onclick: () => turnCamera(c, !isOn(c)) }, isOn(c) ? "Turn off" : "Turn on")))) : null]);
+  fitGrid(grid, shown, gridShape);
   for (const cam of shown) fillTile(grid.querySelector(`.tile[data-id="${cam.id}"]`), cam);
   if (state.quick && !grid.querySelector(`.tile[data-id="${state.quick.camId}"]`)) closeQuick();
   renderFocusBar();
@@ -613,7 +627,8 @@ function buildTile(cam) {
       el("div", { class: "cut-count hidden" }),
       el("div", { class: "top-left" },
         el("span", { class: "badge tally hidden" }, "LIVE"),
-        el("span", { class: "badge name" }, el("span", { class: "status" }), el("span", { class: "label" }))),
+        el("span", { class: "badge name" }, el("span", { class: "status" }), el("span", { class: "label" })),
+        el("span", { class: "badge held hidden", title: "On hold" }, icon("lock"))),
       el("div", { class: "top-right" },
         el("span", { class: "badge rec hidden" }, el("span", { class: "dot" }), el("span", { class: "timer" }, "00:00")),
         el("span", { class: "badge power hidden" }, "Low power"),
@@ -631,6 +646,7 @@ function fillTile(tile, cam) {
   const [cls, text] = statusOf(cam);
   tile.classList.toggle("recording", s.recording);
   tile.classList.toggle("upright", isUpright(cam));
+  tile.classList.toggle("ctl", clean.cam === cam.id);
   fillTally(tile, cam);
   tile.querySelector(".status").className = "status " + cls;
   setText(tile.querySelector(".label"), cam.name);
@@ -657,13 +673,17 @@ function fillTile(tile, cam) {
   const power = tile.querySelector(".badge.power");
   power.classList.toggle("hidden", !s.box_power?.low);
   power.title = boxPowerLong(s) || "";
+  // The clean view keeps only what needs you: a battery under 15% or 15 minutes, a card that is low or has a problem
+  batt.classList.toggle("fine", !(s.battery < 15 && s.battery != null) && !(s.battery_time?.minutes != null && s.battery_time.minutes < 15 && s.battery_time.state !== "charging"));
+  card.classList.toggle("fine", !["low", "critical"].includes(s.storage?.level));
+  tile.querySelector(".badge.held").classList.toggle("hidden", !cam.held);
   const bottom = tile.querySelector(".bottom");
   bottom.classList.toggle("stale", !s.connected);
   fillStrip(bottom, cam);
   // The strip's REC button shows the timer; the badge is for a camera that dropped while recording,
   // for the thumbnails in live switching, which have no strip, and while the focus bar lies over the strip.
   const thumb = liveOn() && !tile.classList.contains("on-air");
-  tile.querySelector(".badge.rec").classList.toggle("hidden", !s.recording || (s.connected && !thumb && focusBar.on?.camId !== cam.id));
+  tile.querySelector(".badge.rec").classList.toggle("hidden", !s.recording || (s.connected && !thumb && focusBar.on?.camId !== cam.id && !cleanHides(cam.id)));
 }
 
 function updateCamera(cam) {
@@ -835,14 +855,17 @@ function renderFocus() {
   const powerLine = boxPowerLong(s);
   const box = boxVersion(cam);
   const lv = s.storage?.level;
+  // One short line: what needs you first, as the end is cut off when there is no room (it's all in the tooltip)
   fill($("#focusMeta"), [about, s.connected, box, state.boxUpdating[cam.id], battLine, cardLine, lv, powerLine,
-    batteryLow(s), s.box_power?.low], () => [about,
-    s.connected ? el("span", { id: "focusFps" }, fpsText()) : null,
-    battLine ? el("span", { class: "meta-line" + (batteryLow(s) ? " warn" : "") }, battLine) : null,
-    cardLine ? el("span", { class: "meta-line" + (lv === "critical" ? " bad" : lv === "low" ? " warn" : "") }, cardLine) : null,
-    powerLine ? el("span", { class: "meta-line" + (s.box_power?.low ? " bad" : "") }, powerLine) : null,
-    box ? el("span", { class: "box-version" + (box.warn ? " warn" : "") }, box.text) : null,
-    boxUpdateButton(cam, box)]);
+    batteryLow(s), s.box_power?.low], () => {
+    const bits = [[battLine, batteryLow(s) && "warn"], [cardLine, lv === "critical" ? "bad" : lv === "low" && "warn"],
+      [powerLine, s.box_power?.low && "bad"], [box?.text, box?.warn && "warn"]].filter(([line]) => line)
+      .sort((a, b) => !!b[1] - !!a[1]);
+    $("#focusMeta").title = [about, ...bits.map(([line]) => line)].join("\n");
+    return [boxUpdateButton(cam, box), ...bits.filter(([, bad]) => bad).map(([line, bad]) => el("span", { class: `meta-line ${bad}` }, line)),
+      el("span", { class: "meta-line" }, about, s.connected ? el("span", { id: "focusFps" }, fpsText()) : null),
+      ...bits.filter(([, bad]) => !bad).map(([line]) => el("span", { class: "meta-line" }, line))];
+  });
 
   const recBtn = $("#focusRecBtn");
   recBtn.classList.toggle("recording", s.recording);
@@ -1046,6 +1069,7 @@ function tileTap(e, camId) {
   const tile = e.currentTarget, pad = e.detail === 0;
   if (!pad && !e.target.closest(".pic")) return;
   if (liveOn() && (state.switcher.pending || camId !== state.switcher.camera_id)) return cutTo({ camera_id: camId });
+  if (cleanHides(camId)) return showControls(camId);   // the first tap only brings the controls; the next one focuses
   const cam = state.cameras.find((c) => c.id === camId);
   if (!cam?.state.connected) return;
   if (cam.held) return heldToast(cam);
@@ -2394,6 +2418,7 @@ async function init() {
   let lastWidth = innerWidth;
   addEventListener("resize", () => { if (innerWidth !== lastWidth) closeQuick(); lastWidth = innerWidth; });
   initFullscreen();
+  initClean();
   initFocusBar();
   // swipe left/right in focus view to change camera
   let x0 = null;
@@ -2411,7 +2436,7 @@ async function init() {
       if (focusBar.on && !document.querySelector(".sheet-backdrop:not(.hidden), #focus:not(.hidden)")) { e.preventDefault(); closeFocusBar(true); return; }
       const open = [["#copySheet", closeCopy], ["#logSheet", closeLog], ["#toolSheet", closeTools],
         ["#manager", closeManager], ["#picker", closePicker]].find(([id]) => !$(id).classList.contains("hidden"));
-      if (open) open[1](); else if (state.focusId) closeFocus(); else closeNewestToast();
+      if (open) open[1](); else if (state.focusId) closeFocus(); else if (clean.cam) hideControls(); else closeNewestToast();
       return;
     }
     if (/^(INPUT|SELECT)$/.test(e.target.tagName)) return;

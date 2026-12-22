@@ -233,6 +233,7 @@
   }
 
   function act(action, amount) {
+    keepControls();
     if (action === "mark" || (action === "x" && !inFrame && rolling())) { if (typeof doMark === "function") doMark(); return; }
     if (action === "rt") { toRecordAll(); return; }
     // Nothing open over the page: B closes the newest message first, and the highlight stays put
@@ -258,11 +259,22 @@
     if (DIRS.includes(action)) { if (cur) move(scope, list, action); return; }
     if (action === "a" && cur) {
       if (/^(INPUT|TEXTAREA|SELECT)$/.test(cur.tagName)) cur.focus();
-      else { cur.click(); settle(scope); }
+      else {
+        const tile = cur.classList.contains("tile") && cleanHides(cur.dataset.id) ? cur : null;
+        cur.click(); settle(scope);
+        if (tile && clean.cam === tile.dataset.id) toStrip(items(scope));   // A on a clean picture: straight into its controls
+      }
       return;
     }
-    if (action === "y") { if (scope === document.body) toStrip(list); return; }
-    if (action === "b" && scope === document.body && stripOf(cur)) { mark(pictureOf(homeOf(cur))); return; }
+    if (action === "y") {
+      if (scope !== document.body) return;
+      if (liveOn()) return toStrip(list);
+      const home = homeOf(cur);
+      setClean(!clean.on);
+      if (home && (stripOf(cur) || !cur.isConnected)) mark(pictureOf(home));
+      return;
+    }
+    if (action === "b" && scope === document.body && stripOf(cur)) { mark(pictureOf(homeOf(cur))); hideControls(); return; }
     if (action === "b") { back(); settle(scope); }
     if (action === "lb" || action === "rb") {
       const step = action === "rb" ? 1 : -1;
@@ -305,6 +317,7 @@
     if (e.data.action === "leave") { mark(null); return; }
     act(String(e.data.action || ""), Number(e.data.amount) || 0);
   });
+  tellClean();
   tell({ ready: true, version: 4, captions: true, switcher: true, recordButton: true, toasts: true, theme: true });
   // For tests: the pure geometry, on rectangles
   window.__padGeometry = { beyond, measure, score };
