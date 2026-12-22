@@ -1,4 +1,5 @@
-// The focus wheel: focus by hand from the focus shortcut under a picture, or the camera's Focus settings.
+// The focus wheel: focus by hand from the focus shortcut under a picture (a slim bar over the camera's strip,
+// so the picture stays in view), or from the camera's Focus settings.
 //
 // Two kinds, by what the camera offers:
 //  position  the camera knows where its focus is (A7 IV): a ruler you drag under a fixed needle, in metres
@@ -14,7 +15,8 @@ const DRIVE_GAP_MS = 120;       // at least this long between two steps
 const NICE_METRES = [0.1, 0.15, 0.2, 0.25, 0.3, 0.4, 0.5, 0.6, 0.8, 1, 1.2, 1.5, 2, 3, 5, 7, 10, 20, 50];
 const lastAf = {};              // camera -> the autofocus mode it was on, to go back to
 
-const metresText = (m) => (m === null ? "∞" : `${m < 10 ? Number(m.toFixed(m < 1 ? 2 : 1)) : Math.round(m)} m`);
+// Cameras give a very large distance for infinity (the A7 IV: 655 m)
+const metresText = (m) => (m === null || m >= 200 ? "∞" : `${m < 10 ? Number(m.toFixed(m < 1 ? 2 : 1)) : Math.round(m)} m`);
 
 // Position to metres along the lens's table; null is infinity. Between two points, by 1/distance, as lenses go.
 function metresAt(scale, pos) {
@@ -28,6 +30,9 @@ function metresAt(scale, pos) {
   }
   return scale[scale.length - 1][1];
 }
+
+// Some cameras count from far to near (the A7 IV does). The ruler always has near on the left.
+const farFirst = (scale) => !!scale && (scale[0][1] ?? Infinity) > (scale[scale.length - 1][1] ?? Infinity);
 
 const wheelText = ({ scale, min, max }, pos) => (scale ? metresText(metresAt(scale, pos)) : `${Math.round((pos - min) / (max - min) * 100)}%`);
 
@@ -60,7 +65,8 @@ async function backToAutofocus(camId) {
 }
 
 class FocusWheel {
-  constructor() {
+  constructor(slim = false) {
+    this.slim = slim;      // only the track: the bar around it shows the rest
     this.camId = null;
     this.drag = null;      // { id, x, from, moved }
     this.want = null;      // the position asked for, shown until the camera has had time to get there
@@ -72,7 +78,7 @@ class FocusWheel {
     this.knob = el("div", { class: "fw-knob" });
     this.track = el("div", { class: "fw-track", role: "slider", tabindex: "0", "data-key": "wheel" },
       this.tape, this.knob, el("div", { class: "fw-needle" }));
-    this.box = el("div", { class: "focus-wheel hidden" },
+    this.box = slim ? el("div", { class: "focus-wheel slim hidden" }, this.track) : el("div", { class: "focus-wheel hidden" },
       el("div", { class: "fw-head" }, el("div", { class: "fw-text" }, this.name, this.about), this.auto),
       this.track,
       el("div", { class: "fw-ends" }, el("span", {}, "Near"), el("span", {}, "Far")));
@@ -111,12 +117,16 @@ class FocusWheel {
 
   label(pos) { return wheelText(this.w, pos); }
 
+  // How far along the ruler a position is, 0 (left, near) .. 1; and which way positions count along it
+  along(pos) { const p = (pos - this.w.min) / (this.w.max - this.w.min); return farFirst(this.w.scale) ? 1 - p : p; }
+  get way() { return farFirst(this.w.scale) ? -1 : 1; }
+
   paint() {
     const w = this.w;
     if (!w) return;
     const lens = this.cam.state.lens;
     if (w.kind === "position") {
-      const at = this.at(), part = (at - w.min) / (w.max - w.min);
+      const at = this.at(), part = this.along(at);
       const key = JSON.stringify([w.min, w.max, w.scale]);
       if (this.tape._key !== key) { this.tape._key = key; this.tape.replaceChildren(...this.ticks()); }
       this.tape.style.transform = `translateX(${(-part * WHEEL_PX).toFixed(1)}px)`;
@@ -138,20 +148,19 @@ class FocusWheel {
     this.knob.style.left = `${50 + this.push * 42}%`;
     setText(this.about, this.error || w.lock || (w.manual ? `Autofocus is off${lens ? ` · ${lens}` : ""}` : "Moving this switches to manual focus"));
     this.box.classList.toggle("error", !!this.error);
+    this.onpaint?.();
   }
 
   // Marks on the ruler: round distances if the lens gives them, else every ten percent
   ticks() {
-    const { scale, min, max } = this.w, marks = [];
+    const { scale } = this.w, marks = [];
     if (scale) {
-      const metres = [scale[0][1], ...NICE_METRES, null];
-      let last = -100;
-      for (const m of metres) {
-        const p = m === null && scale[scale.length - 1][1] === null ? max : this.positionOf(m);
-        const x = p === null ? null : (p - min) / (max - min) * WHEEL_PX;
-        if (x === null || x - last < 58) continue;
-        last = x;
-        marks.push([x, metresText(m)]);
+      const far = scale[farFirst(scale) ? 0 : scale.length - 1], near = scale[farFirst(scale) ? scale.length - 1 : 0];
+      // The two ends first, then what fits between them
+      const wanted = [near, far, ...NICE_METRES.map((m) => [this.positionOf(m), m])].filter(([p]) => p !== null);
+      for (const [p, m] of wanted) {
+        const x = this.along(p) * WHEEL_PX;
+        if (marks.every(([other]) => Math.abs(other - x) >= 58)) marks.push([x, metresText(m)]);
       }
     } else for (let i = 0; i <= 10; i++) marks.push([i * WHEEL_PX / 10, `${i * 10}%`]);
     return marks.map(([x, text]) => el("span", { style: `left:${x.toFixed(1)}px` }, text));
@@ -187,7 +196,7 @@ class FocusWheel {
     const dx = e.clientX - d.x;
     if (!d.moved && Math.abs(dx) < WHEEL_GRAB) return;
     if (!d.moved) { d.moved = true; this.box.classList.add("moving"); }
-    if (this.w.kind === "position") this.ask(d.from - dx / WHEEL_PX * (this.w.max - this.w.min));   // the ruler follows the finger
+    if (this.w.kind === "position") this.ask(d.from - this.way * dx / WHEEL_PX * (this.w.max - this.w.min));   // the ruler follows the finger
     else this.drive(dx / (this.track.clientWidth * .42));
   }
 
@@ -206,7 +215,7 @@ class FocusWheel {
   step(way, big = false) {
     if (!this.w || this.refuse()) return;
     this.error = null;
-    if (this.w.kind === "position") this.ask(this.at() + way * (this.w.max - this.w.min) * (big ? .02 : .004));
+    if (this.w.kind === "position") this.ask(this.at() + this.way * way * (this.w.max - this.w.min) * (big ? .02 : .004));
     else if (!this.running) this.run(() => way * (big ? .6 : .1), 1);
   }
 
@@ -262,8 +271,96 @@ class FocusWheel {
       refreshCam(camId);
       return true;
     } catch (e) {
-      if (camId === this.camId) { this.error = e.message; this.paint(); }
+      if (this.slim) toast(`${this.cam?.name || "Camera"}: ${e.message}`, "error");
+      else if (camId === this.camId) { this.error = e.message; this.paint(); }
       return false;
     }
   }
+}
+
+// ---------------------------------------------------------------- the focus bar
+// Under a picture the wheel lies over the camera's own strip and takes exactly its place: the picture stays in
+// view and nothing on the page moves. It stays until it's closed, so the focus can be pulled while filming.
+const focusBar = { on: null, wheel: null };   // on: { camId, pane, zoom }
+
+function openFocusBar(camId, pane) {
+  closeQuick();
+  const strip = document.querySelector(stripOf({ camId, pane }));
+  // A small card has no room for a ruler; the camera's settings have the wheel beside a large picture
+  if (!strip || strip.offsetWidth < 340) return openFocusSettings(camId);
+  if (focusBar.on) closeFocusBar();
+  focusBar.on = { camId, pane, zoom: false };
+  $("#focusBar").classList.remove("hidden");
+  $("#fbWheel").append(focusBar.wheel.box);
+  renderFocusBar();
+  refreshCam(camId);
+  focusBar.wheel.track.focus({ preventScroll: true });
+}
+
+function closeFocusBar(returnFocus = false) {
+  const was = focusBar.on;
+  if (!was) return;
+  focusBar.on = null;
+  focusBar.wheel.update(null);
+  $("#focusBar").classList.add("hidden");
+  for (const e of document.querySelectorAll(".punched")) e.classList.remove("punched");
+  refreshCam(was.camId);
+  if (returnFocus) document.querySelector(`${stripOf(was)} [data-key="focus_mode"]`)?.focus({ preventScroll: true });
+}
+
+function openFocusSettings(camId) {
+  closeFocusBar();
+  openFocus(camId);
+  openTab("x-Focus");
+}
+
+function renderFocusBar() {
+  const on = focusBar.on;
+  if (!on) return;
+  const cam = state.cameras.find((c) => c.id === on.camId), strip = document.querySelector(stripOf(on));
+  if (!cam || cam.held || !strip || !wheelOf(cam)) return closeFocusBar();
+  focusBar.wheel.update(on.camId);
+  const w = focusBar.wheel.w, mode = extraOf(cam, "focus_mode"), bar = $("#focusBar");
+  bar.setAttribute("aria-label", `Focus, ${cam.name}`);
+  const af = $("#fbAuto"), mf = $("#fbManual"), stuck = !cam.state.connected || !mode || mode.readonly;
+  setText(af, w.manual ? focusShort(w.back || lastAf[cam.id] || "AF-C") : w.mode || "AF");
+  af.setAttribute("aria-pressed", w.manual ? "false" : "true");
+  mf.setAttribute("aria-pressed", w.manual ? "true" : "false");
+  af.disabled = stuck || (w.manual && !w.back);
+  mf.disabled = stuck;
+  af.title = w.manual ? "Back to autofocus" : "Autofocus is on";
+  $("#fbZoom").setAttribute("aria-pressed", on.zoom ? "true" : "false");
+  for (const e of document.querySelectorAll(".punched")) if (!on.zoom || !e.contains(strip)) e.classList.remove("punched");
+  strip.parentElement.classList.toggle("punched", on.zoom);
+  placeFocusBar();
+}
+
+// Exactly over the strip, whatever its height: one row, or two where the strip has two
+function placeFocusBar() {
+  const strip = focusBar.on && document.querySelector(stripOf(focusBar.on));
+  if (!strip) return;
+  const r = strip.getBoundingClientRect(), app = $("#app").getBoundingClientRect(), bar = $("#focusBar");
+  Object.assign(bar.style, { left: `${r.left - app.left}px`, top: `${r.top - app.top}px`, width: `${r.width}px`, height: `${r.height}px` });
+  bar.classList.toggle("two", r.height >= 84);
+}
+
+function initFocusBar() {
+  const wheel = focusBar.wheel = new FocusWheel(true);
+  wheel.onpaint = () => {
+    if (!wheel.w) return;
+    setText($("#fbValue"), wheel.w.kind === "position" ? wheel.label(wheel.at()) : wheel.push ? (wheel.push < 0 ? "Nearer" : "Further") : "Hold");
+    $("#fbValue").classList.toggle("mf", wheel.w.manual);
+  };
+  $("#fbAuto").onclick = () => { if (wheel.w?.manual) backToAutofocus(focusBar.on.camId); };
+  $("#fbManual").onclick = () => {
+    const camId = focusBar.on.camId, mode = extraOf(state.cameras.find((c) => c.id === camId), "focus_mode");
+    const mf = (mode?.options || []).find(isManualFocus);
+    if (mf && !isManualFocus(mode.value)) wheel.post(camId, "focus_mode", mf);
+  };
+  $("#fbZoom").onclick = () => { focusBar.on.zoom = !focusBar.on.zoom; renderFocusBar(); };
+  $("#fbMore").onclick = () => openFocusSettings(focusBar.on.camId);
+  $("#fbClose").onclick = () => closeFocusBar(true);
+  addEventListener("resize", placeFocusBar);
+  addEventListener("scroll", placeFocusBar, true);
+  new ResizeObserver(placeFocusBar).observe($("#grid"));
 }

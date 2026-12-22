@@ -35,19 +35,35 @@ def main():
             ids = page.evaluate("state.cameras.map((c) => c.id)")
             val = lambda i, k: page.evaluate("([id, k]) => extraOf(state.cameras.find((c) => c.id === id), k)?.value", [ids[i], k])
             put = lambda i, k, v: page.evaluate("([id, key, value]) => api('POST', `/api/cameras/${id}/setting`, {key, value})", [ids[i], k, v])
-            shot = lambda what: SHOTS and page.screenshot(path=str(SHOTS / f"v014-focus-{name}-{what}.png"))
+            shot = lambda what: SHOTS and page.screenshot(path=str(SHOTS / f"v0141-focus-{name}-{what}.png"))
             wait_mode = lambda i, m: page.wait_for_function(
                 "([id, m]) => extraOf(state.cameras.find((c) => c.id === id), 'focus_mode').value === m", arg=[ids[i], m])
             for i in range(4):
                 put(i, "focus_mode", "AF-C")
                 wait_mode(i, "AF-C")
 
+            tiles = "[...document.querySelectorAll('.tile, .tile .pic, .tile .bottom')].map((e) => { const r = e.getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; })"
+            still = page.evaluate(tiles)
+
+            def over(i):
+                """The bar lies exactly over the camera's strip, so no picture is covered and nothing has moved."""
+                bar = page.locator("#focusBar").bounding_box()
+                strip = page.locator(f'.tile[data-id="{ids[i]}"] .bottom').bounding_box()
+                check(f"{name}: camera {i + 1}: the bar takes the strip's place", all(abs(bar[k] - strip[k]) < 1 for k in bar), (bar, strip))
+                check(f"{name}: camera {i + 1}: nothing moved", page.evaluate(tiles) == still)
+                check(f"{name}: camera {i + 1}: everything fits in the bar", page.evaluate("""() => {
+                    const b = document.querySelector('#focusBar').getBoundingClientRect();
+                    const rs = [...document.querySelectorAll('#focusBar button, #fbValue, #fbWheel')].map((e) => e.getBoundingClientRect());
+                    return document.querySelector('#fbWheel').offsetWidth > 120 && rs.every((r) => r.left >= b.left && r.right <= b.right + .5 && r.top >= b.top && r.bottom <= b.bottom + .5)
+                      && rs.every((r, i) => rs.every((q, j) => i === j || r.right <= q.left + .5 || q.right <= r.left + .5 || r.bottom <= q.top + .5 || q.bottom <= r.top + .5)); }"""))
+
             def open_wheel(i):
                 chip = page.locator(f'.tile[data-id="{ids[i]}"] .chip.focus_mode')
                 if chip.is_visible():
                     chip.click()
                     page.wait_for_timeout(350)
-                    return page.locator("#quick .focus-wheel")
+                    over(i)
+                    return page.locator("#focusBar")
                 page.locator(f'.tile[data-id="{ids[i]}"] .chip.more').click()
                 page.wait_for_timeout(400)
                 page.locator('#focus button[data-tab="x-Focus"]').click()
@@ -68,6 +84,9 @@ def main():
             cx, cy = before["x"] + before["width"] / 2, before["y"] + before["height"] / 2
             page.mouse.click(cx, cy)
             page.wait_for_timeout(200)
+            bar = name != "phone"
+            text = lambda: wheel.locator("#fbValue" if bar else "b").inner_text()
+            back_to_af = wheel.locator("#fbAuto" if bar else ".fw-back")
             check(f"{name}: a tap on it changes nothing", val(0, "focus_mode") == "AF-C" and len(sent) == n, sent[n:])
             page.mouse.move(cx, cy)
             page.mouse.down()
@@ -82,24 +101,37 @@ def main():
             page.mouse.up()
             check(f"{name}: dragging it switches to manual focus", True)
             check(f"{name}: and it stays put under the finger", all(b == before for b in spots), spots[-1])
-            page.wait_for_function("([id, was]) => Number(extraOf(state.cameras.find((c) => c.id === id), 'focus_position').value) > Number(was) + 2000", arg=[ids[0], at])
+            page.wait_for_function("([id, was]) => Number(extraOf(state.cameras.find((c) => c.id === id), 'focus_position').value) < Number(was) - 2000", arg=[ids[0], at])
             page.wait_for_timeout(400)      # the last bit of the drag is on its way
-            moved = int(val(0, "focus_position")) - int(at)
+            moved = int(at) - int(val(0, "focus_position"))      # this lens counts from far to near
             check(f"{name}: by as much as it was dragged", abs(moved - 108 / 2400 * 65535) < 60, moved)
-            check(f"{name}: in metres, as this lens has them", " m" in wheel.locator("b").inner_text(), wheel.locator("b").inner_text())
-            check(f"{name}: saying autofocus is off", "Autofocus is off" in wheel.inner_text() and wheel.locator(".fw-back").inner_text() == "Back to AF-C")
+            check(f"{name}: in metres, as this lens has them", " m" in text(), text())
+            marks = page.evaluate("""(root) => [...document.querySelector(root).querySelectorAll('.fw-tape span')]
+                .map((s) => [parseFloat(s.style.left), s.textContent]).sort((a, b) => a[0] - b[0]).map((m) => m[1])""", "#focusBar" if bar else "#focus .focus-wheel")
+            far = [float(m.split()[0]) if m != "∞" else 1e9 for m in marks]
+            check(f"{name}: distances on the ruler, near on the left", len(marks) > 8 and far == sorted(far) and marks[-1] == "∞", marks)
+            if bar:
+                check(f"{name}: saying autofocus is off", wheel.locator("#fbManual").get_attribute("aria-pressed") == "true" and back_to_af.inner_text() == "AF-C")
+                page.locator("#fbZoom").click()
+                check(f"{name}: a closer look at this picture only", page.evaluate(
+                    "[...document.querySelectorAll('.tile canvas')].map((c) => getComputedStyle(c).transform)") == ["matrix(2, 0, 0, 2, 0, 0)", "none", "none", "none"])
+                check(f"{name}: with nothing moved", page.evaluate(tiles) == still)
+                shot("closer")
+                page.locator("#fbZoom").click()
+            else:
+                check(f"{name}: saying autofocus is off", "Autofocus is off" in wheel.inner_text() and back_to_af.inner_text() == "Back to AF-C")
             page.wait_for_timeout(1700)
             shot("mf")
             n = int(val(0, "focus_position"))
             track.focus()
             page.keyboard.press("ArrowLeft")
-            page.wait_for_function("([id, was]) => Number(extraOf(state.cameras.find((c) => c.id === id), 'focus_position').value) === was - 262", arg=[ids[0], n])
+            page.wait_for_function("([id, was]) => Number(extraOf(state.cameras.find((c) => c.id === id), 'focus_position').value) === was + 262", arg=[ids[0], n])
             check(f"{name}: the arrow keys move it a little", True)
             back = track.bounding_box()
-            wheel.locator(".fw-back").click()
+            back_to_af.click()
             wait_mode(0, "AF-C")
             page.wait_for_timeout(200)
-            check(f"{name}: one tap goes back to AF-C", not wheel.locator(".fw-back").is_visible())
+            check(f"{name}: one tap goes back to AF-C", back_to_af.get_attribute("aria-pressed") == "true" if bar else not back_to_af.is_visible())
             check(f"{name}: and nothing moves", track.bounding_box() == back, (back, track.bounding_box()))
             close()
             if name == "phone":
@@ -127,7 +159,7 @@ def main():
 
             # --- percent, without a lens table
             wheel = open_wheel(2)
-            check(f"{name}: percent when the lens gives no distances", "%" in wheel.locator("b").inner_text())
+            check(f"{name}: percent when the lens gives no distances", "%" in text())
             close()
             if name == "phone":
                 close()
@@ -176,6 +208,28 @@ def main():
             close()
             close()
 
+            # --- a controller, on the strip
+            pad = lambda a: (page.evaluate("(a) => window.postMessage({type: 'multicam-pad', action: a}, '*')", a), page.wait_for_timeout(120))
+            if bar:
+                on = lambda sel: page.evaluate("(s) => !!document.querySelector('.pad-on')?.matches(s)", sel)
+                page.evaluate("document.activeElement?.blur()")
+                wheel = open_wheel(0)
+                was = int(val(0, "focus_position"))
+                pad("right")      # the first press shows the highlight
+                pad("right")
+                check(f"{name}: pad: the highlight is on the bar's wheel", on("#focusBar .fw-track"))
+                page.wait_for_function("([id, was]) => Number(extraOf(state.cameras.find((c) => c.id === id), 'focus_position').value) < was", arg=[ids[0], was])
+                pad("b")
+                page.wait_for_timeout(200)
+                check(f"{name}: pad: B closes the bar", not page.locator("#focusBar").is_visible())
+                put(0, "focus_mode", "AF-C")
+                wait_mode(0, "AF-C")
+                open_wheel(0)
+                page.locator("#fbMore").click()
+                page.wait_for_timeout(400)
+                check(f"{name}: ⋯ in the bar opens all focus settings", page.locator("#focus .focus-wheel").is_visible() and not page.locator("#focusBar").is_visible())
+                close()
+
             # --- a controller, in the camera's settings
             page.locator(f'.tile[data-id="{ids[0]}"] .chip.more').click()
             page.wait_for_timeout(400)
@@ -190,7 +244,7 @@ def main():
             was = int(val(0, "focus_position"))
             for _ in range(3):
                 pad("right")
-            page.wait_for_function("([id, was]) => Number(extraOf(state.cameras.find((c) => c.id === id), 'focus_position').value) === was + 786", arg=[ids[0], was])
+            page.wait_for_function("([id, was]) => Number(extraOf(state.cameras.find((c) => c.id === id), 'focus_position').value) === was - 786", arg=[ids[0], was])
             check(f"{name}: pad: right moves the focus", val(0, "focus_mode") == "Manual")
             shot("menu")
             pad("down")

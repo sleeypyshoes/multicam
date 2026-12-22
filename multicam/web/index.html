@@ -178,6 +178,18 @@
     </div>
   </div>
 
+  <!-- The focus wheel over a camera's strip (wheel.js) -->
+  <div id="focusBar" class="focus-bar hidden" role="group" aria-label="Focus">
+    <div class="fb-modes"><button id="fbAuto" data-key="bar-af">AF-C</button><button id="fbManual" data-key="bar-mf">MF</button></div>
+    <b id="fbValue"></b>
+    <div id="fbWheel"></div>
+    <div class="fb-end">
+      <button id="fbZoom" data-key="bar-zoom" aria-pressed="false" title="Look closer: the middle of the picture, twice as large, on this screen only" aria-label="Twice as large">2×</button>
+      <button id="fbMore" data-key="bar-more" title="All focus settings" aria-label="All focus settings">⋯</button>
+      <button id="fbClose" data-key="bar-close" title="Close" aria-label="Close"><svg class="icon"><use href="#i-close"/></svg></button>
+    </div>
+  </div>
+
   <!-- Quick picker for a value under a camera's picture -->
   <div id="quickBackdrop" class="quick-backdrop hidden"></div>
   <div id="quick" class="quick-pop hidden" role="dialog" aria-modal="true" aria-labelledby="quickTitle">
