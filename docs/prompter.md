@@ -272,7 +272,7 @@ can stop drawing its own captions:
 
 ```json
 {"type": "multicam-pad", "ready": true, "version": 5, "captions": true, "switcher": true,
- "recordButton": true, "toasts": true, "theme": true, "clean": true, "recordInClean": false}
+ "recordButton": true, "toasts": true, "theme": true, "clean": true, "recordInClean": true}
 ```
 
 ## How big things are: `?view=`
@@ -382,9 +382,9 @@ lowest picture reaches it too.
 A page that sent `clean: true` (it owns the clean view) keeps a way to start and stop of its own on screen, so there multicam shows none.
 
 - `{"type": "multicam-host", "recordFloat": true}` shows it there too; `false` hides it everywhere.
-- `{"type": "multicam-record-in-clean", "on": true}` comes from multicam each time it appears (`false`: it went). `recordInClean` in
-  `ready` says the same for that moment. It is false in a frame's first `ready`, as multicam hasn't been told anything yet, so
-  go by this message.
+- `{"type": "multicam-record-in-clean", "on": true}` comes from multicam each time it appears (`false`: it went).
+- `recordInClean` in `ready` says beforehand whether it will be there in the clean view: true with `?view=glass` (or no `view`),
+  false with `?view=remote`, whose page is expected to send `clean: true`. After a `recordFloat`, go by the message above.
 - `{"type": "multicam-host", "recordBottom": 48}` keeps it that many pixels further from the bottom of the frame, for a page
   that draws something over the frame there. Not needed where the frame ends above the page's own strip.
 

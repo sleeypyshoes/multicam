@@ -60,7 +60,7 @@ function boxUpdateButton(cam, box) {
 }
 
 async function updateBox(cam) {
-  if (!confirm(`Send v${state.version} to the relay box of ${cam.name}? It restarts, so its picture stops for about half a minute.`)) return;
+  if (!await ask(`Send v${state.version} to the relay box of ${cam.name}? It restarts, so its picture stops for about half a minute.`, "Update box")) return;
   state.boxUpdating[cam.id] = true;
   renderAll();
   toast(`Updating ${cam.name}'s relay box…`);
@@ -112,7 +112,7 @@ async function onUpdateClick() {
   try {
     if (u.status === "ready") {
       if (state.cameras.some((c) => c.state.recording && c.state.connected)
-        && !confirm("A camera is recording. Restarting the app doesn't stop the cameras recording, but the picture goes away for a moment. Restart now?")) return;
+        && !await ask("A camera is recording. Restarting the app doesn't stop the cameras recording, but the picture goes away for a moment. Restart now?", "Restart now")) return;
       await api("POST", "/api/update/restart");
       toast(u.installer ? "Installing… Multicam opens again in a moment." : "Restarting into the new version…", "info", 8000);
     } else {
@@ -310,15 +310,18 @@ const HELD = "On hold. Tap the padlock to release it";
 const heldToast = (cam) => toast(`${cam.name} is on hold. Tap its padlock to release it`, "warning");
 const recLocked = (cam) => !!cam.held && state.holdRec;
 
-// A question in the page itself: a browser drops confirm() without a word inside another site's page, as in the PiPrompter
+// A question in the page itself: a browser drops its own without a word inside another site's page, as in the PiPrompter.
+// (test_asking.py keeps those out.) Red is for what stops a recording
 let answer = null;
-function ask(text, yes) {
+function ask(text, yes, red = false) {
   answer?.(false);
+  const from = document.activeElement;
+  $("#askYes").classList.toggle("recording", red);
   setText($("#askText"), text);
   setText($("#askYes"), yes);
   $("#ask").classList.remove("hidden");
   $("#askNo").focus({ preventScroll: true });
-  return new Promise((done) => { answer = (ok) => { answer = null; $("#ask").classList.add("hidden"); done(ok); }; });
+  return new Promise((done) => { answer = (ok) => { answer = null; $("#ask").classList.add("hidden"); from?.focus?.({ preventScroll: true }); done(ok); }; });
 }
 
 async function turnCamera(cam, on) {
@@ -326,7 +329,7 @@ async function turnCamera(cam, on) {
     const reach = cam.state.connected;   // one that dropped out can't be stopped from here
     if (!await ask(reach ? `${cam.name} is recording. Stop it and turn it off?`
       : `${cam.name} was recording when it dropped out. Turning it off here doesn't stop it: it records on until you stop it on the camera. Turn it off here?`,
-    reach ? "Stop and turn off" : "Turn off")) return;
+    reach ? "Stop and turn off" : "Turn off", true)) return;
     if (reach && !await stopRecording(cam.id)) {
       toast(`${cam.name} didn't stop recording, so it is still on`, "error");
       return;
@@ -2157,7 +2160,7 @@ function renderLan() {
         el("span", { class: "hint" }, "and enter the PIN"),
         el("div", { class: "pin" }, lan.pin),
         el("div", { class: "row" }, el("button", { class: "btn quiet",
-          onclick: () => { if (confirm("Make a new PIN? Phones already signed in will need the new one.")) loadLan({ new_pin: true }); } }, "New PIN"))),
+          onclick: async () => { if (await ask("Make a new PIN? Phones already signed in will need the new one.", "New PIN")) loadLan({ new_pin: true }); } }, "New PIN"))),
       url ? el("img", { class: "qr", alt: `QR code for ${url}`, src: `/api/lan/qr.svg?url=${encodeURIComponent(url)}` }) : null),
     el("span", { class: "hint" }, "Phones get a lighter picture to save Wi-Fi. To make it a home screen app: Share > Add to Home Screen (iPhone) or ⋮ > Add to Home screen (Android)."));
   }

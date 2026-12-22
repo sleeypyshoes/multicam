@@ -962,6 +962,7 @@ html:not(.clean) .badge.held { display: none; }   /* the strip shows it */
 @container (max-width: 260px) { .phone .tile .offline { padding-left: 8px; padding-right: 8px; padding-bottom: 50px; } }
 
 /* ---------- a question (ask() in app.js) ---------- */
+#ask, #ask .sheet { transition: none; }   /* at once, or Cancel can't take the focus */
 #ask { z-index: 40; }
 .ask-text { margin: 0; padding: 22px 22px 8px; font-size: 20px; line-height: 1.4; }
 .ask-buttons { display: flex; gap: 10px; padding: 14px 22px 22px; }

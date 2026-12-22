@@ -115,6 +115,7 @@ with sync_playwright() as p:
         pg.wait_for_timeout(300)
         check("the page is told it is there", pg.evaluate("got.filter((m) => m.type === 'multicam-record-in-clean').pop()?.on") is True)
         v.click("#recFloat")
+        pg.wait_for_timeout(200)
         check("a press asks the prompter", presses() == 1, presses())
         check("and claims nothing by itself", text() == ["", ""], text())
         pg.evaluate("rec('starting')")
@@ -192,6 +193,35 @@ with sync_playwright() as p:
         api(f"/api/cameras/{ids[0]}/hold", True); pg.wait_for_timeout(300)
         off(0); pg.wait_for_timeout(300)
         check("on hold, it says so and stays on", server(0)[0] and not v.is_visible("#ask"))
+        # The other questions: asked in the page, and nothing happens until the answer is yes. Nothing real is reached
+        calls = []
+        def stub(r):
+            calls.append((r.request.url.split("/api/")[1], r.request.post_data))
+            r.fulfill(content_type="application/json", body='{"ok": true, "version": "9.9.9", "enabled": true, "pin": "0000", "urls": []}')
+        pg.route("**/api/cameras/*/update_box", stub)
+        pg.route("**/api/update/restart", stub)
+        pg.route("**/api/lan", stub)
+        check("an address of this computer has the phone box", v.evaluate("ON_THIS_COMPUTER"))
+        v.evaluate("openManager()")
+        pg.wait_for_timeout(600)
+        v.evaluate("state.update = { can_apply: true, status: 'ready', available: true }")
+        for name, js, words in (("a relay box's update", "updateBox(state.cameras[0])", "relay box"),
+                                ("a restart while recording", "state.cameras[0].state.recording = true; onUpdateClick()", "Restart now?"),
+                                ("a new PIN", "[...document.querySelectorAll('#lanBox button')].find((b) => b.textContent === 'New PIN').click()", "new PIN")):
+            for how in ("b", "a"):
+                calls.clear()
+                v.evaluate(f"() => {{ {js} }}")
+                pg.wait_for_timeout(350)
+                check(f"{name} is asked in the page", v.is_visible("#ask") and words in v.text_content("#askText") and not calls, (v.text_content("#askText"), calls))
+                check(f"{name}: on top, and Cancel is the one marked", v.evaluate("document.querySelector('#ask .sheet').contains(document.elementFromPoint(...(({x, y, width: w, height: h}) => [x + w / 2, y + h / 2])(document.querySelector('#askYes').getBoundingClientRect())))"))
+                pad("enter")
+                check(f"{name}: the controller starts on Cancel", cur() == "askNo", cur())
+                if how == "a":
+                    pg.screenshot(path=f"{OUT}/v0151-ask-{name.split()[-1]}.png")
+                    pad("right")
+                pad(how)
+                pg.wait_for_timeout(500)
+                check(f"{name}: {'B does nothing' if how == 'b' else 'yes does it'}", len(calls) == (how == "a") and not v.is_visible("#ask"), calls)
         check("no page errors", not pg.errors, pg.errors)
     b.close()
 print("ALL PASSED" if not bad else f"{bad} FAILED")

@@ -344,7 +344,8 @@
     act(String(e.data.action || ""), Number(e.data.amount) || 0);
   });
   tellClean();
-  tell({ ready: true, version: 5, captions: true, switcher: true, recordButton: true, toasts: true, theme: true, clean: true, recordInClean: recFloat.on });
+  // recordInClean: whether Record will be here in the clean view. A remote takes that view over, and has its own (clean.js)
+  tell({ ready: true, version: 5, captions: true, switcher: true, recordButton: true, toasts: true, theme: true, clean: true, recordInClean: VIEW !== "remote" });
   // For tests: the pure geometry, on rectangles
   window.__padGeometry = { beyond, measure, score };
 
