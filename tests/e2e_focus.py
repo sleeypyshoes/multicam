@@ -28,6 +28,7 @@ def main():
         browser = p.chromium.launch(channel="msedge")
         for name, size, finger in (("desktop", (1600, 900), False), ("phone", (390, 844), True)):
             page = browser.new_context(viewport={"width": size[0], "height": size[1]}, has_touch=finger).new_page()
+            page.add_init_script("localStorage['multicam.clean'] ??= '0'")   # phones start with the clean view, see e2e_clean.py
             errors = []
             page.on("pageerror", lambda e: errors.append(str(e)))
             page.goto(BASE)
@@ -60,7 +61,9 @@ def main():
                 check(f"{name}: the focus button leaves the picture in view", page.locator("#focusBar").is_visible() and not page.locator("#quick").is_visible())
                 if SHOTS:
                     page.screenshot(path=str(SHOTS / f"panel-{name}.png"))
-                page.locator("#fbMore").click()
+                (page.locator("#fbMore") if page.locator("#fbMore").is_visible() else tile.locator(".chip.more")).click()
+                if name == "phone":   # the bar has no room for its own ⋯ there
+                    page.evaluate("openTab('x-Focus')")
                 page.wait_for_timeout(400)
                 heads = page.locator("#focus .tab.on").inner_text()
                 check(f"{name}: with mode and area together behind its ⋯", "Focus mode" in heads and "Focus area" in heads, heads)

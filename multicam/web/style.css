@@ -79,6 +79,7 @@ button, input, select { font: inherit; color: inherit; }
 .top-actions { display: flex; gap: 4px; flex: none; }
 .top-actions .btn { flex: none; min-height: var(--bar-btn); font-size: var(--bar-font); padding: 0 .85em; gap: .5em; }
 .top-actions .btn.square { width: var(--bar-btn); padding: 0; }
+@media (max-width: 385px) { :root, :root.glass { --bar-btn: 45px; } }
 .top-actions .icon { width: 1.35em; height: 1.35em; }
 .top-actions .dot { width: .85em; height: .85em; }
 #layoutLabel { min-width: 2.3em; text-align: left; }
@@ -368,20 +369,30 @@ canvas { display: block; }
 /* ---------- single camera ---------- */
 .focus { position: absolute; inset: 0; z-index: 5; background: rgba(0, 0, 0, .45); display: grid; place-items: center; }
 .focus-box { position: relative; width: min(1500px, 94%); height: 92%; min-height: 0; background: var(--panel); border-radius: 18px;
-  overflow: hidden; box-shadow: 0 0 0 1px var(--line), 0 16px 60px rgba(0, 0, 0, .7); padding: 14px 18px 0; display: grid;
-  gap: 12px 16px; grid-template-columns: minmax(0, 45fr) minmax(0, 55fr) auto; grid-template-rows: auto auto minmax(0, 1fr);
+  overflow: hidden; box-shadow: 0 0 0 1px var(--line), 0 16px 60px rgba(0, 0, 0, .7); padding: 10px 14px 0; display: grid;
+  gap: 10px 14px; grid-template-columns: minmax(0, 45fr) minmax(0, 55fr) auto; grid-template-rows: auto auto minmax(0, 1fr);
   grid-template-areas: "title actions done" "side tabs tabs" "side body body"; align-items: center; }
 /* The picture keeps its place and size in every section; only the settings beside it (or under it) change and scroll */
 .focus-side { grid-area: side; align-self: stretch; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 12px;
   padding-bottom: 18px; overflow: hidden auto; scrollbar-width: none; }
 .focus-view { position: relative; flex: none; display: flex; align-items: center; justify-content: center; min-width: 0;
   width: 100%; aspect-ratio: 16 / 9; max-height: 62vh; container-type: inline-size; background: #000; border-radius: 10px; overflow: hidden; }
-.focus-box > .panel-title { grid-area: title; }
-#focusMeta { display: block; min-height: 57px; }   /* three lines, whatever a camera reports: the picture stays put from one to the next */
+/* The name and one line of details, as high as the buttons beside them whatever a camera reports: nothing moves from one to the next */
+.focus-box > .panel-title { grid-row: 1; grid-column: 1 / 3; margin-right: 21em; }
+#focusMeta { display: block; height: 20px; line-height: 20px; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#focusMeta .meta-line { display: inline; }
+#focusMeta span { font-size: inherit; }
+#focusMeta .meta-line:has(+ .meta-line)::after { content: " · "; color: var(--muted); font-weight: 400; }
+#focusMeta .box-update { min-height: 20px; height: 20px; margin: 0 8px 0 0; padding: 0 8px; font-size: 12px; vertical-align: top; }
 .focus-actions { grid-area: actions; justify-self: end; display: flex; gap: 8px; }
-.focus-actions .btn, #backBtn { min-height: 56px; }
-.focus-actions .square { width: 56px; }
+.focus-actions .btn, #backBtn { min-height: 48px; }
+.focus-actions .square { width: 48px; }
 #focusRecBtn { min-width: 11em; }
+@media (orientation: landscape) and (max-width: 800px) {   /* a small phone on its side: the camera's name first */
+  #focusRecBtn { min-width: 0; padding: 0 14px; }
+  .focus-box > .panel-title { margin-right: 14em; }
+  .focus-actions { gap: 4px; }
+}
 #backBtn { grid-area: done; padding: 0 28px; font-size: 18px; }
 .focus-box > .tabs { grid-area: tabs; }
 .focus-box > .panel-body { grid-area: body; align-self: stretch; padding-bottom: 24px; scrollbar-gutter: stable; }
@@ -613,6 +624,7 @@ html:-webkit-full-screen { background: var(--bg); }
   .focus-box { gap: 8px; grid-template-columns: minmax(0, 1fr) auto auto; grid-template-rows: auto auto auto auto minmax(0, 1fr);
     grid-template-areas: "title title done" "view view view" "actions actions switches" "tabs tabs tabs" "body body body"; }
   .focus-side { display: contents; }
+  .focus-box > .panel-title { margin-right: 0; }
   .focus-view { grid-area: view; max-height: 40vh; }
   .focus-box .cam-switches { grid-area: switches; flex-wrap: nowrap; gap: 8px; }
   .cam-switches .hint { display: none; }
@@ -633,13 +645,25 @@ html:-webkit-full-screen { background: var(--bg); }
   .focus-actions #focusRecBtn { font-size: 13px; }
   #focusRecBtn .label { white-space: normal; }
 }
-/* Little room: two lines, so the picture is in the same place for every camera. A warning or an update button gets all it needs */
-@media (max-width: 620px), (max-height: 640px) {
-  #focusMeta { min-height: 0; height: 2.6em; line-height: 1.3; font-size: 13px; overflow: hidden; }
-  #focusMeta .meta-line { display: inline; }
-  #focusMeta .meta-line::before { content: " · "; }
-  #focusMeta:has(button, .warn, .bad) { height: auto; min-height: 2.6em; }
+/* A phone: the details on lines of their own under the name, all of them, whatever the size of the letters. Room for
+   two lines is always kept, so the picture stays put from one camera to the next unless one has more to say. */
+@media (max-width: 620px) and (max-aspect-ratio: 1/1) {
+  .focus-box { grid-template-rows: auto auto auto auto auto minmax(0, 1fr);
+    grid-template-areas: "title title done" "meta meta meta" "view view view" "actions actions switches" "tabs tabs tabs" "body body body"; }
+  .focus-box > .panel-title { display: contents; }
+  #focusName { grid-row: 1; grid-column: 1 / 3; }
+  #focusMeta { grid-area: meta; height: auto; min-height: 2.7em; line-height: 1.35; white-space: normal; margin-top: -4px; }
+  #focusMeta .meta-line { display: inline-block; margin-right: .3em; }
+  #focusMeta .meta-line:has(+ .meta-line)::after { margin-left: .3em; content: "·"; }
+  #focusMeta .box-update { height: auto; min-height: 1.6em; }
+  .picker { grid-area: 5 / 1 / 7 / 4; }
 }
+/* More sections than fit: they fade out at the edge where there are more (see hintTabs) */
+.tabs { --l: 0px; --r: 0px; mask-image: linear-gradient(90deg, transparent, #000 var(--l), #000 calc(100% - var(--r)), transparent);
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 var(--l), #000 calc(100% - var(--r)), transparent); }
+.tabs.more-left { --l: 44px; }
+.tabs.more-right { --r: 44px; }
+.tabs button { flex-shrink: 0; padding: 0 12px; white-space: nowrap; }
 @media (max-width: 520px) {
   .sheet, .sheet.wide { height: auto; max-height: min(96vh, 100%); border-radius: 16px 16px 0 0; }
   .manager-body { padding: 8px 14px 18px; gap: 18px; }
@@ -787,3 +811,128 @@ html:-webkit-full-screen { background: var(--bg); }
 .theme-choices .btn.on { background: var(--accent); color: var(--on-accent); }
 .theme-dot { width: 22px; height: 22px; border-radius: 50%; border: 2px solid var(--gg-line);
   background: linear-gradient(135deg, var(--gg-bg) 50%, var(--gg-accent) 50%); }
+
+/* ---------- clean view (clean.js) ---------- */
+#cleanFloat { display: none; }
+html:not(.clean) .badge.held { display: none; }   /* the strip shows it */
+.clean .tile { border-radius: 0; }
+.clean .tile > .bottom { position: absolute; left: 0; right: 0; bottom: 0; z-index: 2; opacity: 0; visibility: hidden;
+  transform: translateY(12px); transition: opacity .15s, transform .15s, visibility .15s; }
+.clean .tile.ctl > .bottom { opacity: 1; visibility: visible; transform: none; transition: opacity .15s, transform .15s; }
+.clean .fps-badge, .clean .badge.fine, .clean .switch-item:not(.ctl) .card-strip, .clean .tile:not(.ctl) .focus-reset, .clean .tile:not(.ctl) .turn-off { display: none; }
+.clean .tile .badge { font-size: 14px; padding: 4px 8px; border-radius: 6px; }
+.clean .badge.held { background: var(--accent); color: var(--on-accent); }
+.clean .badge.held .icon { width: 1.1em; height: 1.1em; }
+.clean .grid { gap: 2px; padding: 0; background: var(--gg-picture); }
+.clean .tile.ctl .focus-reset { bottom: 62px; }   /* above the controls, whatever their height */
+@container (max-width: 560px) { .clean .tile.ctl .focus-reset { bottom: 116px; } }
+.clean .switch-item { position: relative; }
+.clean .switch-item.ctl .card-strip { position: absolute; left: 0; right: 0; bottom: 0; z-index: 2; background: color-mix(in srgb, var(--gg-picture) 82%, transparent); }
+.clean .tile .frozen { font-size: 14px; padding: 4px; }
+.clean .tile.ctl .frozen { bottom: auto; top: 42%; }
+/* Inside the PiPrompter: no top row, one small button over the corner, and the badges there make room */
+.in-frame.clean .topbar { display: none; }
+.in-frame.clean .grid { top: 0; }
+.in-frame.clean #cleanFloat { display: inline-flex; position: absolute; top: 6px; right: 6px; z-index: 5; width: 48px; min-height: 48px;
+  padding: 0; background: var(--gg-raised); color: var(--gg-text); opacity: .8; }
+.in-frame.clean #cleanFloat .icon { width: 24px; height: 24px; }
+.in-frame.clean:not(.host-clean) .tile.corner .top-right { right: 62px; }
+.in-frame.clean .pane-head { padding-right: 56px; }
+.glass.clean .tile .badge { font-size: 17px; }
+/* The page around the frame has the button and its own Record all; the rest of the top row shows with the controls */
+.in-frame.host-clean #cleanFloat, .host-clean #cleanBtn, .host-clean #recAllBtn { display: none; }
+.in-frame.host-clean .pane-head { padding-right: 0; }
+/* A phone: the controls lie over the picture, buttons along its top edge, values along its bottom edge */
+.phone .grid { gap: 2px; padding: 0; background: var(--gg-picture); }
+.phone .tile .focus-reset, .phone.clean .tile.ctl .focus-reset { bottom: 50px; min-height: 40px; }
+.phone .tile { border-radius: 0; }
+/* Placed by fitGrid(): every tile knows its part of the whole */
+.grid.fitted { display: block; }
+.grid.fitted > .tile { position: absolute; left: calc(100% * var(--x)); top: calc((100% - var(--offs)) * var(--y));
+  width: calc(100% * var(--w) - 2px); height: calc((100% - var(--offs)) * var(--h) - 2px); }
+.grid.fitted > .tile.empty { display: none; }
+.grid.fitted > .off-row { position: absolute; left: 0; right: 0; bottom: 0; }
+.phone .tile.upright > .pic, .clean .tile.upright > .pic { background: var(--gg-picture); }
+.clean .tile.empty.add ~ .tile.empty, .clean .tile ~ .tile.empty.add { visibility: hidden; }
+.phone .tile > .bottom { position: absolute; inset: 0; z-index: 2; padding: 0; background: none; display: block; pointer-events: none; }
+.phone .tile > .bottom .readouts, .phone .tile > .bottom .quick-actions { position: absolute; margin: 0; pointer-events: auto;
+  background: color-mix(in srgb, var(--gg-picture) 72%, transparent); }
+.phone .tile > .bottom .readouts { left: 0; right: 0; bottom: 0; flex-wrap: nowrap; justify-content: space-around; padding: 0 4px; }
+.phone .tile > .bottom .quick-actions { top: 0; right: 0; gap: 2px; border-radius: 0 0 0 8px; }
+/* One row over the values: the wheel gets the room (its ruler has the distances, the three dots are along the top edge) */
+.phone .focus-bar:not(.two) :is(#fbValue, #fbZoom, #fbMore) { display: none; }
+.phone .bottom .chip { padding: 0 6px; min-width: 44px; }
+.phone .bottom .chip:not(.mf, .on, .armed) { background: transparent; }
+.phone .bottom .chip.focus_mode { width: 3.6em; }   /* AF-C, AF-S or MF: the buttons beside it stay put */
+.phone .bottom .chip.hold.on { background: var(--accent); }
+.phone .bottom .chip.rec-btn.on { background: var(--rec); }
+.phone .bottom .q.exposure_comp { display: inline-flex; }
+.phone .tile .top-left { top: 4px; left: 4px; max-width: 42%; }
+.phone .tile .top-right { top: calc(var(--name) + 4px); left: 4px; right: auto !important; justify-content: flex-start; max-width: 42%; }
+.phone:not(.clean) .tile .badge.fine, .phone .tile .fps-badge { display: none; }
+.phone:not(.clean) .tile .frozen, .phone .tile.ctl .frozen { top: auto; bottom: 46px; font-size: 14px; padding: 4px; }
+@container (max-width: 330px) {   /* upright pictures side by side: the most used only, the rest under the three dots */
+  .phone .tile .top-left, .phone .tile .top-right { max-width: calc(100% - 8px); }
+  .phone .bottom .chip.focus_mode, .phone .bottom .q.exposure_comp, .phone .bottom .q.white_balance { display: none; }
+  .phone .tile > .bottom .quick-actions { left: 0; justify-content: space-around; border-radius: 0; }
+  .phone:not(.clean) .tile .top-left, .phone .tile.ctl .top-left { top: calc(var(--act) + 4px); }
+  .phone:not(.clean) .tile .top-right, .phone .tile.ctl .top-right { top: calc(var(--act) + var(--name) + 4px); }
+}
+.phone.in-frame.clean:not(.host-clean) .tile.corner.ctl > .bottom .quick-actions { right: 58px; }   /* beside the eye button */
+@container (max-width: 380px) { .phone .bottom .q.exposure_comp { display: none; } }
+@container (max-width: 180px) { .phone .bottom .chip.rotate { display: none; } }
+@container (max-width: 130px) { .phone .bottom .chip.hold, .phone .bottom .q.aperture, .phone .bottom .q.shutter { display: none; } }
+/* Low, wide pictures (a phone on its side): the badges beside the name, not under it */
+@media (min-aspect-ratio: 1/1) {
+  @container (max-width: 330px) {
+    .phone .tile .top-left { max-width: 52%; }
+    .phone .tile .top-right { left: auto; right: 4px !important; max-width: 44%; }
+    .phone.clean .tile:not(.ctl) .top-right { top: 4px; }
+    .phone.in-frame.clean:not(.host-clean) .tile.corner:not(.ctl) .top-right { right: 62px !important; max-width: calc(48% - 66px); }
+    .phone:not(.clean) .tile .top-right, .phone .tile.ctl .top-right { top: calc(var(--act) + 4px); }
+  }
+}
+/* Inside the PiPrompter the top row is only there with the controls: it lies over the pictures, so they never move, and what
+   is along the top edge of those pictures goes under it */
+.phone { --over: var(--top); --act: 56px; --name: 38px; }
+@media (max-width: 960px), (max-height: 500px) {   /* small windows: as low as a finger allows */
+  .phone:not(.glass) { --over: 48px; --act: 44px; --name: 30px; }
+  .phone.in-frame:not(.glass) .topbar .btn { min-height: 44px; }
+  .phone:not(.glass) .tile .badge { font-size: 13px; padding: 4px 7px; border-radius: 6px; }
+  .phone:not(.glass) .tile > .bottom { font-size: 16px; }
+}
+.phone.in-frame .grid { top: 0; }
+.phone.in-frame .topbar { position: absolute; top: 0; left: 0; right: 0; z-index: 3; height: var(--over); color: var(--text);
+  background: color-mix(in srgb, var(--gg-picture) 78%, transparent); }
+.phone.in-frame:not(.clean) .tile.at-top .top-left { top: calc(var(--over) + 4px); }
+.phone.in-frame:not(.clean) .tile.at-top .top-right { top: calc(var(--over) + var(--name) + 4px); }
+.phone.in-frame:not(.clean) .tile.at-top > .bottom .quick-actions { top: var(--over); }
+@container (max-width: 330px) {
+  .phone.in-frame:not(.clean) .tile.at-top .top-left { top: calc(var(--over) + var(--act) + 4px); }
+  .phone.in-frame:not(.clean) .tile.at-top .top-right { top: calc(var(--over) + var(--act) + var(--name) + 4px); }
+  @media (min-aspect-ratio: 1/1) { .phone.in-frame:not(.clean) .tile.at-top .top-right { top: calc(var(--over) + var(--act) + 4px); } }
+}
+
+/* ---------- guides (guides.js) ---------- */
+#guideSheet { z-index: 22; }
+.guide-body { display: flex; flex: 1; min-height: 0; }
+.guide-left { flex: 0 0 48%; padding: 10px 0 22px 22px; display: flex; flex-direction: column; gap: 12px; }
+.guide-pic { background: var(--gg-picture); border-radius: var(--gg-radius); overflow: hidden; display: flex; align-items: center;
+  justify-content: center; flex: 1; min-height: 0; }
+.guide-pic canvas { display: block; flex: none; }
+#guideRows { flex: 1; min-width: 0; }
+.guide-number { width: 5em; min-height: 44px; padding: 4px 8px; font: inherit; color: var(--gg-text); background: var(--gg-bg);
+  border: 1px solid var(--gg-line); border-radius: var(--gg-radius-sm); }
+.guide-colon { font-weight: 700; }
+#guideRows input[type=range] { flex: 1 1 160px; max-width: 320px; min-height: 44px; accent-color: var(--gg-accent); }
+#guideRows output { min-width: 3em; }
+.guide-colour i { display: inline-block; width: 16px; height: 16px; border-radius: 50%; margin-right: 8px; vertical-align: -2px;
+  background: var(--swatch); border: 2px solid var(--gg-picture); }
+@media (max-width: 760px), (max-aspect-ratio: 1/1) {   /* the picture on top, always in view */
+  .sheet.wide.guides { height: 96vh; height: 96dvh; }
+  .guide-body { flex-direction: column; }
+  .guide-left { flex: 0 0 auto; padding: 4px 14px 8px; }
+  .guide-pic { flex: none; height: 32vh; }
+  #guideCams { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  #guideCams .btn { flex: none; }
+}

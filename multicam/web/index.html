@@ -34,6 +34,8 @@
   <symbol id="i-rotate" viewBox="0 0 24 24"><path d="M19 12a7 7 0 1 1-2.3-5.2M19.5 3.5v4.5H15"/></symbol>
   <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></symbol>
   <symbol id="i-unlock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V7a4 4 0 0 1 7.6-1.7"/></symbol>
+  <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/></symbol>
+  <symbol id="i-eye-off" viewBox="0 0 24 24"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/><path d="M4 20L20 4"/></symbol>
   <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 4v8M7.5 7a7 7 0 1 0 9 0"/></symbol>
   <symbol id="i-more" viewBox="0 0 24 24"><path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="4"/></symbol>
   <symbol id="i-full-exit" viewBox="0 0 24 24"><path d="M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5"/></symbol>
@@ -47,6 +49,7 @@
     </div>
     <div class="top-actions">
       <button class="btn quiet square full-btn hidden" id="fullBtn" aria-label="Full screen" title="Full screen"><svg class="icon"><use href="#i-full"/></svg></button>
+      <button class="btn quiet square" id="cleanBtn"><svg class="icon"><use href="#i-eye"/></svg></button>
       <button class="btn quiet" id="layoutBtn" title="Change layout"><svg class="icon"><use href="#i-grid"/></svg><span class="word" id="layoutLabel">Auto</span></button>
       <button class="btn quiet live-btn" id="liveBtn" title="Live switching: pick the live camera as you record" aria-pressed="false"><svg class="icon"><use href="#i-live"/></svg><span class="word">Live</span></button>
       <button class="btn quiet" id="toolsBtn" title="Monitoring tools"><svg class="icon"><use href="#i-tools"/></svg><span class="word">Tools</span></button>
@@ -61,6 +64,8 @@
 
   <!-- Grid of live views -->
   <main id="grid" class="grid"></main>
+  <!-- The way back from the clean view inside the PiPrompter, where the top row is hidden -->
+  <button class="btn gg-on-picture" id="cleanFloat"><svg class="icon"><use href="#i-eye"/></svg></button>
 
   <!-- Live captions from the PiPrompter (only inside its frame) -->
   <div id="captions" class="captions hidden" aria-live="polite"><span></span></div>
@@ -131,6 +136,20 @@
         <div class="tool-rows monitor-rows" id="toolRows"></div>
       </div>
       <input type="file" id="lutFile" accept=".cube" class="hidden">
+    </div>
+  </div>
+
+  <!-- Guides: lines over the preview, with the picture beside the choices -->
+  <div id="guideSheet" class="sheet-backdrop hidden">
+    <div class="sheet wide guides">
+      <div class="sheet-head"><span>Guides</span><button class="btn quiet" id="guideClose">Done</button></div>
+      <div class="guide-body">
+        <div class="guide-left">
+          <div class="guide-pic gg-on-picture"><canvas id="guideImg"></canvas></div>
+          <div class="choices" id="guideCams"></div>
+        </div>
+        <div class="tool-rows" id="guideRows"></div>
+      </div>
     </div>
   </div>
 
@@ -210,8 +229,10 @@
   <div id="toasts" class="toasts" role="region" aria-label="Messages"></div>
 </div>
 <script src="/static/picture.js"></script>
+<script src="/static/guides.js"></script>
 <script src="/static/wheel.js"></script>
 <script src="/static/app.js"></script>
+<script src="/static/clean.js"></script>
 <script src="/static/pad.js"></script>
 </body>
 </html>

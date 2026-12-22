@@ -275,6 +275,8 @@ class Camera:
         # How far every screen turns its picture, in degrees clockwise: 0, 90, 180 or 270. For viewing only: the
         # camera and its recordings never change.
         self.rotation = 0
+        # Lines every screen draws over its preview (guides.py), None until somebody chose some
+        self.guides: dict[str, Any] | None = None
         self.restarting = asyncio.Lock()   # held while it is stopped or started, so quick changes don't cross
 
     def check_hold(self) -> None:
@@ -478,6 +480,7 @@ class Camera:
             "enabled": self.enabled,
             "held": self.held,
             "rotation": self.rotation,
+            "guides": self.guides,
             "state": {**self.state.to_dict(), "battery_time": self.battery_time()},
         }
 

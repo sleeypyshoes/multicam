@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
 import logging
 import tempfile
@@ -15,6 +16,7 @@ from typing import Any, Callable, Iterator
 from . import __version__
 from .cameras import DRIVERS, Camera, CameraError
 from .cameras import preview as pv
+from .guides import saved as saved_guides
 from .switcher import Switcher
 from .proxies import TakePictures
 from .takes import TakeLog, now_iso, stamp, summary
@@ -70,7 +72,7 @@ class CameraManager:
             return
         self.config["cameras"] = [
             {"id": c.id, "name": c.name, "driver": c.driver, "enabled": c.enabled, "held": c.held,
-             "rotation": c.rotation, "options": c.options} for c in self.cameras
+             "rotation": c.rotation, "guides": c.guides, "options": c.options} for c in self.cameras
         ]
         tmp = self.config_path.with_suffix(".tmp")
         tmp.write_text(json.dumps(self.config, indent=2), encoding="utf-8")
@@ -86,6 +88,7 @@ class CameraManager:
         cam.enabled = entry.get("enabled") is not False
         cam.held = entry.get("held") is True
         cam.rotation = entry.get("rotation") if entry.get("rotation") in ROTATIONS else 0
+        cam.guides = saved_guides(entry.get("guides"))
         cam.add_listener(self._on_camera_change)
         cam.on_options_changed = self.save
         cam.on_boxes = self._on_boxes
@@ -221,6 +224,16 @@ class CameraManager:
         changed = [c for c in ([self.get(cam_id)] if cam_id else self.cameras) if c.rotation != rotation]
         for cam in changed:
             cam.rotation = rotation
+        if changed:
+            self.save()
+        for cam in changed:
+            cam.notify()
+
+    def set_guides(self, guides: dict[str, Any], cam_id: str | None = None) -> None:
+        """The lines every screen draws over a camera's preview, or over every camera's. Never sent to the camera."""
+        changed = [c for c in ([self.get(cam_id)] if cam_id else self.cameras) if c.guides != guides]
+        for cam in changed:
+            cam.guides = copy.deepcopy(guides)
         if changed:
             self.save()
         for cam in changed:

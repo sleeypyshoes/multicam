@@ -7,7 +7,6 @@
 "use strict";
 
 // ---------------------------------------------------------------- saved choices
-const FRAME_SHAPES = { "Off": 0, "2.39": 2.39, "1.85": 1.85, "1:1": 1, "4:5": 4 / 5, "9:16": 9 / 16 };
 const PEAK_COLOURS = { Red: [1, 0.05, 0.05], Green: [0.1, 1, 0.2], Blue: [0.2, 0.5, 1], Yellow: [1, 0.95, 0.1] };
 const PEAK_LEVELS = { Low: 0.34, Medium: 0.2, High: 0.11 };
 const SLOG3 = "S-Log3 (built in)";
@@ -20,7 +19,7 @@ const tools = {
   zebra: false, zebraLevel: 95,
   peaking: false, peakColour: "Red", peakLevel: "Medium",
   falseColour: false, histogram: false,
-  guides: false, thirds: true, centre: false, safe: false, frame: "Off",
+  hideGuides: false,  // the guides (guides.js) are the same on every screen, but this one can go without
   focusBoxes: true,   // the camera's own focus, face and tracking frames
   fps: true,          // each picture's own frame rate on this screen, in its corner
   captions: true,   // the PiPrompter's live captions, when multicam is in its frame
@@ -469,7 +468,7 @@ function drawView(view, player) {
   }
   if (!needsGpu || !gpu.draw(ctx, bmp, pw, ph, lut, scale)) ctx.drawImage(bmp, 0, 0, pw, ph);
   if (rotation) ctx.restore();
-  if (tools.guides) drawGuides(ctx, w, h, scale);
+  drawCamGuides(view, w, h, scale);
   drawFocus(ctx, view.camId, w, h, scale);
 
   if (view.hist) {
@@ -477,36 +476,6 @@ function drawView(view, player) {
     const now = performance.now();
     if (tools.histogram && now - view.histAt > 150) { view.histAt = now; drawHistogram(view.hist, bmp); }
   }
-}
-
-function drawGuides(ctx, w, h, scale) {
-  const lines = new Path2D();
-  const line = (x1, y1, x2, y2) => { lines.moveTo(x1, y1); lines.lineTo(x2, y2); };
-  let [x, y, fw, fh] = [0, 0, w, h];
-  const shape = FRAME_SHAPES[tools.frame];
-  if (shape) {
-    fw = Math.min(w, h * shape); fh = fw / shape;
-    x = (w - fw) / 2; y = (h - fh) / 2;
-    const outside = new Path2D();
-    outside.rect(0, 0, w, h);
-    outside.rect(x, y, fw, fh);
-    ctx.fillStyle = "rgba(0,0,0,.6)";
-    ctx.fill(outside, "evenodd");
-    lines.rect(x, y, fw, fh);
-  }
-  if (tools.thirds) for (const t of [1 / 3, 2 / 3]) {
-    line(x + fw * t, y, x + fw * t, y + fh);
-    line(x, y + fh * t, x + fw, y + fh * t);
-  }
-  if (tools.centre) {
-    const s = Math.min(fw, fh) * 0.05, cx = x + fw / 2, cy = y + fh / 2;
-    line(cx - s, cy, cx + s, cy);
-    line(cx, cy - s, cx, cy + s);
-  }
-  if (tools.safe) lines.rect(x + fw * 0.05, y + fh * 0.05, fw * 0.9, fh * 0.9);
-  // dark edge under a light line, so it shows on any picture
-  ctx.strokeStyle = "rgba(0,0,0,.55)"; ctx.lineWidth = 3 * scale; ctx.stroke(lines);
-  ctx.strokeStyle = "rgba(255,255,255,.85)"; ctx.lineWidth = scale; ctx.stroke(lines);
 }
 
 // ---------------------------------------------------------------- focus frames and taps
@@ -539,7 +508,7 @@ function bracket(ctx, x, y, w, h, colour, scale) {
 
 function drawFocus(ctx, id, w, h, scale) {
   const rot = rotationOf(id);
-  if (tools.focusBoxes) for (const b of focusBoxes.get(id) || []) {
+  if (tools.focusBoxes && !cleanHides(id)) for (const b of focusBoxes.get(id) || []) {
     const [u1, v1] = toScreen(rot, b.x, b.y), [u2, v2] = toScreen(rot, b.x + b.w, b.y + b.h);
     bracket(ctx, Math.min(u1, u2) * w, Math.min(v1, v2) * h, Math.abs(u2 - u1) * w, Math.abs(v2 - v1) * h,
       BOX_COLOURS[b.state] || "#fff", scale);

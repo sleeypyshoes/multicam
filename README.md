@@ -15,8 +15,10 @@ for a slim Raspberry Pi touchscreen monitor (Pi 5 / CM5 with a ~7" screen).
 - Change the recording mode, resolution, frame rate, field of view, stabilisation
   and colour on cameras that allow it (DJI Osmo Nano)
 - **Record all** starts and stops recording on every camera at once, with timers
-- Monitoring tools: zebra, focus peaking, false colour, histogram, framing guides,
-  anamorphic desqueeze, and LUT preview (S-Log3 built in, or load your own `.cube`)
+- **Clean view** (the eye button): only the pictures, as large as they can be. Tap one for its controls. Phones start with it
+- **Guides**: thirds, safe areas, frame lines such as 9:16 on a wide picture, and your own. Set once, on every screen; any
+  screen can hide them
+- Monitoring tools: zebra, focus peaking, false colour, histogram, anamorphic desqueeze, and LUT preview (S-Log3 built in, or load your own `.cube`)
 - Copy ISO, shutter, aperture and white balance from one camera to the others
 - If a camera drops out, its last picture stays up, clearly marked **NOT LIVE**,
   while the app reconnects

@@ -21,7 +21,7 @@ from pathlib import Path
 
 from aiohttp import WSMsgType, web
 
-from . import API_VERSION, __version__, selfupdate
+from . import API_VERSION, __version__, guides, selfupdate
 from .cameras.base import CameraHeld
 from .cameras import DRIVER_FIELDS, DRIVERS, SETTING_LABELS, CameraError
 from .cameras.dji_osmo import discover as dji_discover
@@ -350,6 +350,24 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None) -> web.A
     async def rotate_all(request: web.Request):
         """The same for every camera."""
         return await rotate(request, None)
+
+    async def save_guides(request: web.Request, cam_id: str | None):
+        try:
+            chosen = guides.checked((await body(request)).get("guides"))
+        except ValueError as exc:
+            return json_error(str(exc))
+        manager.set_guides(chosen, cam_id)
+        return web.json_response({"ok": True, "guides": chosen})
+
+    @routes.post("/api/cameras/{cam_id}/guides")
+    async def guides_one(request: web.Request):
+        """{guides}: the lines every screen draws over this camera's preview. The camera isn't touched."""
+        return await save_guides(request, cam_or_404(request).id)
+
+    @routes.post("/api/guides")
+    async def guides_all(request: web.Request):
+        """The same guides for every camera."""
+        return await save_guides(request, None)
 
     @routes.post("/api/hold")
     async def hold_all(request: web.Request):
