@@ -27,6 +27,8 @@ def main():
         for name, size, finger, query in (("pc", (1600, 900), False, ""), ("phone", (390, 844), True, ""),
                                           ("prompter", (1024, 600), True, ""), ("glass", (1920, 1080), False, "?view=glass")):
             page = browser.new_context(viewport={"width": size[0], "height": size[1]}, has_touch=finger).new_page()
+            page.set_default_timeout(8000)
+            page.add_init_script("localStorage['multicam.clean'] ??= '0'")   # phones start with the clean view, see e2e_clean.py
             errors, sent = [], []
             page.on("pageerror", lambda e: errors.append(str(e)))
             page.on("request", lambda r: sent.append(r.post_data_json) if r.url.endswith("/setting") else None)
@@ -48,12 +50,12 @@ def main():
             def over(i):
                 """The bar lies exactly over the camera's strip, so no picture is covered and nothing has moved."""
                 bar = page.locator("#focusBar").bounding_box()
-                strip = page.locator(f'.tile[data-id="{ids[i]}"] .bottom').bounding_box()
+                strip = page.locator(f'.tile[data-id="{ids[i]}"] .bottom' + (" .readouts" if name == "phone" else "")).bounding_box()   # a phone: over the values
                 check(f"{name}: camera {i + 1}: the bar takes the strip's place", all(abs(bar[k] - strip[k]) < 1 for k in bar), (bar, strip))
                 check(f"{name}: camera {i + 1}: nothing moved", page.evaluate(tiles) == still)
                 check(f"{name}: camera {i + 1}: everything fits in the bar", page.evaluate("""() => {
                     const b = document.querySelector('#focusBar').getBoundingClientRect();
-                    const rs = [...document.querySelectorAll('#focusBar button, #fbValue, #fbWheel')].map((e) => e.getBoundingClientRect());
+                    const rs = [...document.querySelectorAll('#focusBar button, #fbValue, #fbWheel')].map((e) => e.getBoundingClientRect()).filter((r) => r.width);
                     return document.querySelector('#fbWheel').offsetWidth > 120 && rs.every((r) => r.left >= b.left && r.right <= b.right + .5 && r.top >= b.top && r.bottom <= b.bottom + .5)
                       && rs.every((r, i) => rs.every((q, j) => i === j || r.right <= q.left + .5 || q.right <= r.left + .5 || r.bottom <= q.top + .5 || q.bottom <= r.top + .5)); }"""))
 
@@ -84,7 +86,7 @@ def main():
             cx, cy = before["x"] + before["width"] / 2, before["y"] + before["height"] / 2
             page.mouse.click(cx, cy)
             page.wait_for_timeout(200)
-            bar = name != "phone"
+            bar = True
             text = lambda: wheel.locator("#fbValue" if bar else "b").inner_text()
             back_to_af = wheel.locator("#fbAuto" if bar else ".fw-back")
             check(f"{name}: a tap on it changes nothing", val(0, "focus_mode") == "AF-C" and len(sent) == n, sent[n:])
@@ -112,12 +114,13 @@ def main():
             check(f"{name}: distances on the ruler, near on the left", len(marks) > 8 and far == sorted(far) and marks[-1] == "∞", marks)
             if bar:
                 check(f"{name}: saying autofocus is off", wheel.locator("#fbManual").get_attribute("aria-pressed") == "true" and back_to_af.inner_text() == "AF-C")
-                page.locator("#fbZoom").click()
-                check(f"{name}: a closer look at this picture only", page.evaluate(
-                    "[...document.querySelectorAll('.tile canvas')].map((c) => getComputedStyle(c).transform)") == ["matrix(2, 0, 0, 2, 0, 0)", "none", "none", "none"])
-                check(f"{name}: with nothing moved", page.evaluate(tiles) == still)
-                shot("closer")
-                page.locator("#fbZoom").click()
+                if name != "phone":   # no room for 2x in a phone's one row
+                    page.locator("#fbZoom").click()
+                    check(f"{name}: a closer look at this picture only", page.evaluate(
+                        "[...document.querySelectorAll('.tile canvas')].map((c) => getComputedStyle(c).transform)") == ["matrix(2, 0, 0, 2, 0, 0)", "none", "none", "none"])
+                    check(f"{name}: with nothing moved", page.evaluate(tiles) == still)
+                    shot("closer")
+                    page.locator("#fbZoom").click()
             else:
                 check(f"{name}: saying autofocus is off", "Autofocus is off" in wheel.inner_text() and back_to_af.inner_text() == "Back to AF-C")
             page.wait_for_timeout(1700)
@@ -224,11 +227,12 @@ def main():
                 check(f"{name}: pad: B closes the bar", not page.locator("#focusBar").is_visible())
                 put(0, "focus_mode", "AF-C")
                 wait_mode(0, "AF-C")
-                open_wheel(0)
-                page.locator("#fbMore").click()
-                page.wait_for_timeout(400)
-                check(f"{name}: ⋯ in the bar opens all focus settings", page.locator("#focus .focus-wheel").is_visible() and not page.locator("#focusBar").is_visible())
-                close()
+                if name != "phone":   # a phone's bar has no ⋯: the one over the picture is there
+                    open_wheel(0)
+                    page.locator("#fbMore").click()
+                    page.wait_for_timeout(400)
+                    check(f"{name}: ⋯ in the bar opens all focus settings", page.locator("#focus .focus-wheel").is_visible() and not page.locator("#focusBar").is_visible())
+                    close()
 
             # --- a controller, in the camera's settings
             page.locator(f'.tile[data-id="{ids[0]}"] .chip.more').click()

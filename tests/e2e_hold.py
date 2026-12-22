@@ -30,6 +30,7 @@ def main():
         browser = p.chromium.launch(channel="msedge")
         page = browser.new_context(viewport={"width": SIZE[0], "height": SIZE[1]}, has_touch=MODE == "phone",
                                    device_scale_factor=2 if MODE == "phone" else 1).new_page()
+        page.add_init_script("localStorage['multicam.clean'] ??= '0'")   # phones start with the clean view, see e2e_clean.py
         page.set_default_timeout(10000)
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))
@@ -58,34 +59,38 @@ def main():
               return r.width && (r.left < -1 || r.right > innerWidth + 1); }).map((e) => e.id || e.className)""")
 
         # ----- off
-        tile = f.locator(f'.tile[data-id="{gone}"]')
-        tile.locator(".turn-off").wait_for()
+        phone = MODE == "phone"   # there a camera that never connected is a slim row from the start
+        tile = f.locator(f'.off-tile[data-off="{gone}"]' if phone else f'.tile[data-id="{gone}"]')
+        turn_off = tile.get_by_text("Turn off") if phone else tile.locator(".turn-off")
+        turn_off.wait_for()
         shot("1-searching")
-        check("a camera that isn't found offers Turn off, inside its tile", tile.locator(".turn-off").evaluate(
-            "(b) => { const r = b.getBoundingClientRect(), t = b.closest('.pic').getBoundingClientRect(); return r.top >= t.top && r.bottom <= t.bottom; }"))
-        tile.locator(".turn-off").click()
+        check("a camera that isn't found offers Turn off, inside its tile", turn_off.evaluate(
+            "(b) => { const r = b.getBoundingClientRect(), t = b.closest('.pic, .off-tile').getBoundingClientRect(); return r.top >= t.top && r.bottom <= t.bottom; }"))
+        turn_off.click()
         off = f.locator(f'.off-tile[data-off="{gone}"]')
-        off.wait_for()
-        check("off, it is a slim row and no longer a tile", tile.count() == 0 and off.bounding_box()["height"] < 70, off.bounding_box())
+        off.get_by_text("Turn on").wait_for()
+        check("off, it is a slim row and no longer a tile", (phone or tile.count() == 0) and off.bounding_box()["height"] < 70, off.bounding_box())
         check("the summary leaves it out", "3/3 live" in f.text_content("#summary") and "1 off" in f.text_content("#summary"), f.text_content("#summary"))
         check("nothing sticks out", not inside(), inside())
         shot("2-off")
         off.get_by_text("Turn on").click()
-        tile.wait_for()
+        turn_off.wait_for()
         check("Turn on brings it back", f.evaluate(cam, gone)["enabled"])
-        tile.locator(".turn-off").click()
-        off.wait_for()
+        turn_off.click()
+        off.get_by_text("Turn on").wait_for()
 
         # ----- hold
         held = f.locator(f'.tile[data-id="{a}"]')
-        if MODE == "prompter":   # by controller: Y into the strip, along to the padlock, A
+        if MODE == "prompter":   # by controller: down into the strip, along to the padlock, A
             for i in range(3):
                 page.evaluate("pad('enter')")
             for action in ["up"] * 4 + ["down"]:
                 page.evaluate("(x) => pad(x)", action)
             page.wait_for_timeout(100)
             f.evaluate("document.querySelector('.pad-on')?.closest('.tile')?.dataset.id")
-            page.evaluate("pad('y')")
+            page.evaluate("pad('down')")   # from the top row to a picture, then to its strip
+            page.wait_for_timeout(100)
+            page.evaluate("pad('down')")
             page.wait_for_timeout(100)
             for _i in range(14):
                 if f.evaluate("document.querySelector('.pad-on')?.dataset.key") == "hold":

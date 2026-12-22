@@ -13,7 +13,7 @@ in milliseconds since 1970 (UTC). Both are from multicam's clock, not the phone'
 `GET /api/ping` answers:
 
 ```json
-{"app": "multicam-viewer", "version": "0.14.0", "api": 4, "pid": 1062}
+{"app": "multicam-viewer", "version": "0.15.0", "api": 5, "pid": 1062}
 ```
 
 `version` is the app's. `api` is the version of what this document describes, and is the same number
@@ -23,7 +23,8 @@ Multicam 0.11.0 and earlier don't send `api`, although their `ready` already say
 the `source` of `/api/record_all`. `api` 2 added a camera's picture during a take, and RT passed up as `record`.
 `api` 3 added the record button inside the frame, `fps` on the live pictures, and turned the pictures
 during a take off until someone turns them on. `api` 4 added cameras that are turned off, cameras on hold,
-turned pictures, `?view=` for the sizes and passing messages up to the prompter.
+turned pictures, `?view=` for the sizes and passing messages up to the prompter. `api` 5 added the clean view
+and `guides`.
 
 ## Starting and stopping every camera
 
@@ -270,8 +271,8 @@ The `ready` message multicam sends its parent now says what it can do, so the pr
 can stop drawing its own captions:
 
 ```json
-{"type": "multicam-pad", "ready": true, "version": 4, "captions": true, "switcher": true,
- "recordButton": true, "toasts": true, "theme": true}
+{"type": "multicam-pad", "ready": true, "version": 5, "captions": true, "switcher": true,
+ "recordButton": true, "toasts": true, "theme": true, "clean": true}
 ```
 
 ## How big things are: `?view=`
@@ -315,6 +316,39 @@ Questions that need an answer (such as removing a camera) are not messages and s
 `theme: true` in `ready` says this multicam can take the prompter's theme. After `ready`, and whenever the theme changes, post
 `{"type": "multicam-host", "theme": "midnight"}` from the parent window: `midnight`, `purple`, `dark`, `blue` or `light`. Multicam then uses
 it and hides its own choice. `""`, or a name it doesn't know, gives the choice back. It can go in the same message as `toasts`.
+
+## The clean view
+
+Only the pictures: no top row, no buttons, no settings. On each picture stay the camera's name and what needs someone: a
+recording and its time, LIVE, low battery or card, on hold, not live. A tap on a picture (A on a controller) brings that
+camera's controls over it for 5 seconds; a finger held on it opens the camera's settings. Each screen remembers its own
+choice. Until somebody chose, phones and `?view=remote` start clean, everything else with the controls.
+
+1. `clean: true` in `ready` says this multicam has it.
+2. With every `ready`, and on each change, multicam posts both of these (each the opposite of the other):
+
+   ```json
+   {"type": "multicam-controls", "on": false}
+   {"type": "multicam-clean", "on": true}
+   ```
+
+3. Left alone, multicam has a button for it in its top row, and in the clean view a small one in the top right corner.
+4. A page that has its own button posts `{"type": "multicam-host", "clean": true}` after `ready` (it can go in the same message
+   as `toasts` and `theme`). Multicam then hides both of its buttons and its Record all. The rest of its top row (layout, live
+   switching, tools, cameras, Mark) shows with the controls only; on a phone it lies over the pictures, so they don't move.
+5. That page changes it with `{"type": "multicam-set-clean", "on": true}` (or false). Multicam obeys, remembers it, and posts the
+   two messages of step 2 if it changed.
+
+All from the parent window only. Y on a controller changes it where the pictures are in a grid; in live switching Y keeps opening
+the settings.
+
+## Guides
+
+`guides` of a camera, in the snapshot, `/api/state` and each `camera` message, are the lines every screen draws over its preview:
+null, or `{"on", "thirds", "centre", "action", "title", "frames": ["9:16"], "own": [], "shade": 50, "lines": [{"dir": "h", "at": 33}],
+"colour": "White", "width": "Thin"}`. Changed with `POST /api/cameras/{id}/guides` (or `/api/guides` for every camera)
+`{"guides": {...}}`, always complete: what is left out goes back to its default. They are drawn by multicam's own page only, never
+on the live pictures a prompter reads itself, and a screen can hide them for itself (Tools, or Guides).
 
 ## The record button in the frame
 

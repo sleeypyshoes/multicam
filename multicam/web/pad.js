@@ -268,13 +268,17 @@
     }
     if (action === "y") {
       if (scope !== document.body) return;
-      if (liveOn()) return toStrip(list);
       const home = homeOf(cur);
+      if (liveOn()) {   // in the clean view that camera's settings come up first, and go when you leave them
+        if (clean.on) { if (stripOf(cur)) hideControls(); else if (home) showControls(home.dataset.id || home.dataset.cam); }
+        if (stripOf(cur)) mark(pictureOf(home)); else toStrip(items(scope));
+        return;
+      }
       setClean(!clean.on);
       if (home && (stripOf(cur) || !cur.isConnected)) mark(pictureOf(home));
       return;
     }
-    if (action === "b" && scope === document.body && stripOf(cur)) { mark(pictureOf(homeOf(cur))); hideControls(); return; }
+    if (action === "b" && scope === document.body && stripOf(cur)) { const home = homeOf(cur); hideControls(); mark(pictureOf(home)); return; }
     if (action === "b") { back(); settle(scope); }
     if (action === "lb" || action === "rb") {
       const step = action === "rb" ? 1 : -1;
@@ -318,7 +322,7 @@
     act(String(e.data.action || ""), Number(e.data.amount) || 0);
   });
   tellClean();
-  tell({ ready: true, version: 4, captions: true, switcher: true, recordButton: true, toasts: true, theme: true });
+  tell({ ready: true, version: 5, captions: true, switcher: true, recordButton: true, toasts: true, theme: true, clean: true });
   // For tests: the pure geometry, on rectangles
   window.__padGeometry = { beyond, measure, score };
 

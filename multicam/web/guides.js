@@ -23,11 +23,14 @@ function setGuides(id, change) {
   sending.timer ??= setTimeout(async () => {
     sending.timer = null;
     sending.asks++;
-    try { await api("POST", `/api/cameras/${id}/guides`, { guides: guidesOf(id) }); } catch (e) { toast(e.message, "error"); }
+    const cam = () => state.cameras.find((c) => c.id === id);
+    try {
+      const { guides } = await api("POST", `/api/cameras/${id}/guides`, { guides: guidesOf(id) });
+      if (cam()) cam().guides = guides;   // the answer may be here before the message to every screen
+    } catch (e) { toast(e.message, "error"); }
     if (--sending.asks || sending.timer) return;
     guidesSending.delete(id);
-    const cam = state.cameras.find((c) => c.id === id);
-    if (cam) takeGuides(cam);   // what the server has: also when it refused
+    if (cam()) takeGuides(cam());   // what the server has: also when it refused
   }, GUIDES_SEND_MS);
 }
 // From the server. Not while something chosen here is on its way: that would jump back for a moment
@@ -140,6 +143,7 @@ function renderGuides() {
   const w = number({ min: 0.1, step: "any", placeholder: "W", "aria-label": "Width" });
   const h = number({ min: 0.1, step: "any", placeholder: "H", "aria-label": "Height" });
   const addRatio = () => {
+    const g = guidesOf(id);   // another screen may have changed them while this was being typed
     const [a, b] = [Number(w.value), Number(h.value)], r = a / b, name = `${a}:${b}`;
     if (!(r >= 0.2 && r <= 5)) return toast("Enter a width and height, such as 5 and 4", "error");
     const known = GUIDE_RATIOS.some(([n]) => n === name) || g.own.includes(name);
@@ -147,6 +151,7 @@ function renderGuides() {
   };
   const at = number({ min: 0, max: 100, step: "any", placeholder: "%", "aria-label": "Place in %" });
   const addLine = () => {
+    const g = guidesOf(id);
     const v = Number(at.value);
     if (at.value === "" || !(v >= 0 && v <= 100)) return toast("Enter a place from 0 to 100%", "error");
     if (g.lines.some((l) => l.dir === guidePanel.dir && l.at === v)) return;

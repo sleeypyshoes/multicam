@@ -252,9 +252,10 @@ def main():
         press("enter")
         while not (at := f.evaluate(WHERE) or "").startswith("tile:"):
             press("down")
-        check("Y goes to the camera's strip", press("y").startswith("strip:" + at[5:]), f.evaluate(WHERE))
-        check("and Y again back to its picture", press("y") == at)
-        check("B in the strip goes back to its picture too", press("y", "b") == at)
+        check("down goes to the camera's strip", press("down").startswith("strip:" + at[5:]), f.evaluate(WHERE))
+        check("B in the strip goes back to its picture", press("b") == at, f.evaluate(WHERE))
+        check("Y changes to the clean view, and the highlight stays", press("y") == at and f.evaluate("clean.on"))
+        check("Y again brings the controls back", press("y") == at and not f.evaluate("clean.on"))
 
         # ---- Live switching: LB turns it on; the highlight picks a camera, A cuts, and stays put
         f.evaluate("() => { if (state.switcher.on) toggleLive(); }")

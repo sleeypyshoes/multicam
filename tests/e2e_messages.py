@@ -31,7 +31,7 @@ SIZES = """() => { const px = (s) => parseFloat(getComputedStyle(document.queryS
 PLACED = """() => { const hit = (a, b) => a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1;
   const r = (n) => n.getBoundingClientRect(), cards = [...document.querySelectorAll('.toast')].map(r);
   // (three long ones in a low window may reach the picture above's row, never the one under them)
-  const rows = [...document.querySelectorAll('.tile .bottom')].map(r), low = Math.max(...rows.map((k) => k.bottom));
+  const rows = [...document.querySelectorAll(document.documentElement.classList.contains('phone') ? '.tile .readouts' : '.tile .bottom')].map(r), low = Math.max(...rows.map((k) => k.bottom));
   const keep = [...document.querySelectorAll('#recAllBtn, .captions:not(.hidden)')].map(r).concat(rows.filter((k) => k.bottom > low - 5));
   const mid = { left: innerWidth / 2 - 2, right: innerWidth / 2 + 2, top: innerHeight / 2 - 2, bottom: innerHeight / 2 + 2 };
   return { n: cards.length, inside: cards.every((c) => c.left >= 0 && c.right <= innerWidth && c.top >= 0 && c.bottom <= innerHeight),
@@ -49,6 +49,7 @@ def check(label, ok, detail=""):
 def opened(browser, how, w, h, **more):
     """how: window, or what the frame's address says: none, glass, remote"""
     page = browser.new_page(viewport={"width": w, "height": h}, **more)
+    page.add_init_script("localStorage['multicam.clean'] ??= '0'")   # phones start with the clean view, see e2e_clean.py
     page.set_default_timeout(15000)
     page.errors = []
     page.on("pageerror", lambda e: page.errors.append(str(e)))

@@ -28,6 +28,7 @@ def main():
         browser = p.chromium.launch(channel="msedge")
         for name, size, finger in (("desktop", (1600, 900), False), ("phone", (390, 844), True)):
             page = browser.new_context(viewport={"width": size[0], "height": size[1]}, has_touch=finger).new_page()
+            page.add_init_script("localStorage['multicam.clean'] ??= '0'")   # phones start with the clean view, see e2e_clean.py
             errors = []
             page.on("pageerror", lambda e: errors.append(str(e)))
             page.goto(BASE)

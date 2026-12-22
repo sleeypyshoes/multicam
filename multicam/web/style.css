@@ -79,6 +79,7 @@ button, input, select { font: inherit; color: inherit; }
 .top-actions { display: flex; gap: 4px; flex: none; }
 .top-actions .btn { flex: none; min-height: var(--bar-btn); font-size: var(--bar-font); padding: 0 .85em; gap: .5em; }
 .top-actions .btn.square { width: var(--bar-btn); padding: 0; }
+@media (max-width: 385px) { :root, :root.glass { --bar-btn: 45px; } }
 .top-actions .icon { width: 1.35em; height: 1.35em; }
 .top-actions .dot { width: .85em; height: .85em; }
 #layoutLabel { min-width: 2.3em; text-align: left; }
@@ -813,13 +814,15 @@ html:not(.clean) .badge.held { display: none; }   /* the strip shows it */
 .clean .tile > .bottom { position: absolute; left: 0; right: 0; bottom: 0; z-index: 2; opacity: 0; visibility: hidden;
   transform: translateY(12px); transition: opacity .15s, transform .15s, visibility .15s; }
 .clean .tile.ctl > .bottom { opacity: 1; visibility: visible; transform: none; transition: opacity .15s, transform .15s; }
-.clean .fps-badge, .clean .badge.fine, .clean .card-strip, .clean .tile:not(.ctl) .focus-reset, .clean .tile:not(.ctl) .turn-off { display: none; }
+.clean .fps-badge, .clean .badge.fine, .clean .switch-item:not(.ctl) .card-strip, .clean .tile:not(.ctl) .focus-reset, .clean .tile:not(.ctl) .turn-off { display: none; }
 .clean .tile .badge { font-size: 14px; padding: 4px 8px; border-radius: 6px; }
 .clean .badge.held { background: var(--accent); color: var(--on-accent); }
 .clean .badge.held .icon { width: 1.1em; height: 1.1em; }
 .clean .grid { gap: 2px; padding: 0; background: var(--gg-picture); }
 .clean .tile.ctl .focus-reset { bottom: 62px; }   /* above the controls, whatever their height */
 @container (max-width: 560px) { .clean .tile.ctl .focus-reset { bottom: 116px; } }
+.clean .switch-item { position: relative; }
+.clean .switch-item.ctl .card-strip { position: absolute; left: 0; right: 0; bottom: 0; z-index: 2; background: color-mix(in srgb, var(--gg-picture) 82%, transparent); }
 .clean .tile .frozen { font-size: 14px; padding: 4px; }
 .clean .tile.ctl .frozen { bottom: auto; top: 42%; }
 /* Inside the PiPrompter: no top row, one small button over the corner, and the badges there make room */
@@ -851,7 +854,11 @@ html:not(.clean) .badge.held { display: none; }   /* the strip shows it */
   background: color-mix(in srgb, var(--gg-picture) 72%, transparent); }
 .phone .tile > .bottom .readouts { left: 0; right: 0; bottom: 0; flex-wrap: nowrap; justify-content: space-around; padding: 0 4px; }
 .phone .tile > .bottom .quick-actions { top: 0; right: 0; gap: 2px; border-radius: 0 0 0 8px; }
-.phone .bottom .chip { background: transparent; padding: 0 6px; min-width: 44px; }
+/* One row over the values: the wheel gets the room (its ruler has the distances, the three dots are along the top edge) */
+.phone .focus-bar:not(.two) :is(#fbValue, #fbZoom, #fbMore) { display: none; }
+.phone .bottom .chip { padding: 0 6px; min-width: 44px; }
+.phone .bottom .chip:not(.mf, .on, .armed) { background: transparent; }
+.phone .bottom .chip.focus_mode { width: 3.6em; }   /* AF-C, AF-S or MF: the buttons beside it stay put */
 .phone .bottom .chip.hold.on { background: var(--accent); }
 .phone .bottom .chip.rec-btn.on { background: var(--rec); }
 .phone .bottom .q.exposure_comp { display: inline-flex; }
@@ -862,11 +869,12 @@ html:not(.clean) .badge.held { display: none; }   /* the strip shows it */
 .phone:not(.clean) .tile .frozen, .phone .tile.ctl .frozen { top: auto; bottom: 46px; font-size: 14px; padding: 4px; }
 @container (max-width: 330px) {   /* upright pictures side by side: the most used only, the rest under the three dots */
   .phone .tile .top-left, .phone .tile .top-right { max-width: calc(100% - 8px); }
-  .phone .bottom .chip.focus_mode, .phone .bottom .chip.rotate, .phone .bottom .q.exposure_comp, .phone .bottom .q.white_balance { display: none; }
+  .phone .bottom .chip.focus_mode, .phone .bottom .q.exposure_comp, .phone .bottom .q.white_balance { display: none; }
   .phone .tile > .bottom .quick-actions { left: 0; justify-content: space-around; border-radius: 0; }
   .phone:not(.clean) .tile .top-left, .phone .tile.ctl .top-left { top: 48px; }
   .phone:not(.clean) .tile .top-right, .phone .tile.ctl .top-right { top: 78px; }
 }
+@container (max-width: 180px) { .phone .bottom .chip.rotate { display: none; } }
 @container (max-width: 130px) { .phone .bottom .chip.hold, .phone .bottom .q.aperture, .phone .bottom .q.shutter { display: none; } }
 /* The top row in the PiPrompter's remote on a phone, only there with the controls: it lies over the pictures, so they never
    move, and what is along the top edge of those pictures goes under it */

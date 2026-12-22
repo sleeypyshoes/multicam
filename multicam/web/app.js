@@ -1222,6 +1222,7 @@ function fillCardStrip(cam) {
   const item = document.querySelector(`.switch-item[data-cam="${cam.id}"]`);
   if (!item) return;
   item.classList.toggle("upright", isUpright(cam));
+  item.classList.toggle("ctl", clean.cam === cam.id);
   const strip = item.querySelector(".card-strip");
   strip.classList.toggle("stale", !cam.state.connected);
   fillStrip(strip, cam, true);

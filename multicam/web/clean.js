@@ -38,6 +38,7 @@ function showControls(id) {
   const tile = document.querySelector(`.tile[data-id="${id}"]`);
   const cam = state.cameras.find((c) => c.id === id);
   if (tile && cam) fillTile(tile, cam);
+  if (cam) fillCardStrip(cam);
   players.get(id)?.redraw();
   keepControls();
 }
@@ -47,6 +48,7 @@ function hideControls() {
   clean.cam = null;
   const tile = document.querySelector(".tile.ctl"), cam = state.cameras.find((c) => c.id === id);
   if (tile && cam) fillTile(tile, cam);
+  if (cam) fillCardStrip(cam);
   players.get(id)?.redraw();
 }
 // Not while something of it is still in use: a value being chosen, the focus wheel, REC waiting for its second tap
@@ -59,10 +61,10 @@ function keepControls() {
 }
 // ---- a phone held upright: the same places with controls on or off
 const phoneLook = () => innerWidth < 620 && innerHeight > innerWidth && !liveOn();
-const seen = new Set();   // cameras that have had a picture since the page opened: these keep their place when they drop out
+const everSeen = new Set();   // cameras that have had a picture since the page opened: these keep their place when they drop out
 function notSeen() {
-  for (const c of state.cameras) if (c.state.connected || c.state.has_frame) seen.add(c.id);
-  const none = camsOn().filter((c) => !seen.has(c.id));
+  for (const c of state.cameras) if (c.state.connected || c.state.has_frame) everSeen.add(c.id);
+  const none = camsOn().filter((c) => !everSeen.has(c.id));
   return none.length === camsOn().length ? [] : none;
 }
 

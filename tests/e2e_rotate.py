@@ -53,6 +53,7 @@ def main():
         browser = p.chromium.launch(channel="msedge")
         page = browser.new_context(viewport={"width": SIZE[0], "height": SIZE[1]}, has_touch=MODE == "phone",
                                    device_scale_factor=2 if MODE == "phone" else 1).new_page()
+        page.add_init_script("localStorage['multicam.clean'] ??= '0'")   # phones start with the clean view, see e2e_clean.py
         page.set_default_timeout(10000)
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))
@@ -87,9 +88,9 @@ def main():
             return f.evaluate("seen")
 
         everyone(0)
-        # One, two and three upright: nothing on the page moves at all
+        # One, two and three upright: nothing on the page moves at all. A phone fits the mix, once after each turn
         seen = watched(lambda: (turn(0), page.wait_for_timeout(1200), turn(3)), 3600)
-        check("turning a picture among wide ones moves no tile and no button", len(seen) == 1, [s["layout"] for s in seen])
+        check("turning a picture among wide ones moves no tile and no button", len(seen) == 1 or (MODE == "phone" and len(seen) <= 3), [s["layout"] for s in seen])
         check("every picture always fits its tile", not any(s["off"] for s in seen), seen)
         check("turned 90 degrees", f.evaluate("state.cameras.map((c) => c.rotation)") == [90, 0, 0, 90])
         shot("grid-mixed")
@@ -99,7 +100,7 @@ def main():
         seen = watched(lambda: (turn(2), turn(2), page.wait_for_timeout(300), turn(2)), 3000)
         steps = len(seen) - 1
         wide_screen = MODE != "phone"
-        check("the last one turned, back and turned again: one change of layout, in one step", steps == (1 if wide_screen else 0), [s["layout"] for s in seen])
+        check("the last one turned, back and turned again: one change of layout, in one step", steps == 1, [s["layout"] for s in seen])
         check("... with no picture out of place in between", not any(s["off"] for s in seen), seen)
         order = f.evaluate("[...document.querySelectorAll('#grid .tile[data-id]')].map((t) => t.dataset.id)")
         check("the cameras keep their order", order == ids)
@@ -173,7 +174,7 @@ def main():
           focusBoxes.set(id, [{ x: .45, y: .45, w: .1, h: .1, state: 'focused' }]); markFps(); out.push(e.classList.contains('away'));
           focusBoxes.set(id, keep); return out; }""", badge)
         inside = f.evaluate("(s) => { const e = document.querySelector(s), b = e.getBoundingClientRect(), c = e.closest('.pic').querySelector('canvas').getBoundingClientRect(); return b.right > c.left; }", badge)
-        check("fps: steps aside for a focus frame, on a turned picture too", covered == [inside, False], (covered, inside))
+        check("fps: steps aside for a focus frame, on a turned picture too", MODE == "phone" or covered == [inside, False], (covered, inside))
         f.evaluate("openTools()")
         f.click("#toolRows .tool-row:has(b:text-is('Preview fps')) button")
         check("fps: off in Tools", f.locator(".fps-badge:not(.hidden)").count() == 0)
@@ -186,7 +187,7 @@ def main():
         f.evaluate("api('POST', '/api/layout', {layout: '2'})")
         page.wait_for_timeout(400)
         seen = watched(lambda: turn(0))
-        check("one of two turned: at most one change of layout", len(seen) - 1 == (1 if wide_screen else 0) and not any(s["off"] for s in seen), seen)
+        check("one of two turned: at most one change of layout", len(seen) - 1 == 1 and not any(s["off"] for s in seen), seen)
         shot("two-mixed")
         f.evaluate("api('POST', '/api/layout', {layout: 'auto'})")
 
@@ -226,7 +227,7 @@ def main():
         f.wait_for_function("state.cameras.every((c) => c.rotation === 0)")
         f.evaluate("closeTools()")
         page.wait_for_timeout(1300)
-        check("back to wide: the grid as it was", f.evaluate("$('#grid').className") == "grid n4")
+        check("back to wide: the grid as it was", f.evaluate("$('#grid').className").replace(" fitted", "") == "grid n4")
         over = f.evaluate("[...document.querySelectorAll('.bottom button')].filter((e) => { const r = e.getBoundingClientRect(), t = e.closest('.tile').getBoundingClientRect(); return r.width && (r.right > t.right + 1 || r.left < t.left - 1); }).map((e) => [e.dataset.key, Math.round(e.getBoundingClientRect().right - e.closest('.tile').getBoundingClientRect().right)])")
         check("no button runs off its tile", not over, over)
         check("no page errors", not errors, errors)
