@@ -28,14 +28,16 @@
 //
 // RT jumps to Record all / Stop all from anywhere (closing pop-ups first), so stopping is one
 // press away. Inside the PiPrompter that button is the prompter's: pressing it posts {action: "record",
-// press: true}. While it isn't shown (an older prompter), RT is passed up as {action: "record"}. Live switching: the cameras in the switcher keep their places, so the highlight
+// press: true}. While it isn't shown (an older prompter), RT is passed up as {action: "record"}. In the clean view the
+// floating one takes its place: RT, or down from the lowest picture; any other way leaves it again.
+// Live switching: the cameras in the switcher keep their places, so the highlight
 // stays on the camera you picked after a cut; A on a camera cuts to it (after the countdown, if
 // one is set). LB/RB move the highlight to the previous or next camera there without cutting;
 // on the grid with live switching off, the first LB/RB turns it on.
 (() => {
   "use strict";
   const PICK = 'button, a[href], select, [role="slider"]:not([aria-disabled="true"]), input:not([type="hidden"]), textarea, .tile';
-  const LAYERS = ["#moreMenu", "#quick", "#guideSheet", "#copySheet", "#logSheet", "#toolSheet", "#picker", "#manager", "#focus", "#focusBar"];
+  const LAYERS = ["#ask", "#moreMenu", "#quick", "#guideSheet", "#copySheet", "#logSheet", "#toolSheet", "#picker", "#manager", "#focus", "#focusBar"];
   const DIRS = ["up", "down", "left", "right"];
   const SLACK = 6;   // px two controls may overlap and still count as one beyond the other
   const inFrame = window.parent !== window;
@@ -72,6 +74,7 @@
     if (el.closest(".card-strip")) return "cardstrip:" + el.closest(".switch-item").dataset.cam;
     const strip = el.closest(".tile .bottom");
     if (strip) return "strip:" + (strip.closest(".tile").dataset.id || "");
+    if (el.matches(".turn-off")) return "off:" + (homeOf(el)?.dataset.id || "");
     if (el.closest(".topbar")) return "bar";
     if (el.closest(".switch-cards")) return "switcher";
     if (el.closest(".switch-pane")) return "switcher-tools";
@@ -196,12 +199,12 @@
 
   // A camera's strip and its picture, from anything in either
   const homeOf = (el) => el?.closest(".tile[data-id], .switch-item");
-  const stripOf = (el) => el?.closest(".tile .bottom, .card-strip");
+  const stripOf = (el) => el?.closest(".tile .bottom, .card-strip, .tile .turn-off");   // Turn off belongs with the strip, to its right
   const pictureOf = (home) => (home.classList.contains("tile") ? home : home.querySelector(".switch-card"));
   function toStrip(list) {
     if (stripOf(cur)) { mark(pictureOf(homeOf(cur))); return; }
     const home = homeOf(cur) || document.querySelector(".tile.on-air") || document.querySelector(".tile[data-id]");
-    const strip = home && list.filter((el) => stripOf(el) && homeOf(el) === home);
+    const strip = home && list.filter((el) => stripOf(el) && homeOf(el) === home && !el.matches(".turn-off"));
     if (strip?.length) mark(find(lastIn.get(part(strip[0])), strip) || strip[0]);
   }
 
@@ -213,11 +216,30 @@
       if (dir === "up") { mark(pictureOf(homeOf(cur))); return; }
       if (dir !== "down") return;
     }
-    list = list.filter((el) => !el.closest(".card-strip"));
+    // Turn off lies on the picture: right from the end of that camera's strip, and back. Not passed on the way elsewhere
+    const offOf = (el) => homeOf(el)?.querySelector(".turn-off");
+    if (cur.matches(".turn-off")) {
+      if (dir === "right") return;
+      const home = homeOf(cur), strip = list.filter((el) => el.closest(".tile .bottom") && homeOf(el) === home);
+      mark(dir === "up" || !strip.length ? home : find(lastIn.get("strip:" + home.dataset.id), strip) || strip[strip.length - 1]);
+      return;
+    }
+    const own = cur.closest(".tile .bottom");
+    if (own && dir === "right" && !nearest(list.filter((el) => own.contains(el)), cur, dir) && list.includes(offOf(cur))) { mark(offOf(cur)); return; }
+    list = list.filter((el) => !el.matches(".turn-off"));
+    const float = list.find((el) => el.id === "recFloat");   // it lies on a picture, so not a matter of what is beyond what
+    list = list.filter((el) => !el.closest(".card-strip") && el !== float);
+    if (cur === float && float) {
+      const pics = list.filter((el) => el.matches(".tile[data-id], .switch-card"));
+      const back = dir === "down" ? null : find(lastIn.get("grid"), pics) || find(lastIn.get("switcher"), pics) || pics[0];
+      if (back) mark(back);
+      return;
+    }
     let next = nearest(list, cur, dir);
     if (scope === document.body) next = preferRemembered(list, cur, next, dir);
     else if (!next && (dir === "up" || dir === "down")) next = wrapped(list, cur, dir);
     if (next) mark(next);
+    else if (dir === "down" && float) mark(float);
     else if (dir === "up" && scope === document.body) { mark(null); tell({ edge: "up" }); }
   }
   // RT: straight to Record all / Stop all, closing whatever is open over the page
@@ -226,8 +248,8 @@
       document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     }
     setTimeout(() => {
-      const btn = document.getElementById("recAllBtn");
-      if (items(document.body).includes(btn)) mark(btn);
+      const list = items(document.body), btn = ["recAllBtn", "recFloat"].map((id) => document.getElementById(id)).find((b) => list.includes(b));
+      if (btn) mark(btn);
       else if (inFrame) tell({ action: "record" });
     }, 60);
   }
@@ -322,7 +344,7 @@
     act(String(e.data.action || ""), Number(e.data.amount) || 0);
   });
   tellClean();
-  tell({ ready: true, version: 5, captions: true, switcher: true, recordButton: true, toasts: true, theme: true, clean: true });
+  tell({ ready: true, version: 5, captions: true, switcher: true, recordButton: true, toasts: true, theme: true, clean: true, recordInClean: recFloat.on });
   // For tests: the pure geometry, on rectangles
   window.__padGeometry = { beyond, measure, score };
 

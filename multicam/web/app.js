@@ -211,7 +211,7 @@ function closeNewestToast() {
   return !!card;
 }
 // Above whatever row of buttons (or captions) is in that corner, so a card never covers one
-const TOAST_CLEAR = ".captions, .tile .bottom, .card-strip, .off-tile, .form-actions, .pane-foot";
+const TOAST_CLEAR = "#recFloat, .captions, .tile .bottom, .card-strip, .off-tile, .form-actions, .pane-foot";
 function placeToasts() {
   if (!toasts.cards.length) return;
   const box = $("#toasts"), app = $("#app").getBoundingClientRect(), left = box.getBoundingClientRect().left;
@@ -310,12 +310,40 @@ const HELD = "On hold. Tap the padlock to release it";
 const heldToast = (cam) => toast(`${cam.name} is on hold. Tap its padlock to release it`, "warning");
 const recLocked = (cam) => !!cam.held && state.holdRec;
 
+// A question in the page itself: a browser drops confirm() without a word inside another site's page, as in the PiPrompter
+let answer = null;
+function ask(text, yes) {
+  answer?.(false);
+  setText($("#askText"), text);
+  setText($("#askYes"), yes);
+  $("#ask").classList.remove("hidden");
+  $("#askNo").focus({ preventScroll: true });
+  return new Promise((done) => { answer = (ok) => { answer = null; $("#ask").classList.add("hidden"); done(ok); }; });
+}
+
 async function turnCamera(cam, on) {
-  if (!on && cam.state.recording && !confirm(`${cam.name} is recording. Turning it off here doesn't stop it: it records on until you stop it on the camera. Turn it off here?`)) return;
+  if (!on && cam.state.recording) {
+    const reach = cam.state.connected;   // one that dropped out can't be stopped from here
+    if (!await ask(reach ? `${cam.name} is recording. Stop it and turn it off?`
+      : `${cam.name} was recording when it dropped out. Turning it off here doesn't stop it: it records on until you stop it on the camera. Turn it off here?`,
+    reach ? "Stop and turn off" : "Turn off")) return;
+    if (reach && !await stopRecording(cam.id)) {
+      toast(`${cam.name} didn't stop recording, so it is still on`, "error");
+      return;
+    }
+  }
   try {
     await api("POST", `/api/cameras/${cam.id}/enabled`, { on });
     toast(on ? `${cam.name} is on` : `${cam.name} is off. Turn it on again here or in Cameras`, on ? "ok" : "info");
   } catch (e) { toast(`${cam.name}: ${e.message}`, "error"); }
+}
+
+// True once the camera itself says it has stopped
+async function stopRecording(camId) {
+  const rolls = () => { const s = state.cameras.find((c) => c.id === camId)?.state; return !!s?.recording; };
+  try { if (rolls()) await api("POST", `/api/cameras/${camId}/record`, { on: false }); } catch { return false; }
+  for (let i = 0; i < 40 && rolls(); i++) await new Promise((r) => setTimeout(r, 200));
+  return !rolls();
 }
 
 async function holdCamera(cam, on) {
@@ -626,6 +654,12 @@ function buildTile(cam) {
       fpsBadge(),
       el("div", { class: "frozen hidden" }),
       el("div", { class: "cut-count hidden" }),
+      el("button", { class: "btn turn-off", "data-key": "turn-off", title: "Turn this camera off: multicam stops looking for it and keeps its setup",
+        "aria-label": `Turn off ${cam.name}`, onclick: (e) => {
+          e.stopPropagation();
+          const now = state.cameras.find((c) => c.id === cam.id);
+          if (now) now.held ? heldToast(now) : turnCamera(now, false);
+        } }, icon("power"), el("span", { class: "word" }, "Turn off")),
       el("div", { class: "top-left" },
         el("span", { class: "badge tally hidden" }, "LIVE"),
         el("span", { class: "badge name" }, el("span", { class: "status" }), el("span", { class: "label" })),
@@ -653,10 +687,8 @@ function fillTile(tile, cam) {
   setText(tile.querySelector(".label"), cam.name);
   const off = tile.querySelector(".offline");
   off.classList.toggle("hidden", hasPicture(cam));
-  // The way to stop looking for a camera that isn't here today
-  fill(off, [cam.name, text, cam.held], () => [el("b", {}, cam.name), el("span", {}, text),
-    el("button", { class: "btn turn-off", "data-key": "turn-off", title: "Stop looking for this camera, and keep its setup",
-      onclick: (e) => { e.stopPropagation(); if (cam.held) heldToast(cam); else turnCamera(cam, false); } }, icon("power"), "Turn off")]);
+  fill(off, [cam.name, text], () => [el("b", {}, cam.name), el("span", {}, text)]);
+  tile.querySelector(".turn-off").setAttribute("aria-label", `Turn off ${cam.name}`);
   markFrozen(tile.querySelector(".pic"), cam);
   fillTouch(tile.querySelector(".pic canvas"), tile.querySelector(".focus-reset"), cam);
   const batt = tile.querySelector(".badge.batt");
@@ -732,7 +764,7 @@ function renderTop() {
   const btn = $("#recAllBtn"), rolls = IN_FRAME ? shoot.recording : recording > 0;
   btn.classList.toggle("hidden", IN_FRAME && !shoot.known);
   btn.classList.toggle("recording", rolls);
-  setText($("#recAllLabel"), rolls ? "Stop all" : "Record all");
+  setText($("#recAllLabel"), rolls ? "Stop all" : IN_FRAME && shoot.starting ? "Starting…" : "Record all");
   btn.title = IN_FRAME ? shoot.label : "";
   btn.disabled = !IN_FRAME && live === 0;
   const rolling = state.cameras.some((c) => c.state.recording);
@@ -742,6 +774,7 @@ function renderTop() {
   setText($("#recAllTime"), recAllTimer());
   setText($("#layoutLabel"), { auto: "Auto", "1": "1", "2": "1×2", "4": "2×2" }[state.layout] || "Auto");
   fitTopbar();
+  renderRecFloat();
 }
 
 // The top bar is always one line: what doesn't fit is made shorter, then goes into the More menu (the
@@ -793,6 +826,7 @@ function recAllTimer() {
 function tickTimers() {
   const now = Date.now();
   setText($("#recAllTime"), recAllTimer());
+  renderRecFloat();
   for (const cam of state.cameras) {
     const start = state.recStart[cam.id];
     if (!start) continue;
@@ -1390,15 +1424,16 @@ function renderCaptions() {
 // ---------------------------------------------------------------- the prompter's record button
 // Inside the PiPrompter, Record all is the prompter's own record button (its freestyle): a press only
 // tells the prompter, which starts or stops it and says how things stand:
-// {type: "multicam-record-state", state: "idle" | "recording", started_at, take_label?}.
+// {type: "multicam-record-state", state: "idle" | "starting" | "recording", started_at, take_label?}.
 // Until it has said so once the button isn't shown: an older prompter has its own.
-const shoot = { known: false, recording: false, started: 0, label: "" };
+const shoot = { known: false, starting: false, recording: false, started: 0, label: "" };
 
 function recordStateMessage(e) {
   if (!fromParent(e, "multicam-record-state")) return;
   const d = e.data;
-  if (d.state !== "idle" && d.state !== "recording") return;
+  if (!["idle", "starting", "recording"].includes(d.state)) return;
   shoot.known = true;
+  shoot.starting = d.state === "starting";
   shoot.recording = d.state === "recording";
   shoot.started = shoot.recording ? Number(d.started_at) || 0 : 0;
   shoot.label = typeof d.take_label === "string" ? d.take_label.slice(0, 200) : "";
@@ -2337,7 +2372,7 @@ function fullscreenMessage(e) {
 // The record button in the frame: the prompter does the rest. Starting, it first asks which freestyle, in a menu of
 // its own that this frame would cover while it alone is full screen, so that ends first. Stopping asks nothing.
 async function pressRecord() {
-  if (!shoot.recording && fsElement()) await Promise.race([exitFullscreen(), new Promise((r) => setTimeout(r, 700))]);
+  if (!shoot.recording && !shoot.starting && fsElement()) await Promise.race([exitFullscreen(), new Promise((r) => setTimeout(r, 700))]);
   window.parent.postMessage({ type: "multicam-pad", action: "record", press: true }, "*");
 }
 
@@ -2377,7 +2412,7 @@ function initFullscreen() {
   if (fsSupported() && !standalone() && localStorage.getItem(FS_KEY) === "1") {
     const again = (e) => {
       document.removeEventListener("click", again, true);
-      if (!hostFs.known && !fsElement() && !e.target.closest?.(".full-btn, #recAllBtn")) enterFullscreen();
+      if (!hostFs.known && !fsElement() && !e.target.closest?.(".full-btn, #recAllBtn, #recFloat")) enterFullscreen();
     };
     document.addEventListener("click", again, true);
   }
@@ -2409,6 +2444,9 @@ async function init() {
     } catch (e) { toast(e.message, "error"); }
   };
   $("#markBtn").onclick = doMark;
+  $("#askYes").onclick = () => answer?.(true);
+  $("#askNo").onclick = () => answer?.(false);
+  $("#ask").onclick = (e) => { if (e.target.id === "ask") answer?.(false); };
   $("#moreBtn").onclick = () => (moreOpen() ? closeMore() : openMore());
   document.addEventListener("pointerdown", (e) => { if (moreOpen() && !e.target.closest("#moreMenu, #moreBtn")) closeMore(); });
   $("#liveBtn").onclick = toggleLive;
@@ -2466,6 +2504,7 @@ async function init() {
   });
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {   // close whatever is on top
+      if (answer) { answer(false); return; }
       if (moreOpen()) { closeMore(); return; }
       if (state.quick) { e.preventDefault(); closeQuick(true); return; }
       if (focusBar.on && !document.querySelector(".sheet-backdrop:not(.hidden), #focus:not(.hidden)")) { e.preventDefault(); closeFocusBar(true); return; }

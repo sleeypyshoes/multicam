@@ -28,7 +28,7 @@ LOOK = """() => { const seen = (e) => e.checkVisibility({ checkVisibilityCSS: tr
     const name = tile.querySelector('.label').textContent, t = box(tile), text = tile.querySelector('.offline span');
     if (!seen(text)) { out.push(name + ': no message'); continue; }
     const mine = [...tile.querySelectorAll('.offline > *')].filter(seen);
-    const others = over.concat([...tile.querySelectorAll('.badge, .quick-actions, .readouts')].filter(seen));
+    const others = over.concat([...tile.querySelectorAll('.badge, .quick-actions, .readouts, .turn-off')].filter(seen));
     for (const m of mine) {
       const r = document.createRange(); r.selectNodeContents(m); const b = m.tagName === 'BUTTON' ? box(m) : r.getBoundingClientRect();
       for (const o of others) if (hit(b, box(o))) out.push(`${name}: ${m.tagName} under ${o.id || o.className}`);

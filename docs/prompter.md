@@ -272,7 +272,7 @@ can stop drawing its own captions:
 
 ```json
 {"type": "multicam-pad", "ready": true, "version": 5, "captions": true, "switcher": true,
- "recordButton": true, "toasts": true, "theme": true, "clean": true}
+ "recordButton": true, "toasts": true, "theme": true, "clean": true, "recordInClean": false}
 ```
 
 ## How big things are: `?view=`
@@ -319,7 +319,7 @@ it and hides its own choice. `""`, or a name it doesn't know, gives the choice b
 
 ## The clean view
 
-Only the pictures: no top row, no buttons, no settings. On each picture stay the camera's name and what needs someone: a
+Only the pictures, each with its small Turn off button, and a way to record: no top row, no settings. On each picture stay the camera's name and what needs someone: a
 recording and its time, LIVE, low battery or card, on hold, not live. A tap on a picture (A on a controller) brings that
 camera's controls over it for 5 seconds; a finger held on it opens the camera's settings. Each screen remembers its own
 choice. Until somebody chose, phones and `?view=remote` start clean, everything else with the controls.
@@ -363,13 +363,33 @@ nothing itself: it tells the prompter, and shows what the prompter says.
    {"type": "multicam-record-state", "state": "recording", "started_at": 1798047194215, "take_label": "Take 3"}
    ```
 
-   `state` is `idle` or `recording`. `started_at` is milliseconds since 1970, for the running time (left
+   `state` is `idle`, `starting` or `recording`. `starting` is optional, for the time between the press and the first camera
+   recording: the button says "Starting…" and never looks as if it records. Multicam 0.15.0 and earlier ignore it. `started_at` is milliseconds since 1970, for the running time (left
    out: no time shown). `take_label` is optional. Accepted from the parent window only, as captions are.
    The button stays hidden until the first of these arrives, so an older prompter never gets two buttons.
 3. A press (tap, click, or A on it) posts `{"type": "multicam-pad", "action": "record", "press": true}`:
    start if idle, stop if recording. Multicam's button doesn't change until the prompter says so.
 4. RT only moves the highlight to the button. Where the button isn't shown, multicam posts
    `{"type": "multicam-pad", "action": "record"}` without `press`: move to your own button, start nothing.
+
+### In the clean view
+
+Where multicam's own button hides its top row, a small round record button stays, low in the middle: a red ring when idle, filled
+red with the running time while recording. It is the same button in another place: hidden until the first
+`multicam-record-state`, showing only what that says, posting the same press, and RT goes to it. On a controller, down from the
+lowest picture reaches it too.
+
+A page that sent `clean: true` (it owns the clean view) keeps a way to start and stop of its own on screen, so there multicam shows none.
+
+- `{"type": "multicam-host", "recordFloat": true}` shows it there too; `false` hides it everywhere.
+- `{"type": "multicam-record-in-clean", "on": true}` comes from multicam each time it appears (`false`: it went). `recordInClean` in
+  `ready` says the same for that moment. It is false in a frame's first `ready`, as multicam hasn't been told anything yet, so
+  go by this message.
+- `{"type": "multicam-host", "recordBottom": 48}` keeps it that many pixels further from the bottom of the frame, for a page
+  that draws something over the frame there. Not needed where the frame ends above the page's own strip.
+
+Both can go in the same message as `toasts`, `theme` and `clean`. Multicam as a page of its own keeps its top row in the clean view,
+Record all included, so there it has no second button.
 
 ### Full screen
 

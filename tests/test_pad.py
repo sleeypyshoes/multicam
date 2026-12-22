@@ -17,7 +17,7 @@ def test_only_its_parent_can_drive_it():
 
 def test_it_says_when_it_is_ready_and_when_it_has_nowhere_to_go():
     # the same contract version as GET /api/ping (docs/prompter.md)
-    assert f'tell({{ ready: true, version: {API_VERSION}, captions: true, switcher: true, recordButton: true, toasts: true, theme: true, clean: true }});' in PAD
+    assert f'tell({{ ready: true, version: {API_VERSION}, captions: true, switcher: true, recordButton: true, toasts: true, theme: true, clean: true, recordInClean: recFloat.on }});' in PAD
     assert 'tell({ edge: "up" });' in PAD
     assert ': { back: true }); return; }' in PAD
 
@@ -52,7 +52,7 @@ def test_buttons_the_prompter_keeps_are_not_used():
 def test_rt_jumps_to_record_all():
     assert 'if (action === "rt") { toRecordAll(); return; }' in PAD
     assert '7: "rt"' in PAD
-    assert 'document.getElementById("recAllBtn")' in PAD
+    assert '["recAllBtn", "recFloat"]' in PAD
     # Inside an older PiPrompter that button isn't there: the press is passed up (e2e_pad.py does both)
     assert 'else if (inFrame) tell({ action: "record" });' in PAD
 

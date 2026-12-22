@@ -175,7 +175,7 @@ def main():
             n = len(sent)
             page.mouse.move(cx, cy)
             page.mouse.down()
-            page.mouse.move(cx + 30, cy)
+            page.mouse.move(cx + b["width"] * .12, cy)
             page.wait_for_timeout(600)
             page.mouse.move(cx + b["width"] * .45, cy)
             page.wait_for_timeout(600)

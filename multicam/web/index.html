@@ -66,6 +66,8 @@
   <main id="grid" class="grid"></main>
   <!-- The way back from the clean view inside the PiPrompter, where the top row is hidden -->
   <button class="btn gg-on-picture" id="cleanFloat"><svg class="icon"><use href="#i-eye"/></svg></button>
+  <!-- Record all, where the clean view has hidden the top row -->
+  <button class="btn rec-float gg-on-picture hidden" id="recFloat"><span class="dot"></span><span class="rec-float-text" id="recFloatText"></span></button>
 
   <!-- Live captions from the PiPrompter (only inside its frame) -->
   <div id="captions" class="captions hidden" aria-live="polite"><span></span></div>
@@ -166,6 +168,14 @@
     <div class="sheet">
       <div class="sheet-head"><span id="copyTitle"></span><button class="btn quiet" id="copyClose">Done</button></div>
       <div class="tool-rows" id="copyRows"></div>
+    </div>
+  </div>
+
+  <!-- A question before something that can't be taken back: ask() in app.js -->
+  <div id="ask" class="sheet-backdrop hidden" role="alertdialog" aria-labelledby="askText">
+    <div class="sheet">
+      <p class="ask-text" id="askText"></p>
+      <div class="ask-buttons"><button class="btn big" id="askNo">Cancel</button><button class="btn big recording" id="askYes"></button></div>
     </div>
   </div>
 
