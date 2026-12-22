@@ -874,6 +874,7 @@ html:not(.clean) .badge.held { display: none; }   /* the strip shows it */
   .phone:not(.clean) .tile .top-right, .phone .tile.ctl .top-right { top: calc(var(--act) + var(--name) + 4px); }
 }
 .phone.in-frame.clean:not(.host-clean) .tile.corner.ctl > .bottom .quick-actions { right: 58px; }   /* beside the eye button */
+@container (max-width: 380px) { .phone .bottom .q.exposure_comp { display: none; } }
 @container (max-width: 180px) { .phone .bottom .chip.rotate { display: none; } }
 @container (max-width: 130px) { .phone .bottom .chip.hold, .phone .bottom .q.aperture, .phone .bottom .q.shutter { display: none; } }
 /* Low, wide pictures (a phone on its side): the badges beside the name, not under it */

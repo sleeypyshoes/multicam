@@ -22,7 +22,7 @@ FAKE = """() => { const f = fillTile; fillTile = (t, cam) => { const s = cam.sta
 RECTS = "JSON.stringify([...document.querySelectorAll('.tile,.tile .pic canvas')].map(e=>{const r=e.getBoundingClientRect();return [r.x,r.y,r.width,r.height].map(Math.round)}))"
 OVER = """(()=>{const vis=[...document.querySelectorAll('.tile .badge,.tile .readouts,.tile .quick-actions,.topbar,#cleanFloat')].filter(e=>e.checkVisibility({checkVisibilityCSS:true,checkOpacity:true})).map(e=>[e.className||e.id,e.getBoundingClientRect()]);
  const bad=[];for(let i=0;i<vis.length;i++)for(let j=i+1;j<vis.length;j++){const a=vis[i][1],b=vis[j][1];if(a.left<b.right-1&&b.left<a.right-1&&a.top<b.bottom-1&&b.top<a.bottom-1)bad.push([vis[i][0],vis[j][0]])}return bad})()"""
-WIDE = "[...document.querySelectorAll('.tile .readouts,.tile .quick-actions,.topbar')].filter(e=>e.checkVisibility()&&(e.scrollWidth>e.clientWidth+1||e.getBoundingClientRect().left<e.closest('.tile, #app').getBoundingClientRect().left-1)).map(e=>e.className)"
+WIDE = "[...document.querySelectorAll('.tile .readouts,.tile .quick-actions,.topbar')].filter(e=>e.checkVisibility()&&(e.scrollWidth>e.clientWidth+1||[...e.children].some(c=>c.checkVisibility()&&c.getBoundingClientRect().left<e.getBoundingClientRect().left-1)||e.getBoundingClientRect().left<e.closest('.tile, #app').getBoundingClientRect().left-1)).map(e=>e.className)"
 bad = 0
 
 
@@ -34,7 +34,7 @@ def check(name, ok, more=""):
 
 with sync_playwright() as p:
     b = p.chromium.launch(channel="msedge")
-    for name, w, h, view, own in (("phone-sideways", 640, 360, "remote", 1), ("phone-sideways-big", 915, 412, "remote", 1), ("phone-upright", 412, 690, "remote", 1),
+    for name, w, h, view, own in (("phone-sideways", 640, 360, "remote", 1), ("phone-sideways-big", 915, 412, "remote", 1), ("phone-sideways-707", 707, 360, "remote", 1), ("phone-upright", 412, 690, "remote", 1),
                                   ("tablet", 1024, 700, "remote", 1), ("prompter-1024", 1024, 600, "glass", 0), ("prompter-1024-own-button", 1024, 600, "glass", 1),
                                   ("phone-sideways-alone", 844, 390, "", 0)) if MODE == "sizes" else ():
         pg = b.new_page(viewport=dict(width=w, height=h), device_scale_factor=2 if w < 950 else 1.5)
