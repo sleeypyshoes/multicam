@@ -37,6 +37,8 @@
   - `GET /api/luts`, `GET|PUT|DELETE /api/luts/{name}`: `.cube` files, kept in
     `luts/` next to the config
   - `POST /api/cameras`, `PATCH /api/cameras/{id}`, `DELETE /api/cameras/{id}`
+  - `POST /api/cameras/{id}/enabled`, `POST /api/cameras/{id}/hold` `{"on":true}`,
+    `POST /api/hold`: cameras turned off, and cameras nobody can change (see `docs/prompter.md`)
   - `POST /api/layout`, `GET /api/discover`, `GET /api/wifi` (see `multicam/wifi_list.py`)
 - `multicam/web/`: the touchscreen UI. Plain JS, no build step.
   - `picture.js`: reads each stream, keeps the last picture, and draws it with

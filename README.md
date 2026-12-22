@@ -20,6 +20,8 @@ for a slim Raspberry Pi touchscreen monitor (Pi 5 / CM5 with a ~7" screen).
 - Copy ISO, shutter, aperture and white balance from one camera to the others
 - If a camera drops out, its last picture stays up, clearly marked **NOT LIVE**,
   while the app reconnects
+- Turn a camera off without removing it: nothing looks for it until you turn it on again
+- **Hold** a camera (the padlock): its settings and focus can't be changed from any screen
 - Add, edit, reorder and remove cameras on the device; settings are saved
 - A simulated camera so you can try everything without a camera
 

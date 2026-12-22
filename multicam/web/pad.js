@@ -296,7 +296,7 @@
     if (e.data.action === "leave") { mark(null); return; }
     act(String(e.data.action || ""), Number(e.data.amount) || 0);
   });
-  tell({ ready: true, version: 3, captions: true, switcher: true, recordButton: true });
+  tell({ ready: true, version: 4, captions: true, switcher: true, recordButton: true });
   // For tests: the pure geometry, on rectangles
   window.__padGeometry = { beyond, measure, score };
 

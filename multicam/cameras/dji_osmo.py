@@ -262,6 +262,8 @@ class DjiOsmoCamera(Camera):
         quiet = 0   # sessions in a row without any video
         while True:
             got_video = await self._one_session(lib, host, port, quiet)
+            if self._closing:   # told to stop while the session was ending, which hides it
+                raise asyncio.CancelledError
             self.state.connected = False
             self.state.connecting = True
             self.notify()

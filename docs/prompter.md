@@ -13,7 +13,7 @@ in milliseconds since 1970 (UTC). Both are from multicam's clock, not the phone'
 `GET /api/ping` answers:
 
 ```json
-{"app": "multicam-viewer", "version": "0.13.0", "api": 3, "pid": 1062}
+{"app": "multicam-viewer", "version": "0.14.0", "api": 4, "pid": 1062}
 ```
 
 `version` is the app's. `api` is the version of what this document describes, and is the same number
@@ -22,7 +22,7 @@ something here is added or changed, so a newer prompter can tell what an older m
 Multicam 0.11.0 and earlier don't send `api`, although their `ready` already says 1: they also ignore
 the `source` of `/api/record_all`. `api` 2 added a camera's picture during a take, and RT passed up as `record`.
 `api` 3 added the record button inside the frame, `fps` on the live pictures, and turned the pictures
-during a take off until someone turns them on.
+during a take off until someone turns them on. `api` 4 added cameras that are turned off and cameras on hold.
 
 ## Starting and stopping every camera
 
@@ -31,6 +31,31 @@ stops them if any is recording and starts them if not. `source` is optional (up 
 `all` when left out) and says who asked. It comes back as `source` in the `recording` event and in
 the take, for the start and the stop separately. Don't send `camera`, which multicam uses for one
 camera's own REC button. Answers `{"ok": true, "errors": {"a1b2c3d4": null}}`, an entry a connected camera.
+
+## Cameras turned off, cameras on hold
+
+Every camera, in the snapshot, `/api/state` and each `camera` message, has:
+
+- `enabled`: false when it is turned off. It keeps its place in the list and its setup, but multicam doesn't look for
+  it or connect to it (`state.connected` is false). It is left out of `/api/record_all`, a new take's `cameras` and
+  live switching, so don't count it as a camera that is missing. Left out by older versions: take that as true.
+- `held`: true when it is on hold: nobody can change its settings, focus or preview quality on any screen, nor turn
+  it off, edit or remove it, until it is released.
+
+Both are kept between runs and are the same for every viewer. The snapshot's `hold_rec` says whether hold also locks
+a camera's own REC button (false unless someone turns it on in Tools). `/api/record_all` always includes held cameras.
+
+| Address | Does |
+|---|---|
+| `POST /api/cameras/<id>/enabled` `{"on": false}` | turns it off (or on). Can take some seconds to answer, while the camera is let go; viewers are told at once |
+| `POST /api/cameras/<id>/hold` `{"on": true}` | puts it on hold (or releases it) |
+| `POST /api/hold` `{"on": true}` | every camera. `{"rec": true}` locks the REC buttons of held cameras too |
+
+A change to a camera on hold is refused with status 423 and
+`{"ok": false, "held": true, "error": "Camera is on hold. Release it first (the padlock)"}`.
+
+Turning off the live camera makes the first one left live: a `switch` like any other, with `source: "camera_off"`.
+Turning one off here doesn't stop it if it is recording.
 
 ## The WebSocket, `/ws`
 
@@ -168,7 +193,7 @@ Every cut, on `/ws`:
 
 `take_id` is null when nothing is recording (the cut is then not logged). `countdown` is true for
 a cut made at the end of a countdown, and `at` is then the moment of the cut, not of the press.
-`source` is `page`, `pad` (LB / RB) or whatever was sent to `/api/switch`.
+`source` is `page`, `pad` (LB / RB), `camera_off` (the live camera was turned off) or whatever was sent to `/api/switch`.
 
 Inside the PiPrompter's frame, multicam's page also posts each cut to the parent window:
 

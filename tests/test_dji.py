@@ -466,3 +466,36 @@ async def test_a_failed_pairing_is_not_reused(fake_camera, monkeypatch):
         assert first.closed == 1 and second.ssid == "OsmoNano-1234" and second.joined == []
     finally:
         await cam.stop()
+
+
+async def test_turned_off_there_is_no_bluetooth_at_all(fake_camera, monkeypatch):
+    """Off while it is searching, and off while it is connected: no scan or link is made after either."""
+    from multicam.manager import CameraManager
+
+    mgr = CameraManager(None)
+    mgr.config["cameras"] = [{"id": "n", "name": "Nano", "driver": "dji_osmo", "options": {"network": "Home", "password": "x"}}]
+    mgr.load()
+    cam = mgr.cameras[0]
+    searching = asyncio.Event()
+
+    async def search(self, address, approve_timeout=90):
+        searching.set()
+        await asyncio.Event().wait()      # as when the camera isn't there
+
+    with monkeypatch.context() as m:
+        m.setattr(FakeLink, "connect", search)
+        cam.start()
+        await asyncio.wait_for(searching.wait(), 5)
+        links = len(FakeLink.instances)
+        await asyncio.wait_for(mgr.set_enabled("n", False), 5)
+        assert FakeLink.instances[-1].closed and cam._link is None
+        await asyncio.sleep(0.5)
+        assert len(FakeLink.instances) == links
+
+    await mgr.set_enabled("n", True)
+    await wait_for(lambda: cam.state.connected)
+    links = len(FakeLink.instances)
+    await asyncio.wait_for(mgr.set_enabled("n", False), 5)
+    assert FakeLink.instances[-1].closed and FakeLink.instances[-1].own_wifi == 1
+    await asyncio.sleep(0.5)
+    assert len(FakeLink.instances) == links and cam._session is None and not cam.state.connected

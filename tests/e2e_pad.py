@@ -299,7 +299,7 @@ def main():
         f.evaluate("([id, v]) => applySetting(id, 'iso', v)", [wait_id, was])
         keys = f.evaluate(f"() => [...document.querySelectorAll('.switch-item[data-cam=\"{wait_id}\"] .bottom [data-key]')].filter(b => b.offsetParent).map(b => b.dataset.key)")
         check("ISO to exposure compensation, focus and all settings are there",
-              keys == ["iso", "shutter", "aperture", "white_balance", "exposure_comp", "focus_mode", "more"], keys)
+              keys == ["iso", "shutter", "aperture", "white_balance", "exposure_comp", "focus_mode", "hold", "more"], keys)
         # Countdown: set 3 s, A starts it, the card shows NEXT, A again cancels
         f.evaluate("() => setCountdown(3)")
         page.wait_for_timeout(300)

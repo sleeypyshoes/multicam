@@ -22,6 +22,7 @@ from pathlib import Path
 from aiohttp import WSMsgType, web
 
 from . import API_VERSION, __version__, selfupdate
+from .cameras.base import CameraHeld
 from .cameras import DRIVER_FIELDS, DRIVERS, SETTING_LABELS, CameraError
 from .cameras.dji_osmo import discover as dji_discover
 from .cameras.preview import LightFeed
@@ -56,7 +57,10 @@ COMMON_FIELDS = [
 ]
 
 
-def json_error(msg: str, status: int = 400) -> web.Response:
+def json_error(msg: str | Exception, status: int = 400) -> web.Response:
+    if isinstance(msg, CameraHeld):
+        return web.json_response({"ok": False, "error": str(msg), "held": True}, status=423)   # Locked
+    msg = str(msg)
     return web.json_response({"ok": False, "error": msg}, status=status)
 
 
@@ -291,7 +295,7 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None) -> web.A
         try:
             note = await cam.change_setting(str(data["key"]), str(data["value"]))
         except (CameraError, KeyError) as exc:
-            return json_error(str(exc))
+            return json_error(exc)
         reply = {"ok": True, "camera": cam.to_dict()}
         if isinstance(note, str) and note:
             reply["note"] = note   # e.g. "Nearest supported: 4500K"
@@ -304,8 +308,44 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None) -> web.A
         try:
             await manager.record_one(cam, bool(data.get("on", not cam.state.recording)))
         except CameraError as exc:
-            return json_error(str(exc))
+            return json_error(exc)
         return web.json_response({"ok": True, "camera": cam.to_dict()})
+
+    @routes.post("/api/cameras/{cam_id}/enabled")
+    async def enable(request: web.Request):
+        """{on}: false turns the camera off (kept, but nothing looks for it or connects to it)."""
+        cam = cam_or_404(request)
+        data = await body(request)
+        if not isinstance(data.get("on"), bool):
+            return json_error("Send on: true or false")
+        try:
+            await manager.set_enabled(cam.id, data["on"])
+        except CameraError as exc:
+            return json_error(exc)
+        return web.json_response({"ok": True, "camera": cam.to_dict()})
+
+    @routes.post("/api/cameras/{cam_id}/hold")
+    async def hold(request: web.Request):
+        """{on}: true puts the camera on hold, so nobody can change its settings until it is released."""
+        cam = cam_or_404(request)
+        data = await body(request)
+        if not isinstance(data.get("on"), bool):
+            return json_error("Send on: true or false")
+        manager.set_held(data["on"], cam.id)
+        return web.json_response({"ok": True, "camera": cam.to_dict()})
+
+    @routes.post("/api/hold")
+    async def hold_all(request: web.Request):
+        """{on?, rec?}: hold or release every camera; ``rec``: whether hold locks a camera's own REC button too."""
+        data = await body(request)
+        if not data or not all(isinstance(data.get(k, False), bool) for k in ("on", "rec")):
+            return json_error("Send on or rec: true or false")
+        if "rec" in data:
+            manager.set_hold_rec(data["rec"])
+        if "on" in data:
+            manager.set_held(data["on"])
+        return web.json_response({"ok": True, "held": [c.id for c in manager.cameras if c.held],
+                                  "rec": bool(manager.config.get("hold_rec"))})
 
     @routes.post("/api/cameras/{cam_id}/copy_settings")
     async def copy_to(request: web.Request):
@@ -645,15 +685,21 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None) -> web.A
     async def update_camera(request: web.Request):
         cam = cam_or_404(request)
         data = await body(request)
-        if "index" in data:
-            await manager.move(cam.id, int(data["index"]))
-        await manager.update(cam.id, data.get("name"), data.get("options"))
+        try:
+            if "index" in data:
+                await manager.move(cam.id, int(data["index"]))
+            await manager.update(cam.id, data.get("name"), data.get("options"))
+        except CameraError as exc:
+            return json_error(exc)
         return web.json_response({"ok": True, "camera": cam.to_dict()})
 
     @routes.delete("/api/cameras/{cam_id}")
     async def delete_camera(request: web.Request):
         cam = cam_or_404(request)
-        await manager.remove(cam.id)
+        try:
+            await manager.remove(cam.id)
+        except CameraError as exc:
+            return json_error(exc)
         return web.json_response({"ok": True})
 
     @routes.get("/api/discover")

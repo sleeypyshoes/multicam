@@ -21,6 +21,7 @@ log = logging.getLogger(__name__)
 
 FIRST_RETRY = 0.2  # seconds before reconnecting after a working link drops
 MAX_RETRY = 4.0    # longest wait between tries while a camera can't be reached
+STOP_AGAIN = 8.0   # seconds a driver has to tidy up before it is told to stop again
 
 # Groups that extra, camera-specific settings are shown under (as tabs).
 EXTRA_GROUPS = ("Exposure", "Focus", "Image", "Movie", "Still", "Preview", "Other")
@@ -250,6 +251,15 @@ class Camera:
         self.battery_est = BatteryEstimator()
         # Called when only the focus frames moved (many times a second, so apart from ``notify``)
         self.on_boxes: Callable[[Camera], None] | None = None
+        # Turned off by the user: kept in the list, but nothing looks for it or connects to it
+        self.enabled = True
+        # On hold (locked) by the user: nobody can change its settings, on any screen
+        self.held = False
+        self.restarting = asyncio.Lock()   # held while it is stopped or started, so quick changes don't cross
+
+    def check_hold(self) -> None:
+        if self.held:
+            raise CameraHeld()
 
     def set_focus_boxes(self, boxes: list[dict[str, Any]]) -> None:
         if boxes != self.state.focus_boxes:
@@ -326,6 +336,7 @@ class Camera:
 
     async def change_setting(self, key: str, value: str) -> str | None:
         """A setting from the screen: the preview quality is handled here, anything else by the driver."""
+        self.check_hold()
         if self.handles_preview(key):
             await self.set_preview(key, value)
             return None
@@ -333,16 +344,17 @@ class Camera:
 
     # ----- lifecycle -------------------------------------------------------
     def start(self) -> None:
-        if self._task is None or self._task.done():
+        """Connect, and stay connected. Does nothing for a camera that is turned off."""
+        if self.enabled and (self._task is None or self._task.done()):
             self._task = asyncio.create_task(self._supervise(), name=f"camera-{self.id}")
 
     async def stop(self) -> None:
-        if self._task:
-            self._task.cancel()
-            try:
-                await self._task
-            except (asyncio.CancelledError, Exception):
-                pass
+        task = self._task
+        if task:
+            task.cancel()
+            # A driver tidying up a dropped session can miss being told once, and would go on reconnecting
+            while not (await asyncio.wait({task}, timeout=STOP_AGAIN))[0]:
+                task.cancel()
             self._task = None
         self.state.connected = False
         self.state.connecting = False
@@ -443,9 +455,18 @@ class Camera:
             "driver": self.driver,
             "driver_label": self.driver_label,
             "options": {k: v for k, v in self.options.items() if k not in ("password",)},
+            "enabled": self.enabled,
+            "held": self.held,
             "state": {**self.state.to_dict(), "battery_time": self.battery_time()},
         }
 
 
 class CameraError(Exception):
     """Raised by drivers for errors worth showing to the user."""
+
+
+class CameraHeld(CameraError):
+    """The camera is on hold, so it can't be changed."""
+
+    def __init__(self) -> None:
+        super().__init__("Camera is on hold. Release it first (the padlock)")

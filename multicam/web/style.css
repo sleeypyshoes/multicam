@@ -190,6 +190,25 @@ canvas { display: block; }
 @container (max-width: 340px) { .bottom .q.exposure_comp { display: none; } }
 @container (max-width: 300px) { .readouts { flex-wrap: wrap; justify-content: flex-start; } .quick-actions { flex: 1 0 100%; justify-content: flex-end; } }
 
+/* On hold: the values stay readable, with a padlock, and can't be tapped open */
+.chip .icon { width: 1.3em; height: 1.3em; }
+.chip.hold { padding: 0 8px; }
+.chip.hold.on { background: var(--accent); color: var(--on-accent); }
+.bottom .q .icon { width: .7em; height: .7em; margin-right: 4px; color: var(--accent); }
+.bottom .q + .q .icon { display: none; }   /* one padlock for the row */
+
+/* Cameras that are off: one slim row under the pictures */
+.off-row { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; }
+.off-tile { flex: 1 1 260px; min-width: 0; display: flex; align-items: center; gap: 10px; background: var(--panel);
+  border-radius: var(--radius); padding: 2px 4px 2px 14px; color: var(--muted); font-size: 16px; }
+.off-tile b { color: var(--text); opacity: .7; font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.off-tile .icon { width: 18px; height: 18px; }
+.off-tile .btn { margin-left: auto; min-height: 44px; }
+.offline .turn-off { margin-top: 6px; color: var(--text); }
+.cam-switches { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin-bottom: 14px; }
+.cam-switches .hint { flex: 1 1 240px; font-size: 14px; }
+.cam-row.off .info { opacity: .6; }
+
 /* ---------- quick picker ---------- */
 .quick-backdrop { position: absolute; inset: 0; z-index: 15; background: transparent; }
 .quick-backdrop.dim { background: rgba(0, 0, 0, .55); }
@@ -474,6 +493,8 @@ html:-webkit-full-screen { background: var(--bg); }
   .sheet, .sheet.wide { height: auto; max-height: min(96vh, 100%); border-radius: 16px 16px 0 0; }
   .manager-body { padding: 8px 14px 18px; gap: 18px; }
   .lan-box .lan-on { grid-template-columns: 1fr; }
+  .cam-row { flex-wrap: wrap; justify-content: flex-end; gap: 4px 12px; }   /* the buttons under the name */
+  .cam-row .info { flex: 1 1 calc(100% - 40px); }
   .lan-box img.qr { width: 180px; height: 180px; }
   .tool-rows { padding: 8px 14px 18px; }
   .choices .btn { min-height: 44px; }
