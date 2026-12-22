@@ -12,6 +12,7 @@ import asyncio
 import logging
 import math
 import time
+from collections import deque
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
@@ -169,11 +170,15 @@ class FrameBuffer:
     building up latency.
     """
 
+    FPS_WINDOW = 3.0
+
     def __init__(self) -> None:
         self._frame: bytes | None = None
         self._seq = 0
         self._waiting: set[asyncio.Future] = set()
         self._times: list[float] = []
+        self._recent: deque[float] = deque(maxlen=400)   # when pictures came, for fps()
+        self._first = 0.0
 
     @property
     def latest(self) -> bytes | None:
@@ -184,17 +189,26 @@ class FrameBuffer:
         return self._seq
 
     def fps(self) -> float:
+        """Pictures a second. After a pause (a busy computer, a Wi-Fi hiccup) the ones that waited arrive all at
+        once: that isn't a faster camera, so never more than came in the last FPS_WINDOW seconds."""
         if len(self._times) < 2:
             return 0.0
-        span = self._times[-1] - self._times[0]
-        return (len(self._times) - 1) / span if span > 0 else 0.0
+        now, span = time.monotonic(), self._times[-1] - self._times[0]
+        rate = (len(self._times) - 1) / span if span > 0 else float("inf")
+        if now - self._first < self.FPS_WINDOW:      # just started: the window isn't full yet
+            return rate if span > 0 else 0.0
+        return min(rate, sum(t > now - self.FPS_WINDOW for t in self._recent) / self.FPS_WINDOW)
 
     def clear(self) -> None:
         self._frame = None
         self._times.clear()
+        self._recent.clear()
 
     async def put(self, jpeg: bytes) -> None:
         now = asyncio.get_running_loop().time()
+        if not self._recent:
+            self._first = now
+        self._recent.append(now)
         self._times.append(now)
         if len(self._times) > 30:
             self._times.pop(0)
