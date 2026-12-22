@@ -44,6 +44,9 @@ VERSION_RE = re.compile(r'__version__\s*=\s*["\']([^"\']+)["\']')
 SWAP_RECORD = "swap.json"
 # Never packed into a zip made from an installed copy, never swapped
 SKIP_NAMES = {".git", ".venv", "venv", "dist", "build", "__pycache__", ".pytest_cache", ".idea", ".vscode"}
+# What a release has at its top level. Anything else beside the app isn't its own, so it's never packed
+RELEASE_NAMES = {"multicam", "bridge", "docs", "packaging", "scripts", "README.md", "LICENSE", "pyproject.toml",
+                 "config.example.json", "start-windows.bat", ".github", ".gitattributes", ".gitignore"}
 MAX_ZIP = 64 * 1024 * 1024
 
 
@@ -127,13 +130,18 @@ def safe_extract(source, dest: Path) -> Path:
 
 
 def build_zip(app_dir: Path) -> bytes:
-    """A release zip made from an installed copy of the app (what a monitor sends a relay box)."""
+    """A release zip made from an installed copy of the app (what a monitor sends a relay box).
+
+    Installed with pip (as on the Pi), the app sits among every other package in site-packages: then only
+    the package itself goes in, which is all a box runs. The rest of the box's copy stays as it is.
+    """
     app_dir = Path(app_dir)
+    wanted = RELEASE_NAMES if (app_dir / "pyproject.toml").is_file() else {"multicam"}
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         for path in sorted(app_dir.rglob("*")):
             rel = path.relative_to(app_dir)
-            if any(p in SKIP_NAMES or p.endswith(".egg-info") for p in rel.parts):
+            if rel.parts[0] not in wanted or any(p in SKIP_NAMES or p.endswith(".egg-info") for p in rel.parts):
                 continue
             if path.is_file() and path.suffix not in (".pyc", ".pyo"):
                 z.write(path, f"{RELEASE_ROOT}/{rel.as_posix()}")
