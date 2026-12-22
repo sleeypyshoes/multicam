@@ -21,3 +21,9 @@ def test_every_theme_name_and_file_used_exists():
         assert used and used <= known, (page, used - known)
     for name in re.findall(r'url\("([^"]+)"\)', theme):
         assert (WEB / name).exists(), name
+
+
+def test_every_theme_offered_is_in_the_theme_file():
+    offered = re.findall(r'\["([a-z]+)", "[A-Z]', (WEB / "theme.js").read_text(encoding="utf-8"))
+    there = set(re.findall(r'\[data-gg-theme="([a-z]+)"\] \{', (WEB / "gg-theme.css").read_text(encoding="utf-8")))
+    assert len(offered) == 5 and set(offered) == there

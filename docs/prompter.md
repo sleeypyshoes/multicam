@@ -271,7 +271,7 @@ can stop drawing its own captions:
 
 ```json
 {"type": "multicam-pad", "ready": true, "version": 4, "captions": true, "switcher": true,
- "recordButton": true, "toasts": true}
+ "recordButton": true, "toasts": true, "theme": true}
 ```
 
 ## How big things are: `?view=`
@@ -309,6 +309,12 @@ A prompter that would rather show them with its own:
    the newest message or, when there is none, do what `back` does. In a camera's quick settings B still goes back to its picture.
 
 Questions that need an answer (such as removing a camera) are not messages and stay in multicam.
+
+## The theme
+
+`theme: true` in `ready` says this multicam can take the prompter's theme. After `ready`, and whenever the theme changes, post
+`{"type": "multicam-host", "theme": "midnight"}` from the parent window: `midnight`, `purple`, `dark`, `blue` or `light`. Multicam then uses
+it and hides its own choice. `""`, or a name it doesn't know, gives the choice back. It can go in the same message as `toasts`.
 
 ## The record button in the frame
 

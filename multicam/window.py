@@ -36,19 +36,19 @@ RUNNING_FILE = HOME / "running.json"     # port of the running app, for a second
 APP_ID = "MulticamViewer.App"            # taskbar identity; packaging/multicam.iss gives the shortcuts the same
 DEFAULT_SIZE = (1280, 800)
 READY_TIMEOUT = 30.0
-BG = "#150A26"                           # the shared theme's --gg-bg, --gg-muted and so on: no stylesheet here yet
+BG = "#0C0B14"                           # the shared theme's --gg-bg, --gg-muted and so on: no stylesheet here yet
 WORDMARK = (Path(__file__).parent / "web" / "gg-wordmark.svg").read_text(encoding="utf-8")
 
 STARTING_HTML = f"""<!doctype html><html><head><meta charset="utf-8"><style>
-html,body{{margin:0;height:100%;background:{BG};color:#B7A3D6;font:16px system-ui,sans-serif}}
+html,body{{margin:0;height:100%;background:{BG};color:#A9A6C4;font:16px system-ui,sans-serif}}
 body{{display:flex;align-items:center;justify-content:center;flex-direction:column;gap:14px}}
-.s{{width:28px;height:28px;border:3px solid #3D2863;border-top-color:#C9A2FF;border-radius:50%;
+.s{{width:28px;height:28px;border:3px solid #262338;border-top-color:#ABA1FF;border-radius:50%;
 animation:r 0.9s linear infinite}}@keyframes r{{to{{transform:rotate(360deg)}}}}
-.w svg{{display:block;height:22px;color:#F6EEFF}}
+.w svg{{display:block;height:22px;color:#F3F1FF}}
 </style></head><body><div class="s"></div><div>Starting Multicam Viewer\u2026</div><div class="w">{WORDMARK}</div></body></html>"""
 
 FAILED_HTML = f"""<!doctype html><html><head><meta charset="utf-8"><style>
-html,body{{margin:0;height:100%;background:{BG};color:#B7A3D6;font:16px system-ui,sans-serif}}
+html,body{{margin:0;height:100%;background:{BG};color:#A9A6C4;font:16px system-ui,sans-serif}}
 body{{display:flex;align-items:center;justify-content:center;flex-direction:column;gap:8px;text-align:center;padding:24px}}
 </style></head><body><div><b>Multicam Viewer couldn't start.</b></div>
 <div>Close this window and open the app again. If it keeps happening, the details are in
