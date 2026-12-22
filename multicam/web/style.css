@@ -25,8 +25,9 @@
 html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); overflow: hidden;
   user-select: none; -webkit-user-select: none; touch-action: manipulation; }
 button, input, select { font: inherit; color: inherit; }
-/* Inside the PiPrompter: as big as its own Prompter / Multicam pill, which is 3.6vw high */
-:root.in-frame { --bar-btn: clamp(50px, 3.6vw, 110px); --bar-font: clamp(16px, 1.7vw, 52px); }
+/* On the prompter's glass, read from metres away: as big as its own Prompter / Multicam pill, which is 3.6vw high.
+   Everywhere else (a window, a phone, the prompter's remote) the sizes above. See VIEW in app.js. */
+:root.glass { --bar-btn: clamp(50px, 3.6vw, 110px); --bar-font: clamp(16px, 1.7vw, 52px); }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .hidden { display: none !important; }
 .icon { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round;
@@ -142,8 +143,9 @@ canvas { display: block; }
 /* Readouts sit on solid black under the picture, so a bright scene can't wash them out. Each value is a
    button that opens the quick picker; quick controls (focus, AF, REC, ⋯) sit at the right end. */
 .bottom { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; background: #000; padding: 4px 8px 6px;
-  font-size: clamp(16px, 3.4cqw, 30px); line-height: 1.2; font-weight: 600; font-variant-numeric: tabular-nums;
+  font-size: clamp(16px, 2.6cqw, 22px); line-height: 1.2; font-weight: 600; font-variant-numeric: tabular-nums;
   cursor: default; }
+.glass .bottom { font-size: clamp(16px, 3.4cqw, 30px); }
 .bottom:empty { display: none; }
 .readouts { display: flex; flex: 1 1 auto; justify-content: space-between; align-items: center; gap: 2px 6px; min-width: 0; }
 .quick-actions { display: flex; align-items: center; gap: 6px; margin-left: auto; flex: none; }
@@ -419,16 +421,29 @@ canvas.can-focus { cursor: crosshair; }
 .found { display: flex; flex-direction: column; gap: 8px; }
 .empty-note { color: var(--muted); line-height: 1.5; }
 
-.toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: var(--text); color: #111;
-  padding: 14px 20px; border-radius: var(--radius); font-size: 17px; font-weight: 600; z-index: 50; max-width: 90vw;
-  box-shadow: 0 8px 30px rgba(0, 0, 0, .5); }
-.toast.error { background: var(--rec); color: #fff; }
+/* Messages: cards in the bottom right corner, newest lowest. placeToasts() in app.js keeps them above a strip of
+   buttons there. A tap anywhere on one closes it. */
+.toasts { position: absolute; right: 12px; bottom: 12px; z-index: 50; display: flex; flex-direction: column; gap: 8px;
+  align-items: stretch; width: min(360px, 90vw); pointer-events: none; }
+.glass .toasts { width: max(360px, 19vw); }
+.toast { --edge: var(--muted); pointer-events: auto; display: flex; align-items: center; gap: 4px; min-height: 48px;
+  padding: 2px 2px 2px 14px; border: 1px solid var(--line); border-left: 5px solid var(--edge); border-radius: var(--radius);
+  background: var(--panel); color: var(--text); font-size: 15px; line-height: 1.35; font-weight: 500; text-align: left;
+  box-shadow: 0 8px 30px rgba(0, 0, 0, .5); cursor: pointer; animation: toast-in .2s var(--ease); }
+.glass .toast { font-size: clamp(15px, .95vw, 30px); }
+.toast.ok { --edge: var(--ok); } .toast.warning { --edge: var(--warn); } .toast.error { --edge: var(--rec); }
+.toast .t { flex: 1; min-width: 0; padding: 7px 0; overflow-wrap: anywhere; max-height: 9em; overflow-y: auto; }
+.toast button { flex: none; width: 44px; height: 44px; border: 0; border-radius: 10px; background: none; color: var(--muted);
+  display: grid; place-items: center; cursor: pointer; }
+.toast button:hover { background: var(--raised-2); color: var(--text); }
+.toast.again { animation: toast-again .3s ease; }
+@keyframes toast-in { from { opacity: 0; transform: translateX(24px); } }
+@keyframes toast-again { 50% { background: var(--raised-2); } }
 
 /* ---------- movement: things slide or fade to where they're going instead of popping ---------- */
-.focus, .sheet-backdrop, .toast, .picker, .quick-pop { transition: opacity .2s ease, visibility .2s, transform .28s var(--ease); }
+.focus, .sheet-backdrop, .picker, .quick-pop { transition: opacity .2s ease, visibility .2s, transform .28s var(--ease); }
 .sheet { transition: transform .28s var(--ease); }
 .focus.hidden, .sheet-backdrop.hidden, .picker.hidden, .quick-pop.hidden { display: flex !important; visibility: hidden; opacity: 0; pointer-events: none; }
-.toast.hidden { display: block !important; visibility: hidden; opacity: 0; transform: translate(-50%, 12px); }
 .focus.hidden { display: grid !important; transform: translateY(24px); }
 .sheet-backdrop.hidden .sheet { transform: translateY(40px); }
 .picker.hidden { transform: translateY(16px); }
@@ -436,7 +451,7 @@ canvas.can-focus { cursor: crosshair; }
 /* shown at once (it takes the keyboard focus straight away), faded out when closed */
 .quick-pop:not(.hidden) { transition: opacity .2s ease, visibility 0s, transform .28s var(--ease); }
 .quick-pop.sheet-mode.hidden { transform: translateY(40px); }
-@media (prefers-reduced-motion: reduce) { * { transition-duration: .01ms !important; } }
+@media (prefers-reduced-motion: reduce) { * { transition-duration: .01ms !important; } .toast { animation: none !important; } }
 
 /* ---------- phones and tablets: notches, rounded corners and home bars ----------
    The app box stops short of them (0 on a PC), and everything inside is placed against the box,
@@ -445,7 +460,6 @@ canvas.can-focus { cursor: crosshair; }
   bottom: env(safe-area-inset-bottom, 0px); left: env(safe-area-inset-left, 0px); }
 .sheet { padding-bottom: env(safe-area-inset-bottom, 0px); }
 .sheet-backdrop { padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) 0 env(safe-area-inset-left, 0px); }
-.toast { bottom: calc(24px + env(safe-area-inset-bottom, 0px)); }
 html:fullscreen { background: var(--bg); }
 html:-webkit-full-screen { background: var(--bg); }
 .btn, .tile, .setting { touch-action: manipulation; }
@@ -604,7 +618,6 @@ html:-webkit-full-screen { background: var(--bg); }
 .captions span { max-width: 1100px; max-height: 2.5em; overflow: hidden; display: flex; flex-direction: column;
   justify-content: flex-end; }
 #app.captions-on .grid, #app.captions-on .focus { bottom: var(--capbar); }
-#app.captions-on .toast { bottom: calc(var(--capbar) + 16px); }
 @media (max-width: 520px), (max-height: 500px) { :root { --capbar: 64px; } .captions { font-size: 19px; } }
 
 /* The switch log */

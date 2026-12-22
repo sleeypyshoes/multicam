@@ -17,9 +17,9 @@ def test_only_its_parent_can_drive_it():
 
 def test_it_says_when_it_is_ready_and_when_it_has_nowhere_to_go():
     # the same contract version as GET /api/ping (docs/prompter.md)
-    assert f'tell({{ ready: true, version: {API_VERSION}, captions: true, switcher: true, recordButton: true }});' in PAD
+    assert f'tell({{ ready: true, version: {API_VERSION}, captions: true, switcher: true, recordButton: true, toasts: true }});' in PAD
     assert 'tell({ edge: "up" });' in PAD
-    assert 'if (!anyOpen()) { tell({ back: true }); return; }' in PAD
+    assert ': { back: true }); return; }' in PAD
 
 
 def test_b_closes_the_top_layer_as_escape_does():

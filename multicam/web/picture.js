@@ -102,7 +102,7 @@ function getLut(name) {
     .then((t) => { luts.set(name, parseCube(t)); redrawAll(); })
     .catch(() => {
       luts.set(name, "failed");
-      if (typeof toast === "function") toast(`Couldn't load the LUT “${name}”`, true);
+      if (typeof toast === "function") toast(`Couldn't load the LUT “${name}”`, "error");
     });
   return null;
 }

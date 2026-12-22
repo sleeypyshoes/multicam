@@ -66,8 +66,8 @@ async function updateBox(cam) {
   toast(`Updating ${cam.name}'s relay box…`);
   try {
     const r = await api("POST", `/api/cameras/${cam.id}/update_box`);
-    toast(`${cam.name}: relay box now v${r.version}`);
-  } catch (e) { toast(`${cam.name}: ${e.message}`, true); }
+    toast(`${cam.name}: relay box now v${r.version}`, "ok");
+  } catch (e) { toast(`${cam.name}: ${e.message}`, "error"); }
   delete state.boxUpdating[cam.id];
   renderAll();
 }
@@ -99,9 +99,9 @@ function renderUpdate() {
   btn.disabled = u?.status === "downloading";
   if (u?.last && !state.lastShown) {
     state.lastShown = true;
-    if (u.last.ok && u.last.old_folder) toast(`Multicam is now installed (Start menu > Multicam Viewer). Your cameras and settings came along. You can delete the old folder: ${u.last.old_folder}`, false, 20000);
-    else if (u.last.ok) toast(`Updated to v${u.last.version}`);
-    else if (u.last.error) toast(`Update: ${u.last.error}`, true);
+    if (u.last.ok && u.last.old_folder) toast(`Multicam is now installed (Start menu > Multicam Viewer). Your cameras and settings came along. You can delete the old folder: ${u.last.old_folder}`, "ok", 0);
+    else if (u.last.ok) toast(`Updated to v${u.last.version}`, "ok");
+    else if (u.last.error) toast(`Update: ${u.last.error}`, "error");
   }
 }
 
@@ -114,13 +114,13 @@ async function onUpdateClick() {
       if (state.cameras.some((c) => c.state.recording && c.state.connected)
         && !confirm("A camera is recording. Restarting the app doesn't stop the cameras recording, but the picture goes away for a moment. Restart now?")) return;
       await api("POST", "/api/update/restart");
-      toast(u.installer ? "Installing… Multicam opens again in a moment." : "Restarting into the new version…", false, 8000);
+      toast(u.installer ? "Installing… Multicam opens again in a moment." : "Restarting into the new version…", "info", 8000);
     } else {
       const r = await api("POST", "/api/update/download");
       state.update = r.update;
       renderUpdate();
     }
-  } catch (e) { toast(`Update: ${e.message}`, true); }
+  } catch (e) { toast(`Update: ${e.message}`, "error"); }
 }
 
 const state = {
@@ -153,6 +153,10 @@ const state = {
 };
 const IN_FRAME = window.parent !== window;   // shown inside the PiPrompter
 document.documentElement.classList.toggle("in-frame", IN_FRAME);
+// How big things are. "glass": the prompter's own screen, read from metres away. "remote": any window or phone.
+// The page around the frame says which (/?view=remote); one that says nothing is an older prompter, so glass.
+const VIEW = new URLSearchParams(location.search).get("view");
+document.documentElement.classList.toggle("glass", VIEW === "glass" || (IN_FRAME && VIEW !== "remote"));
 
 // ---------------------------------------------------------------- API
 async function api(method, path, body) {
@@ -167,12 +171,63 @@ async function api(method, path, body) {
   return data;
 }
 
-function toast(msg, isError = false, ms = 0) {
-  const t = $("#toast");
-  t.textContent = msg;
-  t.className = "toast" + (isError ? " error" : "");
-  clearTimeout(toast._t);
-  toast._t = setTimeout(() => t.classList.add("hidden"), ms || (isError ? 4500 : 2000));
+// Messages. Cards in the bottom right corner: tap one (or B, or Escape) to close it. Errors stay until then.
+// Inside a prompter that shows them itself ({type: "multicam-host", toasts: true}), they are passed up instead.
+const TOAST_MS = { ok: 4000, info: 4000, warning: 6000, error: 0 };   // 0: until closed
+const TOASTS_MAX = 3;
+const toasts = { cards: [], host: false, n: 0 };   // cards: { id, kind, text, node, timer }, oldest first
+
+function toast(text, kind = "info", ms = TOAST_MS[kind]) {
+  text = String(text);
+  if (toasts.host) { hostToast(kind, text); return; }
+  let card = toasts.cards.find((c) => c.kind === kind && c.text === text);
+  if (card) {   // said again: the card that is there stays longer
+    clearTimeout(card.timer);
+    card.node.classList.remove("again");
+    void card.node.offsetWidth;
+    card.node.classList.add("again");
+  } else {
+    // Too many: the oldest goes, an error only when all of them are
+    if (toasts.cards.length >= TOASTS_MAX) closeToast(toasts.cards.find((c) => c.kind !== "error") || toasts.cards[0]);
+    card = { id: ++toasts.n, kind, text };
+    card.node = el("div", { class: `toast ${kind}`, role: kind === "error" ? "alert" : "status",
+      onclick: (e) => { e.stopPropagation(); closeToast(card); } },
+    el("span", { class: "t" }, text), el("button", { "aria-label": "Close message", title: "Close" }, icon("close")));
+    toasts.cards.push(card);
+    $("#toasts").append(card.node);
+    placeToasts();
+  }
+  card.timer = ms ? setTimeout(() => closeToast(card), ms) : null;
+}
+function closeToast(card) {
+  clearTimeout(card.timer);
+  card.node.remove();
+  toasts.cards = toasts.cards.filter((c) => c !== card);
+}
+// The newest card, for B and Escape. Says whether there was one
+function closeNewestToast() {
+  const card = toasts.cards[toasts.cards.length - 1];
+  if (card) closeToast(card);
+  return !!card;
+}
+// Above whatever row of buttons (or captions) is in that corner, so a card never covers one
+const TOAST_CLEAR = ".captions, .tile .bottom, .card-strip, .off-tile, .form-actions, .pane-foot";
+function placeToasts() {
+  if (!toasts.cards.length) return;
+  const box = $("#toasts"), app = $("#app").getBoundingClientRect(), left = box.getBoundingClientRect().left;
+  const rows = [...document.querySelectorAll(TOAST_CLEAR)].map((n) => n.getBoundingClientRect())
+    .filter((r) => r.height && r.right > left && r.bottom > app.top).sort((a, b) => b.bottom - a.bottom);
+  let edge = app.bottom - 12;
+  for (const r of rows) if (r.top < edge && r.bottom > edge - 60) edge = r.top - 8;
+  box.style.bottom = `${Math.max(12, Math.min(app.bottom - edge, app.height * .4))}px`;
+}
+function hostToast(kind, text) {
+  window.parent.postMessage({ type: "multicam-toast", id: ++toasts.n, kind, text }, "*");
+}
+function hostMessage(e) {
+  if (!fromParent(e, "multicam-host") || typeof e.data.toasts !== "boolean") return;
+  toasts.host = e.data.toasts;
+  if (toasts.host) for (const card of [...toasts.cards]) { closeToast(card); hostToast(card.kind, card.text); }
 }
 
 // ---------------------------------------------------------------- live updates
@@ -196,7 +251,7 @@ function connectWs() {
       state.cameras.forEach((c) => setFocusBoxes(c.id, c.state.focus_boxes));
       renderAll();
     } else if (msg.type === "freestyle_mark") {
-      toast(msg.take_id ? "Marked" : "Marked (nothing is recording)");
+      toast(msg.take_id ? "Marked" : "Marked (nothing is recording)", msg.take_id ? "ok" : "warning");
     } else if (msg.type === "take") {
       state.take = msg.take?.recording ? msg.take : null;
       if (!$("#logSheet").classList.contains("hidden")) loadLog();
@@ -245,22 +300,22 @@ function fmtTimer(ms) {
 const isOn = (cam) => cam.enabled !== false;
 const camsOn = () => state.cameras.filter(isOn);
 const HELD = "On hold. Tap the padlock to release it";
-const heldToast = (cam) => toast(`${cam.name} is on hold. Tap its padlock to release it`);
+const heldToast = (cam) => toast(`${cam.name} is on hold. Tap its padlock to release it`, "warning");
 const recLocked = (cam) => !!cam.held && state.holdRec;
 
 async function turnCamera(cam, on) {
   if (!on && cam.state.recording && !confirm(`${cam.name} is recording. Turning it off here doesn't stop it: it records on until you stop it on the camera. Turn it off here?`)) return;
   try {
     await api("POST", `/api/cameras/${cam.id}/enabled`, { on });
-    toast(on ? `${cam.name} is on` : `${cam.name} is off. Turn it on again here or in Cameras`, false, on ? 0 : 3500);
-  } catch (e) { toast(`${cam.name}: ${e.message}`, true); }
+    toast(on ? `${cam.name} is on` : `${cam.name} is off. Turn it on again here or in Cameras`, on ? "ok" : "info");
+  } catch (e) { toast(`${cam.name}: ${e.message}`, "error"); }
 }
 
 async function holdCamera(cam, on) {
   try {
     await api("POST", `/api/cameras/${cam.id}/hold`, { on });
-    toast(on ? `${cam.name} is on hold: nobody can change its settings` : `${cam.name} released`);
-  } catch (e) { toast(`${cam.name}: ${e.message}`, true); }
+    toast(on ? `${cam.name} is on hold: nobody can change its settings` : `${cam.name} released`, "ok");
+  } catch (e) { toast(`${cam.name}: ${e.message}`, "error"); }
 }
 
 // The two switches at the top of a camera's settings
@@ -817,7 +872,7 @@ function renderExtra(box, cam, items) {
       const send = (v) => {
         const n = Number(v);
         if (!Number.isFinite(n) || String(v).trim() === "") return;
-        if (n < e.min || n > e.max) toast(`${e.label}: ${e.min}–${e.max}${unit}`, false);
+        if (n < e.min || n > e.max) toast(`${e.label}: ${e.min}–${e.max}${unit}`, "warning");
         applySetting(cam.id, e.key, String(Math.min(e.max, Math.max(e.min, n))));
       };
       input.addEventListener("input", () => { num.value = input.value; });
@@ -860,7 +915,7 @@ async function focusAt(camId, canvas, clientX, clientY) {
   const r = canvas.getBoundingClientRect();
   const x = (clientX - r.left) / r.width, y = (clientY - r.top) / r.height;
   if (!(x >= 0 && x <= 1 && y >= 0 && y <= 1)) return;   // the black beside the picture
-  if (!touch.available) { markTap(camId, x, y, "error"); toast(`${cam.name}: ${touch.reason}`, true); return; }
+  if (!touch.available) { markTap(camId, x, y, "error"); toast(`${cam.name}: ${touch.reason}`, "warning"); return; }
   markTap(camId, x, y, "asking");
   const result = await applySetting(camId, "focus_point", `${x.toFixed(4)},${y.toFixed(4)}`);
   const last = tapMarks.get(camId);
@@ -878,7 +933,7 @@ function tileTap(e, camId) {
   if (!cam?.state.connected) return;
   if (cam.held) return heldToast(cam);
   if (!cam.state.touch) {
-    if (!toldNoTouch.has(camId)) toast(`${cam.name}: tap to focus isn't available on this camera. ⋯ opens its settings`);
+    if (!toldNoTouch.has(camId)) toast(`${cam.name}: tap to focus isn't available on this camera. ⋯ opens its settings`, "warning");
     toldNoTouch.add(camId);
     return;
   }
@@ -1054,20 +1109,20 @@ async function cutTo(body) {
     const r = await api("POST", "/api/switch", body);
     setSwitcher(r.switcher);
     renderLive();
-  } catch (e) { toast(e.message, true); }
+  } catch (e) { toast(e.message, "error"); }
 }
 // LB / RB on a controller: the camera before or after the live one
 function liveStep(dir) { if (liveOn()) cutTo({ step: dir, source: "pad" }); }
 
 async function toggleLive() {
   try { setSwitcher((await api("POST", "/api/switcher", { on: !state.switcher.on })).switcher); renderLive(); }
-  catch (e) { toast(e.message, true); }
+  catch (e) { toast(e.message, "error"); }
 }
 // 0: cut at once; otherwise the countdown on, that long (the server keeps it)
 async function setCountdown(seconds) {
   const body = seconds ? { countdown: true, countdown_seconds: seconds } : { countdown: false };
   try { setSwitcher((await api("POST", "/api/switcher", body)).switcher); renderLive(); }
-  catch (e) { toast(e.message, true); renderPane(); }
+  catch (e) { toast(e.message, "error"); renderPane(); }
 }
 
 // ---------------------------------------------------------------- switch log
@@ -1076,7 +1131,7 @@ function closeLog() { $("#logSheet").classList.add("hidden"); }
 
 // The small copy of each camera's picture kept with a take, for looking back at it in the PiPrompter
 function renderPictures(p) {
-  const set = (change) => () => api("POST", "/api/take_pictures", change).then(renderPictures).catch((e) => toast(e.message, true));
+  const set = (change) => () => api("POST", "/api/take_pictures", change).then(renderPictures).catch((e) => toast(e.message, "error"));
   const used = p.used_bytes >= 1e9 ? `${(p.used_bytes / 1e9).toFixed(1)} GB` : `${Math.ceil(p.used_bytes / 1e6)} MB`;
   for (const box of [$("#picRows"), $("#toolPicRows")]) box.replaceChildren(
     optionRow("Review copies", [["On", p.on, set({ on: true })], ["Off", !p.on, set({ on: false })]],
@@ -1097,7 +1152,7 @@ async function loadLog() {
       events = (await api("GET", `/api/takes/${state.logOpen}.json`)).events || [];
     }
     renderLog(r.takes, events);
-  } catch (e) { toast(`Couldn't read the log: ${e.message}`, true); }
+  } catch (e) { toast(`Couldn't read the log: ${e.message}`, "error"); }
 }
 
 const clock = (st) => (st ? new Date(st.ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "");
@@ -1188,6 +1243,7 @@ function recordStateMessage(e) {
 // From the start: the prompter answers pad.js's "ready" at once, before init() has its answers
 window.addEventListener("message", captionMessage);
 window.addEventListener("message", recordStateMessage);
+window.addEventListener("message", hostMessage);
 
 // ---------------------------------------------------------------- mark
 // "That went wrong". Inside the PiPrompter the prompter is told directly (it logs the mark as it does
@@ -1196,12 +1252,12 @@ function doMark() {
   if (IN_FRAME) window.parent.postMessage({ type: "multicam-pad", mark: true, at: new Date().toISOString() }, "*");
   const msg = { type: "freestyle_mark", framed: IN_FRAME };
   if (state.ws?.readyState === WebSocket.OPEN) state.ws.send(JSON.stringify(msg));
-  else api("POST", "/api/mark", msg).then(() => toast("Marked")).catch((e) => toast(`Couldn't mark: ${e.message}`, true));
+  else api("POST", "/api/mark", msg).then(() => toast("Marked", "ok")).catch((e) => toast(`Couldn't mark: ${e.message}`, "error"));
 }
 
 async function toggleRecord(cam) {
   try { await api("POST", `/api/cameras/${cam.id}/record`, { on: !cam.state.recording }); }
-  catch (e) { toast(`${cam.name}: ${e.message}`, true); }
+  catch (e) { toast(`${cam.name}: ${e.message}`, "error"); }
 }
 
 // ---------------------------------------------------------------- monitoring tools
@@ -1237,7 +1293,7 @@ function openTools() {
 // Hold for every camera at once, and whether it locks a camera's own REC button too
 function renderHoldRows() {
   const cams = state.cameras, held = cams.filter((c) => c.held).length;
-  const send = (body) => () => api("POST", "/api/hold", body).catch((e) => toast(e.message, true));
+  const send = (body) => () => api("POST", "/api/hold", body).catch((e) => toast(e.message, "error"));
   fill($("#holdRows"), [cams.length, held, state.holdRec], () => cams.length ? [
     optionRow("Hold", [["Hold all", held === cams.length, send({ on: true })], ["Release all", false, send({ on: false })]],
       `Nobody can change the settings or focus of a camera on hold, on any screen. ${held ? `On hold now: ${held} of ${cams.length}.` : "None is on hold now."}`),
@@ -1285,9 +1341,9 @@ async function setPreviewAll(preset) {
     const failed = Object.entries(res.errors || {});
     if (failed.length) {
       const name = (id) => state.cameras.find((c) => c.id === id)?.name || id;
-      toast(failed.map(([id, err]) => `${name(id)}: ${err}`).join(" · "), true);
-    } else toast(`Preview quality: ${preset} on every camera`);
-  } catch (e) { toast(`Couldn't change the preview quality: ${e.message}`, true); }
+      toast(failed.map(([id, err]) => `${name(id)}: ${err}`).join(" · "), "error");
+    } else toast(`Preview quality: ${preset} on every camera`, "ok");
+  } catch (e) { toast(`Couldn't change the preview quality: ${e.message}`, "error"); }
   state.previewBusy = null;
   renderPreviewRows();
 }
@@ -1353,7 +1409,7 @@ function renderTools() {
 
 async function loadLutList() {
   try { state.luts = (await api("GET", "/api/luts")).luts; renderTools(); }
-  catch (e) { toast(`Couldn't list LUTs: ${e.message}`, true); }
+  catch (e) { toast(`Couldn't list LUTs: ${e.message}`, "error"); }
 }
 
 async function uploadLut(ev) {
@@ -1372,7 +1428,7 @@ async function uploadLut(ev) {
     if (state.toolCam) setCamTools(state.toolCam, { lut: name, lutOn: true });
     await loadLutList();
     if (state.focusId) renderToolButtons();
-  } catch (e) { toast(e.message, true); }
+  } catch (e) { toast(e.message, "error"); }
 }
 
 async function deleteLut(name) {
@@ -1382,7 +1438,7 @@ async function deleteLut(name) {
     for (const id of Object.keys(tools.cams)) if (tools.cams[id].lut === name) Object.assign(tools.cams[id], { lut: "", lutOn: false });
     saveTools();
     await loadLutList();
-  } catch (e) { toast(e.message, true); }
+  } catch (e) { toast(e.message, "error"); }
 }
 
 // ---------------------------------------------------------------- copy settings
@@ -1429,7 +1485,7 @@ async function doCopy() {
   try {
     const r = await api("POST", `/api/cameras/${state.focusId}/copy_settings`, { to: [...copy.to], keys: [...copy.keys] });
     copy.results = r.results;
-  } catch (e) { toast(e.message, true); }
+  } catch (e) { toast(e.message, "error"); }
   copy.busy = false;
   renderCopy();
 }
@@ -1474,7 +1530,7 @@ async function applySetting(camId, key, value, quiet = false) {
     if (RECORDING_ORDER.includes(key) && state.picking?.join("/") === id) closePicker();
     result = { ok: true, note: r.note || null };
   } catch (e) {
-    if (!quiet) toast(`${state.cameras.find((c) => c.id === camId)?.name || "Camera"}: ${e.message}`, true);
+    if (!quiet) toast(`${state.cameras.find((c) => c.id === camId)?.name || "Camera"}: ${e.message}`, "error");
     result = { ok: false, error: e.message };
   }
   if (state.pending[id] === value) delete state.pending[id];
@@ -1496,6 +1552,9 @@ function refreshCam(camId) {
 // a one-shot autofocus, REC (two taps, so it can't start by accident) and ⋯ for all settings.
 const QUICK_READOUTS = [...SETTING_ORDER, "exposure_comp"];
 const QUICK_SHORT = { ...SETTING_SHORT, exposure_comp: "EV" };
+// 1/50 and f/2.8 say what they are; a bare "Auto" doesn't
+const AUTO_SHORT = { shutter: "Shutter", aperture: "Iris" };
+const quickName = (key, text) => (/^auto/i.test(text) && AUTO_SHORT[key]) || QUICK_SHORT[key];
 const FOCUS_SHORT = { Manual: "MF", "Manual Focus": "MF", Automatic: "AF-S", "Automatic Continuous": "AF-C",
   "Single AF": "AF-S", "Continuous AF": "AF-C", "Preset Focus": "PF" };
 const focusShort = (v) => FOCUS_SHORT[v] || String(v ?? "—");
@@ -1565,7 +1624,7 @@ function fillStrip(bottom, cam, pane = false) {
         "aria-label": `${it.label} ${text}${it.lock ? ` (${it.lock})` : ""}`, "aria-haspopup": "dialog",
         ...(it.lock ? { "aria-disabled": "true" } : {}),
         onclick: (e) => { e.stopPropagation(); if (cam.held) heldToast(cam); else if (!it.lock) openQuick(cam.id, it.key, e.currentTarget); } },
-      cam.held ? icon("lock") : null, QUICK_SHORT[it.key] ? el("small", {}, QUICK_SHORT[it.key]) : null, el("span", { class: "v" }, text));
+      cam.held ? icon("lock") : null, quickName(it.key, text) ? el("small", {}, quickName(it.key, text)) : null, el("span", { class: "v" }, text));
     });
     const actions = [];
     if (focus) actions.push(el("button", { class: "chip q focus_mode" + (focus.pending ? " pending" : "") + (open === "focus_mode" ? " open" : ""),
@@ -1601,7 +1660,7 @@ function fillStrip(bottom, cam, pane = false) {
 
 async function quickAutofocus(cam) {
   const r = await applySetting(cam.id, "autofocus", extraOf(cam, "autofocus")?.options?.[0] || "Focus now", true);
-  if (!r.ok) toast(`${cam.name}: ${r.error}`, true);
+  if (!r.ok) toast(`${cam.name}: ${r.error}`, "error");
 }
 
 // REC on a tile: the first tap arms it for 3 seconds ("Tap to record"), the second does it.
@@ -1823,7 +1882,7 @@ async function loadLan(change) {
   try {
     state.lan = await api(change ? "POST" : "GET", "/api/lan", change);
   } catch (e) {
-    if (change) toast(e.message, true);
+    if (change) toast(e.message, "error");
     else { $("#lanBox").classList.add("hidden"); return; }   // not offered here (e.g. a relay box)
   }
   renderLan();
@@ -1886,7 +1945,7 @@ function renderCamList() {
         "aria-label": `${cam.name}: ${on ? "on" : "off"}`, title: on ? "Turn off: stop looking for this camera, and keep its setup" : "Turn on",
         onclick: () => (cam.held ? heldToast(cam) : turnCamera(state.cameras.find((c) => c.id === id), !on)) }, on ? "On" : "Off"),
       i > 0 ? el("button", { class: "btn quiet", title: "Move up", "aria-label": "Move up",
-        onclick: () => api("PATCH", `/api/cameras/${id}`, { index: i - 1 }).catch((e) => toast(e.message, true)) }, icon("up")) : null,
+        onclick: () => api("PATCH", `/api/cameras/${id}`, { index: i - 1 }).catch((e) => toast(e.message, "error")) }, icon("up")) : null,
       el("button", { class: "btn quiet", onclick: () => editCamera(state.cameras.find((c) => c.id === id)) }, "Edit"),
       el("button", { class: "btn quiet", onclick: () => removeCamera(cam) }, "Remove"));
   }) : [el("div", { class: "empty-note" }, "No cameras yet. Add your first one here, or pick “Simulated camera” to try the app without one.")]);
@@ -1983,8 +2042,8 @@ function editCamera(cam) {
 }
 
 async function removeCamera(cam) {
-  try { await api("DELETE", `/api/cameras/${cam.id}`); toast(`Removed ${cam.name}`); }
-  catch (e) { toast(e.message, true); }
+  try { await api("DELETE", `/api/cameras/${cam.id}`); toast(`Removed ${cam.name}`, "ok"); }
+  catch (e) { toast(e.message, "error"); }
 }
 
 async function saveCamera(ev) {
@@ -1999,13 +2058,13 @@ async function saveCamera(ev) {
   try {
     if (state.editingId) {
       await api("PATCH", `/api/cameras/${state.editingId}`, { name: f.name.value.trim(), options });
-      toast("Saved");
+      toast("Saved", "ok");
     } else {
       await api("POST", "/api/cameras", { driver: $("#driverSelect").value, name: f.name.value.trim(), options });
-      toast(`Added ${f.name.value.trim()}`);
+      toast(`Added ${f.name.value.trim()}`, "ok");
     }
     resetForm();
-  } catch (e) { toast(e.message, true); }
+  } catch (e) { toast(e.message, "error"); }
 }
 
 async function discover() {
@@ -2027,14 +2086,14 @@ async function discover() {
         if (c.name) $("#camForm").name.value = c.name;
       } }, dji ? `Use ${c.name} (${c.model}${c.note ? `, ${c.note}` : ""})` : `Use ${c.name} (${value})`));
     }
-  } catch (e) { box.innerHTML = ""; toast(e.message, true); }
+  } catch (e) { box.innerHTML = ""; toast(e.message, "error"); }
 }
 
 // ---------------------------------------------------------------- layout
 async function cycleLayout() {
   const order = ["auto", "1", "2", "4"];
   const next = order[(order.indexOf(state.layout) + 1) % order.length];
-  try { await api("POST", "/api/layout", { layout: next }); } catch (e) { toast(e.message, true); }
+  try { await api("POST", "/api/layout", { layout: next }); } catch (e) { toast(e.message, "error"); }
 }
 
 // ---------------------------------------------------------------- full screen
@@ -2119,7 +2178,7 @@ async function init() {
     SETTING_LABELS = { ...SETTING_LABELS, ...d.settings };
     const sel = $("#driverSelect");
     for (const drv of state.drivers) sel.append(el("option", { value: drv.id }, drv.label));
-  } catch (e) { toast("Could not load camera types", true); }
+  } catch (e) { toast("Could not load camera types", "error"); }
 
   $("#recAllBtn").onclick = async () => {
     if (IN_FRAME) { window.parent.postMessage({ type: "multicam-pad", action: "record", press: true }, "*"); return; }
@@ -2127,7 +2186,7 @@ async function init() {
     try {
       const r = await api("POST", "/api/record_all", { on: !anyRec });
       void r;
-    } catch (e) { toast(e.message, true); }
+    } catch (e) { toast(e.message, "error"); }
   };
   $("#markBtn").onclick = doMark;
   $("#moreBtn").onclick = () => (moreOpen() ? closeMore() : openMore());
@@ -2186,7 +2245,7 @@ async function init() {
       if (state.quick) { e.preventDefault(); closeQuick(true); return; }
       const open = [["#copySheet", closeCopy], ["#logSheet", closeLog], ["#toolSheet", closeTools],
         ["#manager", closeManager], ["#picker", closePicker]].find(([id]) => !$(id).classList.contains("hidden"));
-      if (open) open[1](); else if (state.focusId) closeFocus();
+      if (open) open[1](); else if (state.focusId) closeFocus(); else closeNewestToast();
       return;
     }
     if (/^(INPUT|SELECT)$/.test(e.target.tagName)) return;
@@ -2201,6 +2260,7 @@ async function init() {
   });
   setInterval(() => { tickTimers(); markAllFrozen(); }, 500);
   setInterval(() => { if (state.switcher.pending) renderPending(); }, 200);
+  setInterval(placeToasts, 300);   // what is in the corner changes with sheets, captions and layouts
   new ResizeObserver(fitTopbar).observe($(".topbar"));
   document.fonts?.ready.then(() => { fittedFor = ""; fitTopbar(); });
   const resized = new ResizeObserver(redrawAll);

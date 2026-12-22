@@ -105,7 +105,7 @@ def main():
         check("its values stay on screen, with a padlock", held.locator(".q.iso .icon").count() == 1 and before["settings"]["iso"] in held.locator(".q.iso").inner_text())
         held.locator(".q.iso").click(force=True)
         page.wait_for_timeout(150)
-        check("a tap on a value opens nothing and says why", not f.locator("#quick").is_visible() and "on hold" in f.text_content("#toast"), f.text_content("#toast"))
+        check("a tap on a value opens nothing and says why", not f.locator("#quick").is_visible() and "on hold" in f.locator(".toast").last.text_content(), f.locator(".toast").last.text_content())
         held.locator(".pic canvas").click()
         page.wait_for_timeout(300)
         check("a tap on the picture doesn't focus", f.evaluate(cam, a)["state"]["touch"] == before["touch"])

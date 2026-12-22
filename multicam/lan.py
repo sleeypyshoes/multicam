@@ -179,7 +179,8 @@ class LanAccess:
                 return await handler(request)
             if request.path.startswith(("/api/", "/ws", "/stream/", "/frames/", "/snapshot/")):
                 return web.json_response({"ok": False, "error": "Enter the PIN first", "pin": True}, status=401)
-            raise web.HTTPFound("/login")
+            view = request.query.get("view", "")   # the prompter's frame says how big things are: kept past the PIN
+            raise web.HTTPFound(f"/login?view={view}" if view in ("glass", "remote") else "/login")
         return gate
 
     # ----- Windows Firewall (read only) ------------------------------------------------
