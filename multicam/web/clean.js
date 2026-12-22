@@ -68,7 +68,7 @@ function notSeen() {
 
 // ---- where each picture goes when nothing but pictures counts: on a phone held upright, and in the clean view as soon
 // as one picture is upright. All of one shape: equal cells. A mix: each gets the room its own shape needs, and the
-// upright ones may be put together if that makes the pictures clearly larger.
+// upright ones may be put together if that makes the pictures clearly larger. No picture is left tiny.
 const ASPECT = { u: 9 / 16, w: 16 / 9 };
 const fitted = (shape) => phoneLook() || (clean.on && shape.includes("u"));
 
@@ -82,11 +82,9 @@ function placePictures(shape, W, H) {
   const all = [...shape].map((_, i) => i), mixed = /u/.test(shape) && /w/.test(shape), n = all.length;
   let best = null;
   const consider = (cells, handicap = 1) => {
-    // By the pictures' sides, not their areas: one huge picture doesn't make up for three tiny ones
-    const score = handicap * all.reduce((sum, i) => {
-      const a = ASPECT[shape[i]], w = Math.min(cells[i].w * W, cells[i].h * H * a);
-      return sum + Math.sqrt(w * w / a);
-    }, 0);
+    // The smallest picture counts most, then all of them together
+    const sizes = all.map((i) => { const a = ASPECT[shape[i]], w = Math.min(cells[i].w * W, cells[i].h * H * a); return Math.sqrt(w * w / a); });
+    const score = handicap * (4 * Math.min(...sizes) + sizes.reduce((sum, s) => sum + s, 0) / n);
     if (!best || score > best.score * 1.02) best = { cells, score };
   };
   if (!mixed) {
@@ -121,16 +119,16 @@ function placePictures(shape, W, H) {
 function fitGrid(grid, shown, shape) {
   const fit = shown.length > 0 && fitted(shape), offs = grid.querySelectorAll(".off-tile").length ? grid.querySelector(".off-row").offsetHeight : 0;
   document.documentElement.classList.toggle("phone", phoneLook());
+  $(".topbar").classList.toggle("gg-on-picture", phoneLook() && document.documentElement.classList.contains("host-clean"));
   grid.classList.toggle("fitted", fit);
   const tiles = [...grid.querySelectorAll(".tile")];
-  // A phone: chosen without the top row, which the PiPrompter's remote only shows with the controls: the same order either way
-  const cells = fit ? placePictures(shape, grid.clientWidth, (phoneLook() ? innerHeight : grid.clientHeight) - offs) : [];
+  const cells = fit ? placePictures(shape, grid.clientWidth, grid.clientHeight - offs) : [];
   grid.style.setProperty("--offs", `${offs}px`);
   tiles.forEach((tile, i) => { for (const k of ["x", "y", "w", "h"]) if (cells[i]) tile.style.setProperty(`--${k}`, cells[i][k]); });
   // The tile whose badges make room for the button in the top right corner
   const oneColumn = getComputedStyle(grid).gridTemplateColumns.split(" ").length === 1;
   const corner = fit ? cells.findIndex((c) => c.y < .001 && c.x + c.w > .999) : oneColumn ? 0 : Math.min(tiles.length, getComputedStyle(grid).gridTemplateColumns.split(" ").length) - 1;
-  tiles.forEach((tile, i) => tile.classList.toggle("corner", i === corner));
+  tiles.forEach((tile, i) => { tile.classList.toggle("corner", i === corner); tile.classList.toggle("at-top", !!cells[i] && cells[i].y < .001); });
 }
 // The page around the frame may own the button: {type: "multicam-host", clean: true}, then {type: "multicam-set-clean", on}
 addEventListener("message", (e) => {

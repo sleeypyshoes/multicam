@@ -252,7 +252,7 @@ function connectWs() {
       state.holdRec = !!msg.hold_rec;
       setSwitcher(msg.switcher);
       state.cameras.forEach(trackRec);
-      state.cameras.forEach((c) => { setFocusBoxes(c.id, c.state.focus_boxes); setRotation(c.id, c.rotation); });
+      state.cameras.forEach((c) => { setFocusBoxes(c.id, c.state.focus_boxes); setRotation(c.id, c.rotation); takeGuides(c); });
       renderAll();
     } else if (msg.type === "freestyle_mark") {
       toast(msg.take_id ? "Marked" : "Marked (nothing is recording)", msg.take_id ? "ok" : "warning");
@@ -277,6 +277,7 @@ function connectWs() {
       setRotation(msg.camera.id, msg.camera.rotation);
       const i = state.cameras.findIndex((c) => c.id === msg.camera.id);
       if (i >= 0) state.cameras[i] = msg.camera; else state.cameras.push(msg.camera);
+      takeGuides(msg.camera);
       trackRec(msg.camera);
       updateCamera(msg.camera);
     }
@@ -812,6 +813,7 @@ function openFocus(id) {
   $("#focus").classList.remove("hidden");
   $(".panel-body").scrollTop = 0;
   renderFocus();
+  tabInView();
 }
 
 function closeFocus() {
@@ -855,13 +857,17 @@ function renderFocus() {
   const powerLine = boxPowerLong(s);
   const box = boxVersion(cam);
   const lv = s.storage?.level;
-  // One short line: what needs you first, as the end is cut off when there is no room (it's all in the tooltip)
+  // Short, and what needs you first, as the end is cut off when there is no room. The whole story: the tooltip, or a tap
+  const batt = batteryShort(s), card = s.connected ? cardShort(s) : null, power = s.box_power;
+  const gb = s.storage?.minutes != null && s.storage.free_gb != null ? ` (${s.storage.free_gb} GB)` : "";
   fill($("#focusMeta"), [about, s.connected, box, state.boxUpdating[cam.id], battLine, cardLine, lv, powerLine,
     batteryLow(s), s.box_power?.low], () => {
-    const bits = [[battLine, batteryLow(s) && "warn"], [cardLine, lv === "critical" ? "bad" : lv === "low" && "warn"],
-      [powerLine, s.box_power?.low && "bad"], [box?.text, box?.warn && "warn"]].filter(([line]) => line)
+    const bits = [[batt && `Battery ${batt}`, batteryLow(s) && "warn"],
+      [card && (/^card|^no card/i.test(card) ? card : `Card ${card}${gb}`), lv === "critical" ? "bad" : lv === "low" && "warn"],
+      [powerLine && (power?.low || !box ? powerLine : null), power?.low && "bad"],
+      [box && (cam.state.box_version ? `Box v${cam.state.box_version}` : box.text), box?.warn && "warn"]].filter(([line]) => line)
       .sort((a, b) => !!b[1] - !!a[1]);
-    $("#focusMeta").title = [about, ...bits.map(([line]) => line)].join("\n");
+    $("#focusMeta").title = [about, battLine, cardLine, powerLine, box?.text].filter(Boolean).join("\n");
     return [boxUpdateButton(cam, box), ...bits.filter(([, bad]) => bad).map(([line, bad]) => el("span", { class: `meta-line ${bad}` }, line)),
       el("span", { class: "meta-line" }, about, s.connected ? el("span", { id: "focusFps" }, fpsText()) : null),
       ...bits.filter(([, bad]) => !bad).map(([line]) => el("span", { class: "meta-line" }, line))];
@@ -900,7 +906,22 @@ function openTab(tab) {
   state.tab = tab;
   $(".panel-body").scrollTop = 0;
   renderFocus();
-  $("#tabs .on")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  tabInView();
+}
+// The chosen section in view, with a bit of the one beside it; and which edges have more to scroll to
+function tabInView() {
+  const tabs = $("#tabs"), on = tabs.querySelector(".on");
+  if (on) {
+    const a = tabs.getBoundingClientRect(), b = on.getBoundingClientRect(), beside = 56;
+    if (b.left < a.left + beside) tabs.scrollLeft -= a.left + beside - b.left;
+    else if (b.right > a.right - beside) tabs.scrollLeft += b.right - a.right + beside;
+  }
+  hintTabs();
+}
+function hintTabs() {
+  const tabs = $("#tabs"), left = tabs.scrollLeft, more = tabs.scrollWidth - tabs.clientWidth - left;
+  tabs.classList.toggle("more-left", left > 4);
+  tabs.classList.toggle("more-right", more > 4);
 }
 
 // LB / RB on a controller: the tab before or after
@@ -1406,7 +1427,7 @@ async function toggleRecord(cam) {
 
 // ---------------------------------------------------------------- monitoring tools
 const TOOL_BUTTONS = [["zebra", "Zebra"], ["peaking", "Peaking"], ["falseColour", "False colour"],
-  ["histogram", "Histogram"], ["guides", "Guides"]];
+  ["histogram", "Histogram"]];
 
 function renderToolButtons() {
   const id = state.focusId, mine = camTools(id);
@@ -1415,9 +1436,15 @@ function renderToolButtons() {
   const cam = focusCam();
   if (!cam) return;
   $(".focus-view").classList.toggle("upright", isUpright(cam));
-  fill($("#toolButtons"), [id, tools, mine, cam.rotation], () => [
+  const guides = guidesOf(id);
+  fill($("#toolButtons"), [id, tools, mine, cam.rotation, guides], () => [
     button(cam.rotation ? `Rotate · ${cam.rotation}°` : "Rotate", !!cam.rotation, () => turnCam(id)),
     ...TOOL_BUTTONS.map(([key, label]) => button(label, tools[key], flip(key))),
+    button(tools.hideGuides && guides.on ? "Guides · hidden here" : "Guides", guidesShow(id), () => {
+      if (tools.hideGuides || !anyGuide(guides)) return openGuides(id);
+      setGuides(id, { on: !guides.on });
+      renderToolButtons();
+    }),
     button("LUT", mine.lutOn && mine.lut, () => {
       if (!mine.lut) return openTools();
       setCamTools(id, { lutOn: !mine.lutOn });
@@ -1528,10 +1555,8 @@ function renderTools() {
     optionRow("Focus boxes", [flip("focusBoxes")], "The camera's own frames, where it sends them: green is in focus"),
     optionRow("Preview fps", [["On", tools.fps, () => { set({ fps: !tools.fps })(); markFps(); }]],
       "New pictures a second on this screen, not the recording's frame rate. Amber: under half of what it should be. Red: under 3"),
-    optionRow("Guides", [flip("guides"), ...[["thirds", "Thirds"], ["centre", "Centre"], ["safe", "Safe area"]]
-      .map(([k, label]) => [label, tools[k], set({ [k]: !tools[k], guides: true })])]),
-    optionRow("Frame", Object.keys(FRAME_SHAPES).map((v) =>
-      [v, tools.frame === v, set(v === "Off" ? { frame: v } : { frame: v, guides: true })])),
+    optionRow("Guides", [["Hide on this screen", !!tools.hideGuides, () => { hideGuides(); renderTools(); if (state.focusId) renderToolButtons(); }]],
+      "The lines you set up for a camera, further down, are on every screen"),
   ];
   if (IN_FRAME) rows.push(optionRow("Captions", [["On", tools.captions, () => { set({ captions: !tools.captions })(); renderCaptions(); }]],
     "The PiPrompter's live captions, under the pictures"));
@@ -1548,6 +1573,12 @@ function renderTools() {
       [c.name, c.id === cam.id, () => { state.toolCam = c.id; renderTools(); }])));
     rows.push(optionRow("Desqueeze", [1, 1.33, 1.5, 1.6, 1.8, 2].map((v) =>
       [v === 1 ? "Off" : `${v}×`, mine.squeeze === v, setCam({ squeeze: v })])));
+    const guides = guidesOf(cam.id);
+    rows.push(optionRow("Guides", [["On", guides.on && anyGuide(guides), () => {
+      if (!anyGuide(guides)) return openGuides(cam.id);
+      setGuides(cam.id, { on: !guides.on }); renderTools();
+      if (state.focusId) renderToolButtons();
+    }], ["Set up guides…", false, () => openGuides(cam.id)]], "Thirds, safe areas, frame lines for other shapes, and your own. On every screen"));
     const current = mine.lutOn ? mine.lut : "";
     rows.push(optionRow("LUT", [["Off", !current, setCam({ lutOn: false })],
       ...[SLOG3, ...state.luts].map((n) => [n, current === n, setCam({ lut: n, lutOn: true })]),
@@ -2422,6 +2453,9 @@ async function init() {
   initFocusBar();
   // swipe left/right in focus view to change camera
   let x0 = null;
+  $("#focusMeta").onclick = () => toast($("#focusMeta").title.replaceAll("\n", ". "));
+  $("#tabs").addEventListener("scroll", hintTabs, { passive: true });
+  new ResizeObserver(hintTabs).observe($("#tabs"));
   $("#focus").addEventListener("touchstart", (e) => { x0 = e.touches[0].clientX; }, { passive: true });
   $("#focus").addEventListener("touchend", (e) => {
     if (x0 === null) return;
@@ -2434,7 +2468,7 @@ async function init() {
       if (moreOpen()) { closeMore(); return; }
       if (state.quick) { e.preventDefault(); closeQuick(true); return; }
       if (focusBar.on && !document.querySelector(".sheet-backdrop:not(.hidden), #focus:not(.hidden)")) { e.preventDefault(); closeFocusBar(true); return; }
-      const open = [["#copySheet", closeCopy], ["#logSheet", closeLog], ["#toolSheet", closeTools],
+      const open = [["#guideSheet", closeGuides], ["#copySheet", closeCopy], ["#logSheet", closeLog], ["#toolSheet", closeTools],
         ["#manager", closeManager], ["#picker", closePicker]].find(([id]) => !$(id).classList.contains("hidden"));
       if (open) open[1](); else if (state.focusId) closeFocus(); else if (clean.cam) hideControls(); else closeNewestToast();
       return;

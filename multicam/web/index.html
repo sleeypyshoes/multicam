@@ -139,6 +139,20 @@
     </div>
   </div>
 
+  <!-- Guides: lines over the preview, with the picture beside the choices -->
+  <div id="guideSheet" class="sheet-backdrop hidden">
+    <div class="sheet wide guides">
+      <div class="sheet-head"><span>Guides</span><button class="btn quiet" id="guideClose">Done</button></div>
+      <div class="guide-body">
+        <div class="guide-left">
+          <div class="guide-pic gg-on-picture"><canvas id="guideImg"></canvas></div>
+          <div class="choices" id="guideCams"></div>
+        </div>
+        <div class="tool-rows" id="guideRows"></div>
+      </div>
+    </div>
+  </div>
+
   <!-- The switch log: each recording's cuts and marks, to download for the edit -->
   <div id="logSheet" class="sheet-backdrop hidden">
     <div class="sheet">
@@ -215,6 +229,7 @@
   <div id="toasts" class="toasts" role="region" aria-label="Messages"></div>
 </div>
 <script src="/static/picture.js"></script>
+<script src="/static/guides.js"></script>
 <script src="/static/wheel.js"></script>
 <script src="/static/app.js"></script>
 <script src="/static/clean.js"></script>
