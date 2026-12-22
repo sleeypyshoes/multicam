@@ -135,7 +135,7 @@ def main():
         f.wait_for_function("(id) => !state.cameras.find((c) => c.id === id).held", arg=a)
         f.locator("#powerBtn:not([disabled])").click()
         f.wait_for_function("(id) => state.cameras.find((c) => c.id === id).enabled === false", arg=a)
-        check("and off from there, with the way back", f.locator("#powerBtn").inner_text().strip() == "Turn on", f.locator("#powerBtn").inner_text())
+        check("and off from there, with the way back", f.locator("#powerBtn").get_attribute("title") == "Turn on", f.locator("#powerBtn").get_attribute("title"))
         f.locator("#powerBtn").click()
         f.wait_for_function("(id) => state.cameras.find((c) => c.id === id).state.connected", arg=a)
         f.locator("#backBtn").click()

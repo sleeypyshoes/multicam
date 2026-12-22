@@ -66,6 +66,8 @@
   <!-- One camera's settings (⋯): a large pop-up over the pictures -->
   <section id="focus" class="focus hidden">
     <div class="focus-box">
+    <!-- The picture and its switches: in the same place whatever section is open -->
+    <div class="focus-side">
     <div class="focus-view">
       <canvas id="focusImg"></canvas>
       <canvas class="histogram hidden" id="histogram" width="256" height="100"></canvas>
@@ -78,6 +80,8 @@
       </div>
       <div class="offline hidden" id="focusOffline"></div>
       <button class="btn focus-reset hidden" id="focusReset"></button>
+    </div>
+    <div class="cam-switches" id="camSwitches"></div>
     </div>
     <div class="panel-title"><b id="focusName"></b><span id="focusMeta"></span></div>
     <div class="focus-actions">
@@ -92,7 +96,6 @@
         <button data-tab="monitor">Monitor</button>
       </div>
       <div class="panel-body">
-        <div class="cam-switches" id="camSwitches"></div>
         <div class="tab" data-tab="exposure">
           <div class="settings" id="exposureSettings"></div>
           <div class="settings" id="exposureExtra"></div>
@@ -101,7 +104,7 @@
         <div class="tab" data-tab="recording"><div class="settings" id="recordingSettings"></div></div>
         <div class="tab" data-tab="monitor"><div class="tool-grid" id="toolButtons"></div></div>
       </div>
-      <!-- Values for one setting, in the middle of the sheet -->
+      <!-- Values for one setting, beside the picture, where the sections were -->
       <div class="picker hidden" id="picker">
         <div class="panel-head">
           <button class="btn quiet square" id="pickerClose" aria-label="Back"><svg class="icon"><use href="#i-back"/></svg></button>

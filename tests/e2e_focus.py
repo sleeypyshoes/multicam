@@ -75,7 +75,7 @@ def main():
             check(f"{name}: over the pictures, which don't move", before == after, (before, after))
             sheet = page.locator(".focus-box").bounding_box()
             check(f"{name}: as a large pop-up", sheet["width"] > .75 * size[0] and sheet["height"] > .85 * size[1], sheet)
-            check(f"{name}: without a picture of its own", not page.locator("#focusImg").is_visible())
+            check(f"{name}: with the camera's picture in it", page.locator("#focusImg").is_visible())
             seq = "(id) => players.get(id)?.fps()"
             page.wait_for_timeout(1200)
             check(f"{name}: every picture under it keeps playing", all(page.evaluate(seq, c) > 0 for c in page.evaluate("[...document.querySelectorAll('.tile[data-id]')].map(t => t.dataset.id)")))
@@ -83,8 +83,6 @@ def main():
                 page.screenshot(path=str(SHOTS / f"popup-{name}.png"))
             check(f"{name}: with nothing wider than the screen", page.evaluate(
                 "[...document.querySelectorAll('#focus button, #focus .setting')].filter(e => e.offsetParent && !e.closest('.tabs')).every(e => { const r = e.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth + 1; })"))
-            page.locator('.tabs button', has_text="Monitor").click()
-            page.wait_for_timeout(500)
             b = page.locator("#focusImg").bounding_box()
             to = (b["x"] + b["width"] * .7, b["y"] + b["height"] * .5)
             (page.touchscreen.tap if finger else page.mouse.click)(*to)

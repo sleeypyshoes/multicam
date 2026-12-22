@@ -360,10 +360,10 @@ function renderRotateRows() {
 function renderSwitches(cam) {
   const on = isOn(cam), held = !!cam.held;
   fill($("#camSwitches"), [cam.id, on, held, state.holdRec], () => [
-    el("button", { class: "btn toggle" + (on ? " on" : ""), id: "powerBtn", "aria-pressed": on ? "true" : "false",
-      ...(held && on ? { disabled: "" } : {}), onclick: () => turnCamera(focusCam(), !on) }, icon("power"), on ? "Camera on" : "Turn on"),
-    el("button", { class: "btn toggle" + (held ? " on" : ""), id: "holdBtn", "aria-pressed": held ? "true" : "false",
-      onclick: () => holdCamera(focusCam(), !held) }, icon(held ? "lock" : "unlock"), held ? "Release" : "Hold"),
+    el("button", { class: "btn toggle" + (on ? " on" : ""), id: "powerBtn", title: on ? "Camera on" : "Turn on", "aria-pressed": on ? "true" : "false",
+      ...(held && on ? { disabled: "" } : {}), onclick: () => turnCamera(focusCam(), !on) }, icon("power"), el("span", { class: "label" }, on ? "Camera on" : "Turn on")),
+    el("button", { class: "btn toggle" + (held ? " on" : ""), id: "holdBtn", title: held ? "Release" : "Hold", "aria-pressed": held ? "true" : "false",
+      onclick: () => holdCamera(focusCam(), !held) }, icon(held ? "lock" : "unlock"), el("span", { class: "label" }, held ? "Release" : "Hold")),
     el("span", { class: "hint" }, held ? `On hold: nobody can change this camera${state.holdRec ? "" : ". Its Record button still works"}`
       : on ? "Off stops looking for the camera. Hold locks its settings for everyone."
         : "Off: multicam isn't looking for this camera. Its setup is kept.")]);
@@ -764,9 +764,6 @@ function tickTimers() {
 // ---------------------------------------------------------------- focus view
 function focusCam() { return state.cameras.find((c) => c.id === state.focusId); }
 
-// ⋯ opens a camera's settings as a large pop-up. The pictures under it stay as they are and keep playing.
-// Only its Monitor tab has a picture of its own, for the tools and the histogram that draw on it.
-const ownPicture = () => !!state.focusId && $("#focus").classList.contains("monitoring");
 function openFocus(id) {
   closeQuick();
   state.focusId = id;
@@ -844,7 +841,7 @@ function renderFocus() {
   fillTouch($("#focusImg"), $("#focusReset"), cam);
   const tabs = ["exposure", "monitor", ...(recordingKeys.length ? ["recording"] : []), ...groups.map((g) => `x-${g}`)];
   showTab(tabs.includes(state.tab) ? state.tab : "exposure", recordingKeys.length > 0);
-  if (ownPicture() && hasPicture(cam)) attachView($("#focusImg"), cam.id, $("#histogram")); else detachView($("#focusImg"));
+  if (hasPicture(cam)) attachView($("#focusImg"), cam.id, $("#histogram")); else detachView($("#focusImg"));
   syncPlayers();
   $("#copyBtn").classList.toggle("hidden", !multi);
   $("#copyBtn").disabled = !s.connected;
@@ -868,7 +865,6 @@ function stepTab(dir) {
 }
 
 function showTab(tab, hasRecording) {
-  $("#focus").classList.toggle("monitoring", tab === "monitor");
   for (const b of $("#tabs").children) {
     b.classList.toggle("on", b.dataset.tab === tab);
     if (b.dataset.tab === "recording") b.classList.toggle("hidden", !hasRecording);
@@ -1477,7 +1473,7 @@ function renderTools() {
       ...Object.keys(PEAK_COLOURS).map((v) => [v, tools.peakColour === v, set({ peakColour: v, peaking: true })])],
     "A guide only: the preview is small, so check critical focus on the camera"),
     optionRow("Exposure", [flip("falseColour", "False colour"), flip("histogram", "Histogram")],
-      "The histogram shows in a camera's settings (⋯), on the Monitor tab"),
+      "The histogram shows on the picture in a camera's settings (⋯)"),
     optionRow("Focus boxes", [flip("focusBoxes")], "The camera's own frames, where it sends them: green is in focus"),
     optionRow("Preview fps", [["On", tools.fps, () => { set({ fps: !tools.fps })(); markFps(); }]],
       "New pictures a second on this screen, not the recording's frame rate. Amber: under half of what it should be. Red: under 3"),
