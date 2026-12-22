@@ -19,7 +19,7 @@ FAKE = """() => { const c = state.cameras; const f = fillTile; fillTile = (t, ca
 RECTS = "JSON.stringify([...document.querySelectorAll('.tile,.tile .pic canvas')].map(e=>{const r=e.getBoundingClientRect();return [r.x,r.y,r.width,r.height].map(Math.round)}))"
 TILES = "JSON.stringify([...document.querySelectorAll('.tile')].map(e=>{const r=e.getBoundingClientRect();return [r.x,r.y,r.width,r.height].map(Math.round)}))"
 SIZE = "(()=>{const r=document.querySelector('.tile .pic canvas').getBoundingClientRect();return [r.width,r.height].map(Math.round)})()"
-OVER = """(()=>{const vis=[...document.querySelectorAll('.tile .badge,.tile .focus-reset,#cleanFloat,.tile.ctl .bottom,.pane-head .btn')].filter(e=>e.checkVisibility({checkVisibilityCSS:true})).map(e=>[e.className||e.id,e.getBoundingClientRect()]);
+OVER = """(()=>{const vis=[...document.querySelectorAll('.tile .badge,.tile .focus-reset,#cleanFloat,.tile.ctl .bottom .readouts,.tile.ctl .bottom .quick-actions,.pane-head .btn')].filter(e=>e.checkVisibility({checkVisibilityCSS:true})).map(e=>[e.className||e.id,e.getBoundingClientRect()]);
  const bad=[];for(let i=0;i<vis.length;i++)for(let j=i+1;j<vis.length;j++){const a=vis[i][1],b=vis[j][1];if(a.left<b.right-1&&b.left<a.right-1&&a.top<b.bottom-1&&b.top<a.bottom-1)bad.push([vis[i][0],vis[j][0]])}return bad})()"""
 bad = 0
 def check(name, ok, more=""):
@@ -77,7 +77,7 @@ with sync_playwright() as p:
         v.wait_for_function("typeof state!=='undefined'&&state.cameras.length&&[...players.values()].filter(p=>p.bitmap).length===state.cameras.length")
         v.evaluate(SCENE); v.evaluate(FAKE); pg.wait_for_timeout(500); shot = lambda n: pg.screenshot(path=f"{OUT}/v015-clean-{tag}-{n}.png")
         check(f"{tag}: no top row or floating button of ours", not v.evaluate("document.querySelector('.topbar').checkVisibility()||document.querySelector('#cleanFloat').checkVisibility()"))
-        shot("1-controls"); one = v.evaluate(RECTS); PH = OVER.replace(".tile.ctl .bottom", ".bottom .readouts,.bottom .quick-actions")
+        shot("1-controls"); one = v.evaluate(RECTS); PH = OVER.replace(".tile.ctl .bottom", ".tile .bottom")
         check(f"{tag}: controls: nothing overlaps", not v.evaluate(PH), v.evaluate(PH))
         wide = v.evaluate("[...document.querySelectorAll('.readouts,.quick-actions')].filter(e=>e.scrollWidth>e.clientWidth+1).length"); check(f"{tag}: the values fit", not wide, wide)
         pg.evaluate("frames[0].postMessage({type:'multicam-set-clean',on:true},'*')"); pg.wait_for_timeout(500); shot("2-clean")
