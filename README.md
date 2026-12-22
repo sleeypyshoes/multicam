@@ -150,8 +150,17 @@ A Python backend talks to the cameras and serves a touch-friendly web page that
 Chromium shows full screen. Each camera type is a driver plugin. See
 [docs/architecture.md](docs/architecture.md).
 
+## The look
+
+The colours, fonts and logo come from the shared GorillaGear theme, in `multicam/web/gg-theme.css` and the other `gg-` files. They are copies: don't
+edit them here (a test checks). `style.css` uses the theme's names, never a typed-in colour, and keeps plain black round the pictures so
+that colours can be judged.
+
 ## Licence
 
 MIT. The DJI connection library in `multicam/vendor/camlink` is from Osmo Client
 (MIT, see its `LICENSE` and `NOTICE.md` there). Sony's Camera Remote SDK has its own licence and is **not** included; you
 download it from Sony.
+
+The Inter and Jost fonts are under the SIL Open Font Licence (`multicam/web/gg-LICENSE-*.txt`). The GorillaGear name and wordmark are not covered
+by the MIT licence: if you fork this, replace them with your own.

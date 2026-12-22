@@ -36,7 +36,7 @@ MAX_TRIES = 5           # wrong PINs from one address before it must wait
 LOCKOUT = 60            # seconds
 # Reachable before the PIN: the PIN page itself, and what "Add to Home screen" needs
 OPEN_PATHS = {"/login", "/api/login", "/manifest.webmanifest", "/favicon.ico"}
-OPEN_PREFIXES = ("/static/icon", "/static/login")
+OPEN_PREFIXES = ("/static/icon", "/static/login", "/static/gg-")
 
 
 def is_loopback(remote: str | None) -> bool:

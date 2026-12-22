@@ -513,7 +513,7 @@ function drawGuides(ctx, w, h, scale) {
 const focusBoxes = new Map();   // camId -> [{ kind, state, x, y, w, h }] as the camera draws them, 0..1
 const tapMarks = new Map();     // camId -> { x, y, at, state: "asking" | "ok" | "error" }: the last tap to focus
 const TAP_SHOWS_MS = 1500;
-const BOX_COLOURS = { focused: "#3ecf72", searching: "#ffb020", moving: "#ffb020" };
+const BOX_COLOURS = { focused: "#3ecf72", searching: "#FF9F43", moving: "#FF9F43" };
 
 function setFocusBoxes(id, boxes) {
   focusBoxes.set(id, boxes || []);
@@ -550,7 +550,7 @@ function drawFocus(ctx, id, w, h, scale) {
   const [u, v] = toScreen(rot, tap.x, tap.y);
   ring.arc(u * w, v * h, r, 0, Math.PI * 2);
   ctx.strokeStyle = "rgba(0,0,0,.6)"; ctx.lineWidth = 5 * scale; ctx.stroke(ring);
-  ctx.strokeStyle = tap.state === "error" ? "#ff5a50" : "#f2b84b"; ctx.lineWidth = 2.5 * scale; ctx.stroke(ring);
+  ctx.strokeStyle = tap.state === "error" ? "#ff5a50" : "#FFD93D"; ctx.lineWidth = 2.5 * scale; ctx.stroke(ring);
 }
 
 const sampler = document.createElement("canvas");

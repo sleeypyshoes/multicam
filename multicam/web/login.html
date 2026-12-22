@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#0f1113">
+<meta name="theme-color" content="#150A26">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -11,30 +11,30 @@
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="apple-touch-icon" href="/static/icon-apple.png">
 <link rel="icon" href="/static/icon-192.png">
+<link rel="stylesheet" href="/static/gg-theme.css">
 <title>Multicam: enter PIN</title>
 <style>
   :root { color-scheme: dark; }
   * { box-sizing: border-box; }
-  body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #0f1113; color: #eef0f2;
-    font: 16px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: var(--gg-bg); color: var(--gg-text);
+    font: 16px/1.4 var(--gg-font);
     padding: env(safe-area-inset-top) 20px env(safe-area-inset-bottom); }
   form { width: min(360px, 100%); display: flex; flex-direction: column; gap: 16px; text-align: center; }
-  img { width: 72px; height: 72px; margin: 0 auto; border-radius: 18px; }
-  h1 { font-size: 22px; margin: 0; }
-  p { margin: 0; color: #9aa1a8; }
+  h1 { font-size: 56px; margin: 0 auto 8px; }
+  p { margin: 0; color: var(--gg-muted); }
   input { font-size: 34px; letter-spacing: .4em; text-align: center; padding: 14px; border-radius: 14px;
-    border: 2px solid #2a2f34; background: #171a1d; color: inherit; width: 100%; }
-  input:focus { outline: none; border-color: #f2b84b; }
-  button { min-height: 56px; border: 0; border-radius: 14px; background: #f2b84b; color: #1a1a1a;
+    border: 2px solid var(--gg-line); background: var(--gg-panel); color: inherit; width: 100%; }
+  input:focus { outline: none; border-color: var(--gg-focus); }
+  button { min-height: 56px; border: 0; border-radius: 14px; background: var(--gg-accent); color: var(--gg-on-accent);
+    font-family: inherit;
     font-size: 18px; font-weight: 700; }
   button:disabled { opacity: .5; }
-  .err { color: #ff6b5e; min-height: 1.4em; }
+  .err { color: var(--gg-error-text); min-height: 1.4em; }
 </style>
 </head>
 <body>
 <form id="f">
-  <img src="/static/icon-192.png" alt="">
-  <h1>Multicam viewer</h1>
+  <h1 class="gg-lockup centre"><b>Multicam</b><span>by <i class="gg-wordmark" role="img" aria-label="GorillaGear"></i></span></h1>
   <p>Enter the PIN shown on the computer, under Cameras &gt; Phones and tablets.</p>
   <input id="pin" inputmode="numeric" pattern="[0-9]*" autocomplete="one-time-code" maxlength="8" required autofocus>
   <button id="go">Open</button>

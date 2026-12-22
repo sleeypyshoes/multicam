@@ -115,7 +115,7 @@ def main():
                 wait_mode(0, "Manual")
                 page.wait_for_timeout(200)
                 mf = tile.locator(".chip.focus_mode")
-                check(f"{name}: MF is amber under the picture", mf.inner_text().startswith("MF") and mf.evaluate("(e) => getComputedStyle(e).backgroundColor") == "rgb(255, 176, 32)")
+                check(f"{name}: MF is amber under the picture", mf.inner_text().startswith("MF") and mf.evaluate("(e) => getComputedStyle(e).backgroundColor") == "rgb(255, 159, 67)")
                 check(f"{name}: and its buttons keep their places", page.evaluate(places, ids[0]) == was, (was, page.evaluate(places, ids[0])))
                 shot("strip")
                 if not tile.locator(".chip.af.back").is_visible():
