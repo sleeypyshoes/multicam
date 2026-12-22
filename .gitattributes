@@ -1,2 +1,4 @@
 *.bat text eol=crlf
 *.sh text eol=lf
+scripts/install-linux.py text eol=lf
+scripts/requirements-linux.txt text eol=lf
