@@ -1,17 +1,26 @@
 /* Touch-first, dark UI for a ~7" bright monitor or a desktop window. Big hit targets (>= 48px). */
 :root {
-  --strip: #000; --bg: #08090a;
-  --panel: #111315;
-  --raised: #1b1e21;
-  --raised-2: #25292d;
-  --line: #2c3035;
-  --text: #f5f6f7;
-  --muted: #a7adb5;
-  --accent: #f2b84b;          /* chosen values: reads well next to a picture and isn't REC or an error */
-  --on-accent: #1a1204;
-  --rec: #e0322a;
-  --ok: #3ecf72;
-  --warn: #ffb020;
+  /* The colours come from the shared theme (gg-theme.css). Use these names, never a typed-in colour. */
+  --bg: var(--gg-bg);
+  --panel: var(--gg-panel);
+  --raised: var(--gg-raised);
+  --raised-2: var(--gg-raised-2);
+  --line: var(--gg-line);
+  --text: var(--gg-text);
+  --muted: var(--gg-muted);
+  --accent: var(--gg-accent);          /* filled buttons and chosen values */
+  --accent-hover: var(--gg-accent-hover);
+  --accent-text: var(--gg-accent-text); /* chosen words, thin lines and rings */
+  --on-accent: var(--gg-on-accent);
+  --focus-ring: var(--gg-focus);
+  --rec: var(--gg-rec);
+  --ok: var(--gg-ok);
+  --warn: var(--gg-warn);              /* only for warnings, never for something chosen */
+  --warn-hover: var(--gg-warn-hover);
+  --on-warn: var(--gg-on-warn);
+  --error-text: var(--gg-error-text);
+  --picture: var(--gg-picture);        /* round the pictures: neutral, so colours can be judged */
+  --strip: var(--picture);             /* the strip under a picture, and the focus bar over it */
   --radius: 12px;
   /* The top bar: its buttons grow with the window */
   --bar-btn: clamp(50px, 3vw, 60px);
@@ -19,7 +28,7 @@
   --top: calc(var(--bar-btn) + 12px);
   --ease: cubic-bezier(.2, .8, .2, 1);
   color-scheme: dark;
-  font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, Roboto, "DejaVu Sans", sans-serif;
+  font-family: var(--gg-font);
 }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); overflow: hidden;
@@ -28,7 +37,7 @@ button, input, select { font: inherit; color: inherit; }
 /* On the prompter's glass, read from metres away: as big as its own Prompter / Multicam pill, which is 3.6vw high.
    Everywhere else (a window, a phone, the prompter's remote) the sizes above. See VIEW in app.js. */
 :root.glass { --bar-btn: clamp(50px, 3.6vw, 110px); --bar-font: clamp(16px, 1.7vw, 52px); }
-:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .hidden { display: none !important; }
 .icon { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round;
   stroke-linejoin: round; flex-shrink: 0; pointer-events: none; }
@@ -38,7 +47,7 @@ button, input, select { font: inherit; color: inherit; }
   font-size: 16px; font-weight: 600; display: inline-flex; align-items: center; justify-content: center; gap: 10px;
   cursor: pointer; white-space: nowrap; transition: background-color .15s, color .15s, opacity .2s; }
 .btn:hover { background: var(--raised-2); }
-.btn:active { background: #30353a; }
+.btn:active { background: var(--line); }
 .btn:disabled { opacity: .4; pointer-events: none; }
 .btn.quiet { background: transparent; padding: 0 14px; }
 .btn.quiet:hover { background: var(--raised); }
@@ -55,13 +64,13 @@ button, input, select { font: inherit; color: inherit; }
 .topbar { height: var(--top); display: flex; align-items: center; justify-content: space-between; gap: 8px;
   padding: 0 8px 0 18px; }
 .brand { display: flex; align-items: baseline; gap: 14px; flex: 1 1 0; min-width: 0; overflow: hidden; white-space: nowrap; }
-.brand-name { font-weight: 700; font-size: max(19px, var(--bar-font)); flex: none; }
-.app-version { color: var(--muted); font-weight: 500; font-size: 13px; margin-left: 4px; }
+.brand-name { font-family: var(--gg-font-title); font-style: italic; font-weight: 800; font-size: max(19px, var(--bar-font)); flex: none; }
+.app-version { font-family: var(--gg-font); font-style: normal; color: var(--muted); font-weight: 500; font-size: 13px; margin-left: 4px; }
 .box-version { display: block; color: var(--muted); font-size: 13px; }
 .box-version.warn { color: var(--warn); font-weight: 600; }
 .update-btn { min-height: 32px; padding: 0 12px; margin-left: 8px; font-size: 13px; font-weight: 600;
-  background: var(--accent); color: #1a1a1a; vertical-align: middle; }
-.update-btn:hover { background: #ffcc66; }
+  background: var(--accent); color: var(--on-accent); vertical-align: middle; }
+.update-btn:hover { background: var(--accent-hover); }
 .box-update { min-height: 36px; padding: 0 12px; font-size: 13px; margin-top: 4px; }
 .summary { flex: 1 1 0; min-width: 0; color: var(--muted); font-size: max(15px, calc(var(--bar-font) * .85)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .top-actions { display: flex; gap: 4px; flex: none; }
@@ -89,11 +98,11 @@ button, input, select { font: inherit; color: inherit; }
    all / Stop all is one fixed size, with a timer in fixed-width digits. */
 .rec-time { font-variant-numeric: tabular-nums; font-weight: 500; }
 .rec-time:empty { display: none; }
-.mark-btn { background: var(--warn); color: #000; font-weight: 700; flex: none; }
+.mark-btn { background: var(--warn); color: var(--on-warn); font-weight: 700; flex: none; }
 .mark-btn.off { visibility: hidden; }
 /* Inside the PiPrompter its own bar already says Multicam */
 .in-frame .brand-word, .in-frame .app-version { display: none; }
-.mark-btn:hover { background: #ffc54d; }
+.mark-btn:hover { background: var(--warn-hover); }
 
 /* ---------- grid ---------- */
 .grid { position: absolute; top: var(--top); left: 0; right: 0; bottom: 0; display: grid; gap: 6px;
@@ -118,7 +127,7 @@ button, input, select { font: inherit; color: inherit; }
 canvas { display: block; }
 .pic > canvas, .focus-view > canvas:first-child { transition: opacity .25s; }
 /* The last picture stays up after a dropout, but must never pass for a live one. */
-.frozen { position: absolute; left: 0; right: 0; bottom: 0; background: var(--warn); color: #000; font-weight: 700;
+.frozen { position: absolute; left: 0; right: 0; bottom: 0; background: var(--warn); color: var(--on-warn); font-weight: 700;
   font-size: 18px; text-align: center; padding: 8px; z-index: 2; }
 .is-frozen { box-shadow: inset 0 0 0 4px var(--warn); }
 .is-frozen > canvas:first-child { opacity: .5; }
@@ -134,7 +143,7 @@ canvas { display: block; }
   font-weight: 600; white-space: pre; background: rgba(0, 0, 0, .72); color: #d5d9dd; pointer-events: none;
   font-variant-numeric: tabular-nums; transition: opacity .15s; }
 .fps-badge .num { display: inline-block; width: 4.4ch; text-align: right; }
-.fps-badge.low { background: var(--warn); color: #000; }
+.fps-badge.low { background: var(--warn); color: var(--on-warn); }
 .fps-badge.bad { background: var(--rec); color: #fff; }
 .fps-badge.away, .is-frozen .fps-badge { opacity: 0; }
 .glass .tile .fps-badge { font-size: clamp(13px, 1.9cqw, 18px); }
@@ -144,9 +153,9 @@ canvas { display: block; }
 .status.err { background: var(--rec); }
 .badge.rec { background: var(--rec); }
 .badge.rec .dot { background: #fff; width: 10px; height: 10px; }
-.badge.batt.low { background: var(--warn); color: #000; }
+.badge.batt.low { background: var(--warn); color: var(--on-warn); }
 .badge.card .icon { width: 1em; height: 1em; }
-.badge.card.low { background: var(--warn); color: #000; }
+.badge.card.low { background: var(--warn); color: var(--on-warn); }
 .badge.card.critical, .badge.power { background: var(--rec); color: #fff; }
 .top-right { flex-wrap: wrap; justify-content: flex-end; max-width: 64%; }
 /* Small tiles (2x2 on a phone): smaller badges so name, REC, card and battery still fit. */
@@ -158,7 +167,7 @@ canvas { display: block; }
 }
 .meta-line { display: block; color: var(--muted); font-size: 13px; }
 .meta-line.warn { color: var(--warn); font-weight: 600; }
-.meta-line.bad { color: #ff6b63; font-weight: 600; }
+.meta-line.bad { color: var(--error-text); font-weight: 600; }
 /* Readouts sit on solid black under the picture, so a bright scene can't wash them out. Each value is a
    button that opens the quick picker; quick controls (focus, AF, REC, ⋯) sit at the right end. */
 .bottom { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; background: var(--strip); padding: 4px 8px 6px;
@@ -174,9 +183,9 @@ canvas { display: block; }
   transition: background-color .15s, color .15s; }
 .bottom .q:not(.chip) .v { border-bottom: 2px dotted rgba(255, 255, 255, .28); }
 .bottom .q:hover { background: var(--raised); }
-.bottom .q.open { background: var(--raised-2); box-shadow: inset 0 0 0 2px var(--accent); }
+.bottom .q.open { background: var(--raised-2); box-shadow: inset 0 0 0 2px var(--accent-text); }
 .bottom .q.pending .v, .bottom .chip.pending { opacity: .45; }
-.bottom .q.confirmed .v { color: var(--accent); }
+.bottom .q.confirmed .v { color: var(--accent-text); }
 .bottom .q[aria-disabled] { cursor: default; color: var(--muted); }
 .bottom .q[aria-disabled] .v { border-bottom-color: transparent; }
 .bottom .q[aria-disabled]:hover { background: transparent; }
@@ -217,7 +226,7 @@ canvas { display: block; }
 .chip .icon { width: 1.3em; height: 1.3em; }
 .chip.hold, .chip.rotate { padding: 0 8px; }
 .chip.hold.on { background: var(--accent); color: var(--on-accent); }
-.bottom .q .icon { width: .7em; height: .7em; margin-right: 4px; color: var(--accent); }
+.bottom .q .icon { width: .7em; height: .7em; margin-right: 4px; color: var(--accent-text); }
 .bottom .q + .q .icon { display: none; }   /* one padlock for the row */
 
 /* Cameras that are off: one slim row under the pictures */
@@ -278,19 +287,19 @@ canvas { display: block; }
 .fw-text b { display: block; font-size: 19px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .focus-wheel.manual .fw-text b { color: var(--warn); }
 .fw-about { color: var(--muted); font-size: 14px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.focus-wheel.error .fw-about { color: #ff8a83; }
-.btn.fw-back { background: var(--warn); color: var(--on-accent); padding: 0 14px; }
-.btn.fw-back:hover { background: #ffc04d; }
+.focus-wheel.error .fw-about { color: var(--error-text); }
+.btn.fw-back { background: var(--warn); color: var(--on-warn); padding: 0 14px; }
+.btn.fw-back:hover { background: var(--warn-hover); }
 .btn.fw-back:disabled { visibility: hidden; }
 .fw-track { position: relative; height: 64px; border-radius: 10px; background: #000; overflow: hidden; cursor: grab;
   touch-action: pan-y; user-select: none; -webkit-user-select: none; box-shadow: inset 0 0 0 1px var(--line); }
-.moving .fw-track { cursor: grabbing; box-shadow: inset 0 0 0 2px var(--accent); }
+.moving .fw-track { cursor: grabbing; box-shadow: inset 0 0 0 2px var(--accent-text); }
 .fw-tape { position: absolute; left: 50%; top: 0; width: 2401px; height: 100%; transition: transform .15s linear;
   background: repeating-linear-gradient(90deg, #7b828a 0 1px, transparent 1px 24px) 0 100% / 100% 14px no-repeat,
     repeating-linear-gradient(90deg, #d5d9dd 0 2px, transparent 2px 120px) 0 100% / 100% 24px no-repeat; }
 .moving .fw-tape { transition: none; }
 .fw-tape span { position: absolute; top: 8px; transform: translateX(-50%); font-size: 15px; font-weight: 600; white-space: nowrap; }
-.fw-needle { position: absolute; left: calc(50% - 1.5px); bottom: 0; width: 3px; height: 32px; background: var(--accent); border-radius: 2px; }
+.fw-needle { position: absolute; left: calc(50% - 1.5px); bottom: 0; width: 3px; height: 32px; background: var(--accent-text); border-radius: 2px; }
 .fw-knob, .drive .fw-tape { display: none; }
 .drive .fw-knob { display: block; position: absolute; top: 8px; width: 76px; height: 48px; margin-left: -38px; border-radius: 10px;
   background: var(--raised-2); box-shadow: inset 0 0 0 2px var(--muted); transition: left .18s var(--ease); z-index: 1; }
@@ -312,7 +321,7 @@ canvas { display: block; }
 .fb-modes button:first-child { border-radius: 10px 0 0 10px; }
 .fb-modes button:last-child { border-radius: 0 10px 10px 0; }
 #fbAuto[aria-pressed=true], #fbZoom[aria-pressed=true] { background: var(--accent); color: var(--on-accent); }
-#fbManual[aria-pressed=true] { background: var(--warn); color: var(--on-accent); }
+#fbManual[aria-pressed=true] { background: var(--warn); color: var(--on-warn); }
 #fbValue { flex: none; width: 4em; text-align: center; font-size: 18px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 #fbValue.mf { color: var(--warn); }
 #fbWheel { flex: 1; min-width: 0; align-self: stretch; }
@@ -331,7 +340,7 @@ canvas { display: block; }
 @media (max-width: 420px) { .focus-bar { gap: 6px; padding: 4px; } .fb-modes button { min-width: 3em; padding: 0 6px; } .fb-end { gap: 4px; } }
 .punched .pic, .punched .card-pic { overflow: hidden; }
 .punched canvas { transform: scale(2); }
-.chip.focus_mode.mf { background: var(--warn); color: var(--on-accent); }
+.chip.focus_mode.mf { background: var(--warn); color: var(--on-warn); }
 .chip.focus_mode.mf .area { color: inherit; font-variant-numeric: tabular-nums; }
 .chip.af.back { box-shadow: inset 0 0 0 2px var(--warn); color: var(--warn); }
 @container (min-width: 761px) { .chip.focus_mode { min-width: 8.2em; } }   /* the same in MF, so the values beside it stay put */
@@ -388,7 +397,7 @@ canvas.can-focus { cursor: crosshair; }
 .focus-reset:hover { background: #000; }
 .is-frozen .focus-reset { bottom: 54px; }
 .tile .focus-reset { bottom: 8px; min-height: 40px; padding: 0 14px; font-size: 15px; }
-.settings h4 { grid-column: 1 / -1; margin: 14px 2px 0; font-size: 17px; font-weight: 700; color: var(--accent); }
+.settings h4 { grid-column: 1 / -1; margin: 14px 2px 0; font-size: 17px; font-weight: 700; color: var(--accent-text); }
 .settings h4:first-child { margin-top: 0; }
 .panel-head { display: flex; align-items: center; gap: 6px; }
 .panel-title { min-width: 0; line-height: 1.3; }
@@ -420,7 +429,7 @@ canvas.can-focus { cursor: crosshair; }
 .tabs button { flex: 1 0 auto; padding: 0 14px; }
 .setting.wide:hover { background: var(--raised); }
 .setting .hint { color: var(--muted); font-size: 13px; font-style: normal; line-height: 1.3; }
-.setting.toggle.on span { color: var(--accent); }
+.setting.toggle.on span { color: var(--accent-text); }
 .setting.range input[type=range] { width: 100%; margin: 8px 0 4px; accent-color: var(--accent); min-height: 32px; }
 .range-entry { display: flex; align-items: center; gap: 6px; margin-top: 4px; }
 .range-entry input[type=number] { width: 7em; min-height: 40px; padding: 4px 8px; font: inherit; font-size: 1.15em;
@@ -430,7 +439,7 @@ canvas.can-focus { cursor: crosshair; }
 .range-entry .range-limits { margin-left: auto; opacity: .6; font-size: .85em; }
 .action-row { display: grid; grid-template-columns: repeat(var(--n, 3), 1fr); gap: 6px; margin-top: 8px; }
 .action-row .btn { flex: 1 0 auto; min-height: 48px; padding: 0 12px; background: var(--raised-2); font-size: 16px; }
-.action-row .btn:hover { background: #30353a; }
+.action-row .btn:hover { background: var(--line); }
 .tool-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(170px, 46%), 1fr)); gap: 8px; }
 .tool-grid .btn { padding: 0 6px; min-height: 56px; }
 /* In place of the sections and settings, so the picture stays in sight while values are tried */
@@ -476,7 +485,7 @@ canvas.can-focus { cursor: crosshair; }
 .choices .btn { max-width: 100%; }
 .copy-result { background: var(--raised); border-radius: var(--radius); padding: 12px 16px; font-size: 17px; line-height: 1.5; }
 .copy-result .closest { color: var(--warn); }
-.copy-result .skipped { color: #ff9a92; }
+.copy-result .skipped { color: var(--error-text); }
 
 .manager-body { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; padding: 10px 22px 22px; overflow-y: auto; flex: 1; min-height: 0;
   scrollbar-width: thin;
@@ -669,14 +678,14 @@ html:-webkit-full-screen { background: var(--bg); }
 .cut-count.hidden { display: none; }
 
 .switch-pane { display: flex; flex-direction: column; gap: 10px; min-height: 0; min-width: 0; overflow-y: auto;
-  background: var(--panel, #16191c); border-radius: var(--radius); padding: 10px; }
+  background: var(--panel); border-radius: var(--radius); padding: 10px; }
 .pane-head { display: flex; align-items: center; gap: 8px; }
 .pane-head .pane-title { font-weight: 700; font-size: 17px; }
 .pane-hint { color: var(--muted); font-size: 14px; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden;
   text-overflow: ellipsis; }
 .pane-head .btn { min-height: 42px; flex: none; }
-.cut-pending { min-height: 44px; background: var(--warn); color: #000; font-weight: 700; white-space: nowrap; width: 100%; }
-.cut-pending:hover { background: #ffc54d; }
+.cut-pending { min-height: 44px; background: var(--warn); color: var(--on-warn); font-weight: 700; white-space: nowrap; width: 100%; }
+.cut-pending:hover { background: var(--warn-hover); }
 .cut-pending.hidden { display: none; }
 .switch-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .switch-card { position: relative; display: flex; flex-direction: column; gap: 0; padding: 0; border: 0; color: inherit;
@@ -704,13 +713,13 @@ html:-webkit-full-screen { background: var(--bg); }
   font-size: 16px; letter-spacing: .04em; font-variant-numeric: tabular-nums; }
 .card-state:empty { display: none; }
 .switch-card.live .card-state { background: var(--rec); color: #fff; }
-.switch-card.next .card-state { background: var(--warn); color: #000; }
+.switch-card.next .card-state { background: var(--warn); color: var(--on-warn); }
 .card-label { display: flex; align-items: baseline; gap: 8px; padding: 8px 12px 10px; min-width: 0; }
 .card-label b { font-size: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .card-sub { color: var(--muted); font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* The camera the controller is on: A cuts to it */
 .switch-card.pad-on::before { content: "A cut · Y settings"; white-space: nowrap; position: absolute; left: 50%; top: 38%; transform: translate(-50%, -50%);
-  z-index: 2; background: rgba(245, 185, 66, .95); color: #000; font-weight: 800; font-size: 16px; padding: 6px 12px;
+  z-index: 2; background: var(--warn); color: var(--on-warn); font-weight: 800; font-size: 16px; padding: 6px 12px;
   border-radius: 8px; pointer-events: none; }
 .switch-card.live.pad-on::before { content: "Live · Y settings"; }
 .switch-card.offline .card-pic { opacity: .55; }
@@ -718,7 +727,7 @@ html:-webkit-full-screen { background: var(--bg); }
 .pane-section > small { color: var(--muted); font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; }
 .count-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .count-row .btn { min-height: 40px; padding: 0 12px; }
-.count-row .btn.on { background: var(--accent); color: #1a1a1a; }
+.count-row .btn.on { background: var(--accent); color: var(--on-accent); }
 .count-row input { width: 5.2em; min-height: 40px; font: inherit; font-size: 16px; padding: 0 8px; border-radius: 10px;
   border: 1px solid var(--line); background: var(--raised); color: inherit; }
 .recent-cuts { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; font-size: 15px; }
@@ -761,3 +770,8 @@ html:-webkit-full-screen { background: var(--bg); }
 .take-events li { display: flex; gap: 12px; font-size: 15px; }
 .take-events .t { color: var(--muted); font-variant-numeric: tabular-nums; min-width: 64px; }
 .take-events .k.mark { color: var(--warn); font-weight: 700; }
+
+/* ---------- who makes it: at the end of the Cameras sheet, never on the working screen ---------- */
+.about { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; padding: 18px 4px 4px; color: var(--muted); }
+.about .gg-lockup { font-size: 30px; }
+.about small { font-size: 14px; }

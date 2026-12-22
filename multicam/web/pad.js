@@ -44,7 +44,7 @@
   const lastLayer = new Map();  // layer -> where the highlight was in it
 
   const style = document.createElement("style");
-  style.textContent = ".pad-on { outline: 3px solid #f5b942 !important; outline-offset: 2px; border-radius: 6px; }";
+  style.textContent = ".pad-on { outline: 3px solid var(--focus-ring, #FFD93D) !important; outline-offset: 2px; border-radius: 6px; }";
   document.head.append(style);
 
   const shown = (el) => !!el && !el.classList.contains("hidden") && !el.closest(".hidden, [hidden]");
