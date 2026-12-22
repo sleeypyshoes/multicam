@@ -21,6 +21,8 @@ def check(name, ok, detail=""):
 
 NOW = "document.documentElement.dataset.ggTheme"
 COLOUR = "(s) => getComputedStyle(document.querySelector(s)).color"
+BOTH = "(s) => { const c = getComputedStyle(document.querySelector(s)); return [c.backgroundColor, c.color]; }"
+WHITE = "rgb(255, 255, 255)"
 
 
 def main():
@@ -38,7 +40,26 @@ def main():
         page.click('[data-key="theme-light"]')
         check("a tap changes it at once", page.evaluate(NOW) == "light")
         check("and marks the choice", page.locator("#themeBox .on").all_inner_texts() == ["Light"])
+        page.wait_for_timeout(300)   # the buttons fade between colours
+        purple = page.evaluate(BOTH, "#themeBox .on")
+        check("light: the chosen theme is white on purple", purple == ["rgb(91, 53, 201)", WHITE], purple)
+        page.hover(".cam-row .toggle.on")
+        page.wait_for_timeout(300)
+        check("light: a camera's On stays so under the pointer", page.evaluate(BOTH, ".cam-row .toggle.on") == purple,
+              page.evaluate(BOTH, ".cam-row .toggle.on"))
         page.click("#managerClose")
+        page.click("#liveBtn")
+        page.wait_for_timeout(300)
+        check("light: Live stays white on red under the pointer", page.evaluate(BOTH, "#liveBtn") == ["rgb(198, 40, 40)", WHITE],
+              page.evaluate(BOTH, "#liveBtn"))
+        page.click("#liveBtn")
+        page.click("#recAllBtn")
+        page.wait_for_selector("#recAllBtn.recording")
+        page.wait_for_timeout(300)
+        check("light: Stop all is white on red", page.evaluate(BOTH, "#recAllBtn") == ["rgb(198, 40, 40)", WHITE],
+              page.evaluate(BOTH, "#recAllBtn"))
+        page.click("#recAllBtn")
+        page.wait_for_selector("#recAllBtn:not(.recording)")
         check("light: words on the black under a picture stay light", page.evaluate(COLOUR, ".tile .bottom") == "rgb(243, 241, 255)",
               page.evaluate(COLOUR, ".tile .bottom"))
         check("light: words in the top bar are dark", page.evaluate(COLOUR, ".topbar") == "rgb(22, 22, 22)", page.evaluate(COLOUR, ".topbar"))
