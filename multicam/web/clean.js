@@ -59,8 +59,11 @@ function keepControls() {
     if (state.quick || focusBar.on || state.recArm || state.focusId) keepControls(); else hideControls();
   }, CLEAN_SHOWS_MS);
 }
-// ---- a phone held upright: the same places with controls on or off
-const phoneLook = () => innerWidth < 620 && innerHeight > innerWidth && !liveOn();
+// ---- where there is little room (a phone either way up, the PiPrompter's remote, its small screen): the controls lie
+// over the pictures, which have the same size and place with controls on or off
+const onGlass = () => document.documentElement.classList.contains("glass");
+const phoneLook = () => !liveOn() && ((innerWidth < 620 && innerHeight > innerWidth) || innerHeight < 500
+  || (IN_FRAME && (VIEW === "remote" || innerHeight <= 620)));
 const everSeen = new Set();   // cameras that have had a picture since the page opened: these keep their place when they drop out
 function notSeen() {
   for (const c of state.cameras) if (c.state.connected || c.state.has_frame) everSeen.add(c.id);
@@ -121,7 +124,7 @@ function placePictures(shape, W, H) {
 function fitGrid(grid, shown, shape) {
   const fit = shown.length > 0 && fitted(shape), offs = grid.querySelectorAll(".off-tile").length ? grid.querySelector(".off-row").offsetHeight : 0;
   document.documentElement.classList.toggle("phone", phoneLook());
-  $(".topbar").classList.toggle("gg-on-picture", phoneLook() && document.documentElement.classList.contains("host-clean"));
+  $(".topbar").classList.toggle("gg-on-picture", phoneLook() && IN_FRAME);
   grid.classList.toggle("fitted", fit);
   const tiles = [...grid.querySelectorAll(".tile")];
   const cells = fit ? placePictures(shape, grid.clientWidth, grid.clientHeight - offs) : [];

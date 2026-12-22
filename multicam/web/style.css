@@ -849,7 +849,8 @@ html:not(.clean) .badge.held { display: none; }   /* the strip shows it */
 .grid.fitted > .off-row { position: absolute; left: 0; right: 0; bottom: 0; }
 .phone .tile.upright > .pic, .clean .tile.upright > .pic { background: var(--gg-picture); }
 .clean .tile.empty.add ~ .tile.empty, .clean .tile ~ .tile.empty.add { visibility: hidden; }
-.phone .tile > .bottom { position: absolute; inset: 0; z-index: 2; padding: 0; background: none; display: block; pointer-events: none; font-size: 16px; }
+.phone .tile > .bottom { position: absolute; inset: 0; z-index: 2; padding: 0; background: none; display: block; pointer-events: none; }
+.phone:not(.glass) .tile > .bottom { font-size: 16px; }
 .phone .tile > .bottom .readouts, .phone .tile > .bottom .quick-actions { position: absolute; margin: 0; pointer-events: auto;
   background: color-mix(in srgb, var(--gg-picture) 72%, transparent); }
 .phone .tile > .bottom .readouts { left: 0; right: 0; bottom: 0; flex-wrap: nowrap; justify-content: space-around; padding: 0 4px; }
@@ -863,31 +864,44 @@ html:not(.clean) .badge.held { display: none; }   /* the strip shows it */
 .phone .bottom .chip.rec-btn.on { background: var(--rec); }
 .phone .bottom .q.exposure_comp { display: inline-flex; }
 .phone .tile .top-left { top: 4px; left: 4px; max-width: 42%; }
-.phone .tile .top-right { top: 34px; left: 4px; right: auto !important; justify-content: flex-start; max-width: 42%; }
-.phone .tile .badge { font-size: 13px; padding: 4px 7px; border-radius: 6px; }
+.phone .tile .top-right { top: calc(var(--name) + 4px); left: 4px; right: auto !important; justify-content: flex-start; max-width: 42%; }
+.phone:not(.glass) .tile .badge { font-size: 13px; padding: 4px 7px; border-radius: 6px; }
 .phone:not(.clean) .tile .badge.fine, .phone .tile .fps-badge { display: none; }
 .phone:not(.clean) .tile .frozen, .phone .tile.ctl .frozen { top: auto; bottom: 46px; font-size: 14px; padding: 4px; }
 @container (max-width: 330px) {   /* upright pictures side by side: the most used only, the rest under the three dots */
   .phone .tile .top-left, .phone .tile .top-right { max-width: calc(100% - 8px); }
   .phone .bottom .chip.focus_mode, .phone .bottom .q.exposure_comp, .phone .bottom .q.white_balance { display: none; }
   .phone .tile > .bottom .quick-actions { left: 0; justify-content: space-around; border-radius: 0; }
-  .phone:not(.clean) .tile .top-left, .phone .tile.ctl .top-left { top: 48px; }
-  .phone:not(.clean) .tile .top-right, .phone .tile.ctl .top-right { top: 78px; }
+  .phone:not(.clean) .tile .top-left, .phone .tile.ctl .top-left { top: calc(var(--act) + 4px); }
+  .phone:not(.clean) .tile .top-right, .phone .tile.ctl .top-right { top: calc(var(--act) + var(--name) + 4px); }
 }
+.phone.in-frame.clean:not(.host-clean) .tile.corner.ctl > .bottom .quick-actions { right: 58px; }   /* beside the eye button */
 @container (max-width: 180px) { .phone .bottom .chip.rotate { display: none; } }
 @container (max-width: 130px) { .phone .bottom .chip.hold, .phone .bottom .q.aperture, .phone .bottom .q.shutter { display: none; } }
-/* The top row in the PiPrompter's remote on a phone, only there with the controls: it lies over the pictures, so they never
-   move, and what is along the top edge of those pictures goes under it */
-.phone.host-clean .grid { top: 0; }
-.phone.host-clean .topbar { position: absolute; top: 0; left: 0; right: 0; z-index: 3; height: 48px; color: var(--text);
+/* Low, wide pictures (a phone on its side): the badges beside the name, not under it */
+@media (min-aspect-ratio: 1/1) {
+  @container (max-width: 330px) {
+    .phone .tile .top-left { max-width: 52%; }
+    .phone .tile .top-right { left: auto; right: 4px !important; max-width: 44%; }
+    .phone.clean .tile:not(.ctl) .top-right { top: 4px; }
+    .phone:not(.clean) .tile .top-right, .phone .tile.ctl .top-right { top: calc(var(--act) + 4px); }
+  }
+}
+/* Inside the PiPrompter the top row is only there with the controls: it lies over the pictures, so they never move, and what
+   is along the top edge of those pictures goes under it */
+.phone { --over: 48px; --act: 44px; --name: 30px; }
+.phone.glass { --over: var(--top); --act: 56px; --name: 38px; }
+.phone.in-frame .grid { top: 0; }
+.phone.in-frame .topbar { position: absolute; top: 0; left: 0; right: 0; z-index: 3; height: var(--over); color: var(--text);
   background: color-mix(in srgb, var(--gg-picture) 78%, transparent); }
-.phone.host-clean .topbar .btn { min-height: 44px; }
-.phone.host-clean:not(.clean) .tile.at-top .top-left { top: 52px; }
-.phone.host-clean:not(.clean) .tile.at-top .top-right { top: 82px; }
-.phone.host-clean:not(.clean) .tile.at-top > .bottom .quick-actions { top: 48px; }
+.phone.in-frame:not(.glass) .topbar .btn { min-height: 44px; }
+.phone.in-frame:not(.clean) .tile.at-top .top-left { top: calc(var(--over) + 4px); }
+.phone.in-frame:not(.clean) .tile.at-top .top-right { top: calc(var(--over) + var(--name) + 4px); }
+.phone.in-frame:not(.clean) .tile.at-top > .bottom .quick-actions { top: var(--over); }
 @container (max-width: 330px) {
-  .phone.host-clean:not(.clean) .tile.at-top .top-left { top: 96px; }
-  .phone.host-clean:not(.clean) .tile.at-top .top-right { top: 126px; }
+  .phone.in-frame:not(.clean) .tile.at-top .top-left { top: calc(var(--over) + var(--act) + 4px); }
+  .phone.in-frame:not(.clean) .tile.at-top .top-right { top: calc(var(--over) + var(--act) + var(--name) + 4px); }
+  @media (min-aspect-ratio: 1/1) { .phone.in-frame:not(.clean) .tile.at-top .top-right { top: calc(var(--over) + var(--act) + 4px); } }
 }
 
 /* ---------- guides (guides.js) ---------- */

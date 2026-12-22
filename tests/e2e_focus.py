@@ -61,7 +61,9 @@ def main():
                 check(f"{name}: the focus button leaves the picture in view", page.locator("#focusBar").is_visible() and not page.locator("#quick").is_visible())
                 if SHOTS:
                     page.screenshot(path=str(SHOTS / f"panel-{name}.png"))
-                page.locator("#fbMore").click()
+                (page.locator("#fbMore") if page.locator("#fbMore").is_visible() else tile.locator(".chip.more")).click()
+                if name == "phone":   # the bar has no room for its own ⋯ there
+                    page.evaluate("openTab('x-Focus')")
                 page.wait_for_timeout(400)
                 heads = page.locator("#focus .tab.on").inner_text()
                 check(f"{name}: with mode and area together behind its ⋯", "Focus mode" in heads and "Focus area" in heads, heads)

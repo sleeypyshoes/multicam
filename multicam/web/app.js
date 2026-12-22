@@ -489,7 +489,7 @@ function showsTall(cam) {
 }
 // The cameras in the grid, how many places it has, and those a phone shows as one slim row each (never connected yet)
 function gridCams() {
-  const waiting = phoneLook() ? notSeen() : [], on = camsOn().filter((c) => !waiting.includes(c));
+  const waiting = phoneLook() && !onGlass() ? notSeen() : [], on = camsOn().filter((c) => !waiting.includes(c));
   const n = phoneLook() && state.layout === "auto" ? Math.max(1, Math.min(4, on.length)) : gridCount();
   return { waiting, on, n, shown: on.slice(0, n) };
 }
@@ -2497,4 +2497,5 @@ async function init() {
   connectWs();
 }
 
-init();
+// Once every script of the page is there: they use each other's functions, and one can come late over Wi-Fi
+document.addEventListener("DOMContentLoaded", init);

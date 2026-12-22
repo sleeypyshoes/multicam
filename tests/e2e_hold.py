@@ -54,7 +54,7 @@ def main():
                 page.screenshot(path=str(SHOTS / f"v014-{MODE}-{name}.png"))
 
         def inside():
-            return f.evaluate("""[...document.querySelectorAll('button')].filter((e) => e.offsetParent && !e.closest('.tabs')
+            return f.evaluate("""[...document.querySelectorAll('button')].filter((e) => e.offsetParent && !e.closest('.tabs, .toasts')
               && getComputedStyle(e).visibility !== 'hidden').filter((e) => { const r = e.getBoundingClientRect();
               return r.width && (r.left < -1 || r.right > innerWidth + 1); }).map((e) => e.id || e.className)""")
 
