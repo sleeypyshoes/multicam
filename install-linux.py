@@ -8,13 +8,22 @@
     python3 install-linux.py migrate multicam-viewer-v0.15.0.zip      # once, from ~/multicam-venv
 
     ~/multicam/releases/<version>/app     the release zip, unpacked
-    ~/multicam/releases/<version>/venv    its own Python packages (scripts/requirements-linux.txt)
+    ~/multicam/releases/<version>/venv    its own Python packages (requirements-pi.lock)
     ~/multicam/current                    link to the version to run
     ~/multicam/run                        what the systemd service starts
 
 Nothing here restarts anything, needs root or touches the Sony helper (~/.multicam/bridge) or the settings.
 A running version isn't touched either: a switch takes effect at the next start of the service.
-Standard library only, and no imports from the app: it is also published on its own, beside the zip.
+Standard library only, and no imports from the app: it runs from the zip's top folder or on its own.
+
+Every command can be repeated: what is already so stays so, with exit code 0. Exit codes:
+    0  done, or already so
+    1  the command itself is wrong
+    2  the zip is refused: its checksum is missing or wrong, or it isn't a proper release
+    3  the new version doesn't start on this computer (it has been removed again)
+    4  rollback: there is no version to go back to
+    5  anything else: the packages can't be fetched, no space, `use` of a version that isn't installed
+After 1 to 5, the version that runs from the next start is the same as before.
 """
 
 from __future__ import annotations
@@ -56,6 +65,26 @@ exec "$app/venv/bin/python" -P -m multicam "$@"
 class InstallError(Exception):
     """Something the user should be told."""
 
+    code = 5
+
+
+class Refused(InstallError):
+    code = 2
+
+
+class DoesNotStart(InstallError):
+    code = 3
+
+
+class NothingBefore(InstallError):
+    code = 4
+
+
+class Parser(argparse.ArgumentParser):
+    def error(self, message):   # argparse's own code for this is 2
+        self.print_usage(sys.stderr)
+        self.exit(1, f"{message}\n")
+
 
 # ----- checking the download ---------------------------------------------------------
 def sha256(path: Path) -> str:
@@ -66,22 +95,22 @@ def check_download(zip_path: Path, expected: str | None) -> str:
     """The zip's sha256, if it is the expected one (given, or in <zip>.sha256)."""
     beside = zip_path.with_name(zip_path.name + ".sha256")
     if not zip_path.is_file():
-        raise InstallError(f"There is no {zip_path}")
+        raise Refused(f"There is no {zip_path}")
     if not expected:
         if not beside.is_file():
-            raise InstallError(f"There is no {beside.name} beside the zip, so it can't be checked")
+            raise Refused(f"There is no {beside.name} beside the zip, so it can't be checked")
         expected = (beside.read_text(encoding="utf-8").split() or [""])[0]
     got = sha256(zip_path)
     if got != expected.strip().lower():
-        raise InstallError("The download is damaged or not the right file (its checksum doesn't match)")
+        raise Refused("The download is damaged or not the right file (its checksum doesn't match)")
     check_signature(zip_path)
     return got
 
 
 def check_signature(_zip_path: Path) -> None:
-    """PLACEHOLDER. A checksum only catches a broken download. Releases will be signed on the
-    maintainer's own computer, not by GitHub; the way to do it isn't decided yet."""
-    print("Signature: not checked (releases aren't signed yet)")
+    """A checksum from the same place as the zip only catches a broken download. The PiPrompter's updater does
+    better: its signed pi-release.json names this zip's SHA-256, which it passes on with --sha256."""
+    print("Checksum: right. Signature: none of multicam's own")
 
 
 def unpack(zip_path: Path, dest: Path) -> None:
@@ -93,10 +122,10 @@ def unpack(zip_path: Path, dest: Path) -> None:
             kind = (info.external_attr >> 16) & 0o170000
             if (not name.startswith(ZIP_ROOT + "/") or ".." in name.split("/") or ":" in name
                     or kind == 0o120000):   # a link could point anywhere
-                raise InstallError(f"The release has an unsafe path in it: {name}")
+                raise Refused(f"The release has an unsafe path in it: {name}")
             total += info.file_size
         if total > MAX_UNPACKED:
-            raise InstallError("The release is far bigger than expected")
+            raise Refused("The release is far bigger than expected")
         with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
             z.extractall(tmp)
             os.replace(Path(tmp) / ZIP_ROOT, dest)
@@ -107,9 +136,9 @@ def zip_version(zip_path: Path) -> str:
         with zipfile.ZipFile(zip_path) as z:
             m = VERSION_RE.search(z.read(f"{ZIP_ROOT}/multicam/__init__.py").decode("utf-8", "replace"))
     except (zipfile.BadZipFile, KeyError):
-        raise InstallError("That zip isn't a Multicam release") from None
+        raise Refused("That zip isn't a Multicam release") from None
     if not m or not SAFE_VERSION.fullmatch(m[1]):
-        raise InstallError("The release has no usable version number")
+        raise Refused("The release has no usable version number")
     return m[1]
 
 
@@ -177,12 +206,12 @@ def make_venv(folder: Path) -> None:
     # no pip settings of this computer's: piwheels, which Raspberry Pi OS adds, builds packages with other hashes
     env = {**os.environ, "PIP_CONFIG_FILE": os.devnull, "PIP_DISABLE_PIP_VERSION_CHECK": "1"}
     subprocess.run([str(venv / BIN / "python"), "-m", "pip", "install", "--quiet", "--require-hashes",
-                    "--only-binary", ":all:", "-r", str(folder / "app" / "scripts" / "requirements-linux.txt")],
-                   check=True, env=env)
+                    "--only-binary=:all:", "--no-deps", "-r", str(folder / "app" / "requirements-pi.lock")], check=True, env=env)
 
 
 def link_app(folder: Path) -> None:
-    """Let the venv's Python find the unpacked app. (No pip install: that would need a build.)"""
+    """Let the venv's Python find the unpacked app. Not with pip: building it would fetch setuptools, which
+    isn't in the lock."""
     site = subprocess.run([str(folder / "venv" / BIN / "python"), "-c",
                            "import sysconfig; print(sysconfig.get_path('purelib'))"],
                           check=True, capture_output=True, text=True).stdout.strip()
@@ -216,7 +245,7 @@ def try_out(folder: Path, version: str, wait: float = 45) -> None:
                     p.wait(10)
             if got != version:
                 log.seek(0)
-                raise InstallError(f"Version {version} doesn't start on this computer:\n{log.read()[-1500:]}")
+                raise DoesNotStart(f"Version {version} doesn't start on this computer:\n{log.read()[-1500:]}")
 
 
 def install(home: Home, zip_path: Path, expected: str | None = None) -> str:
@@ -229,8 +258,8 @@ def install(home: Home, zip_path: Path, expected: str | None = None) -> str:
     if there and (there.get("sha256") == digest or there.get("adopted")):
         print(f"{version} is already installed")
         return version
-    if version == home.active():
-        raise InstallError(f"{version} is the version in use, and this zip is a different {version}")
+    if version in (home.active(), home.previous()):
+        raise Refused(f"{version} is in use or kept to go back to, and this zip is a different {version}")
     folder = home.releases / version
     if folder.exists():   # half made, or another build of the same version
         shutil.rmtree(folder)
@@ -250,7 +279,7 @@ def install(home: Home, zip_path: Path, expected: str | None = None) -> str:
     return version
 
 
-def use(home: Home, version: str, config: Path) -> None:
+def use(home: Home, version: str, config: Path, going_back: bool = False) -> None:
     """Make ``version`` the one that runs from the next start."""
     if not home.mark(version):
         raise InstallError(f"{version} isn't installed. There is: {', '.join(home.versions()) or 'nothing'}")
@@ -260,7 +289,7 @@ def use(home: Home, version: str, config: Path) -> None:
         return
     if config.is_file():   # it can hold camera logins: only for this user
         write(home.root / f"config-before-{version}.json", config.read_text(encoding="utf-8"), 0o600)
-    if old and home.mark(old):
+    if old and home.mark(old) and not going_back:
         write(home.state_file, json.dumps({"previous": old}))
     point(home.current, home.releases / version)
     prune(home)
@@ -268,10 +297,11 @@ def use(home: Home, version: str, config: Path) -> None:
 
 
 def rollback(home: Home, config: Path) -> None:
+    """Back to the version before the last ``use``. Again, it stays there: it doesn't swap the two."""
     old = home.previous()
     if not old:
-        raise InstallError("There is no previous version to go back to")
-    use(home, old, config)
+        raise NothingBefore("There is no previous version to go back to")
+    use(home, old, config, going_back=True)
 
 
 def prune(home: Home) -> None:
@@ -332,7 +362,7 @@ sudo systemctl restart multicam
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap = Parser(description=__doc__.splitlines()[0])
     ap.add_argument("--root", type=Path, default=Path("~/multicam"))
     ap.add_argument("--config", type=Path, default=Path("~/.config/multicam/config.json"),
                     help="the settings, copied before a switch")
@@ -361,9 +391,12 @@ def main(argv: list[str] | None = None) -> int:
         else:
             for v in home.versions():
                 print(v, *(["(current)"] if v == home.active() else ["(previous)"] if v == home.previous() else []))
-    except (InstallError, subprocess.CalledProcessError) as exc:
+    except InstallError as exc:
         print(exc, file=sys.stderr)
-        return 1
+        return exc.code
+    except (OSError, subprocess.SubprocessError, zipfile.BadZipFile) as exc:
+        print(exc, file=sys.stderr)
+        return 2 if isinstance(exc, zipfile.BadZipFile) else InstallError.code
     return 0
 
 

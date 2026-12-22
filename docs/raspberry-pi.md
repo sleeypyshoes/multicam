@@ -16,7 +16,7 @@ Settings are saved in `~/.config/multicam/config.json`.
 
 ### Updates in folders of their own
 
-`scripts/install-linux.py` installs each release in `~/multicam/releases/<version>` and keeps the one before, so going back is one command. See
+`install-linux.py` installs each release in `~/multicam/releases/<version>` and keeps the one before, so going back is one command. See
 "Updating multicam on a Pi" in [prompter.md](prompter.md). It needs Python 3.11 or later.
 
 A Pi where multicam was installed with pip in `~/multicam-venv` moves over once, with a release newer than the one it runs:

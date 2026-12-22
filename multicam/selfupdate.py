@@ -45,7 +45,7 @@ SWAP_RECORD = "swap.json"
 # Never packed into a zip made from an installed copy, never swapped
 SKIP_NAMES = {".git", ".venv", "venv", "dist", "build", "__pycache__", ".pytest_cache", ".idea", ".vscode"}
 # What a release has at its top level. Anything else beside the app isn't its own, so it's never packed
-RELEASE_NAMES = {"multicam", "bridge", "docs", "packaging", "scripts", "README.md", "LICENSE", "pyproject.toml",
+RELEASE_NAMES = {"multicam", "bridge", "docs", "packaging", "scripts", "README.md", "LICENSE", "pyproject.toml", "requirements-pi.lock", "install-linux.py",
                  "config.example.json", "start-windows.bat", ".github", ".gitattributes", ".gitignore"}
 MAX_ZIP = 64 * 1024 * 1024
 

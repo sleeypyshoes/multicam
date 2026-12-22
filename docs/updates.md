@@ -72,8 +72,9 @@ itself. Boxes before v0.8 need one update by hand (see relay-box.md).
     python scripts/make-release.py
 
 builds `dist/multicam-viewer-vX.Y.Z.zip` from the last commit and `dist/install-linux.py`, each with its
-`.sha256`, and refuses if a Sony SDK file or a binary would be in it. The Python packages a Linux install gets are listed in `scripts/requirements-linux.txt`
-(`python scripts/lock-linux.py` makes it). The Windows
+`.sha256`, and refuses if a Sony SDK file or a binary would be in it. The Python packages a Linux install gets are listed in `requirements-pi.lock`
+(`python scripts/lock-pi.py` makes it). A published release is never replaced: the workflow stops if the tag already has one,
+because the PiPrompter's signed `pi-release.json` names the zip's exact SHA-256. The Windows
 app, its portable zip and installer come from `python scripts/build-windows.py` (needs
 PyInstaller and Inno Setup 6). Normally neither is run by hand: bump the version in
 `multicam/__init__.py` and `pyproject.toml`, commit, and push a tag `vX.Y.Z`. The

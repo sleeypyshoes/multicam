@@ -64,15 +64,16 @@ def main() -> None:
     bad = [n for n in names if FORBIDDEN.search("/" + n)]
     outside = [n for n in names if not n.startswith(selfupdate.RELEASE_ROOT + "/")]
     inside = selfupdate.zip_version(zip_path)
-    if bad or outside or inside != v:
+    missing = [n for n in ("install-linux.py", "requirements-pi.lock") if f"{selfupdate.RELEASE_ROOT}/{n}" not in names]
+    if bad or outside or inside != v or missing:
         zip_path.unlink()
-        sys.exit(f"Release refused. Sony/binary files: {bad}; outside the folder: {outside}; "
+        sys.exit(f"Release refused. Sony/binary files: {bad}; outside the folder: {outside}; missing: {missing}; "
                  f"version inside {inside} (want {v})")
 
     print(f"{zip_path}  ({zip_path.stat().st_size:,} bytes, {len(names)} entries)")
-    installer = args.out / "install-linux.py"   # beside the zip too: it's what unpacks it on a Pi
+    installer = args.out / "install-linux.py"   # beside the zip too, for installing by hand
     with zipfile.ZipFile(zip_path) as z:
-        installer.write_bytes(z.read(f"{selfupdate.RELEASE_ROOT}/scripts/install-linux.py"))
+        installer.write_bytes(z.read(f"{selfupdate.RELEASE_ROOT}/install-linux.py"))
     for path in (zip_path, installer):
         digest = hashlib.sha256(path.read_bytes()).hexdigest()
         path.with_name(path.name + ".sha256").write_text(f"{digest}  {path.name}\n", encoding="utf-8", newline="\n")

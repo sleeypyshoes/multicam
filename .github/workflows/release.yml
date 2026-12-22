@@ -38,6 +38,16 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Never replace a published release
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $there = gh api "repos/${{ github.repository }}/releases" --paginate --jq '.[].tag_name'
+          if ($LASTEXITCODE) { throw "Couldn't ask GitHub which releases there are" }
+          if (@($there) -contains "${{ github.ref_name }}") { throw "${{ github.ref_name }} is already published. Use a new version number" }
+
       - name: Install Python packages
         run: |
           python -m pip install --upgrade pip

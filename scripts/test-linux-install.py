@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Try scripts/install-linux.py for real, in a temporary folder: move over from the old layout, start through
+"""Try install-linux.py for real, in a temporary folder: move over from the old layout, start through
 ~/multicam/run, update, go back. The Release workflow runs it on Linux (Intel and ARM). It installs real packages.
 
     python scripts/test-linux-install.py
@@ -24,7 +24,7 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location("install_linux", ROOT / "scripts" / "install-linux.py")
+spec = importlib.util.spec_from_file_location("install_linux", ROOT / "install-linux.py")
 inst = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(inst)
 WINDOWS = os.name == "nt"
@@ -201,7 +201,13 @@ def main():
         finally:
             running.stop()
 
-        inst.rollback(home, config)
+        cli = lambda *args: inst.main(["--root", str(home.root), "--config", str(config), *args])   # noqa: E731
+        check("use can be repeated", cli("use", "90.2.0") == 0 and (home.active(), home.previous()) == ("90.2.0", "90.1.0"))
+        check("so can install", cli("install", str(b)) == 0 and home.active() == "90.2.0")
+        check("rollback goes back", cli("rollback") == 0 and home.active() == "90.1.0")
+        check("and stays there when repeated", cli("rollback") == 0 and home.active() == "90.1.0", home.active())
+        check("use after it goes forward again", cli("use", "90.2.0") == 0 and home.previous() == "90.1.0")
+        cli("rollback")
         running = Running(run, user)
         try:
             check("going back works", running.versions().get("version") == "90.1.0", running.versions())
@@ -219,11 +225,24 @@ def main():
         with zipfile.ZipFile(c) as z, zipfile.ZipFile(broken, "w") as out:
             for i in z.infolist():
                 out.writestr(i, b"raise SystemExit('broken')" if i.filename.endswith("multicam/server.py") else z.read(i))
+        check("exit code 3: doesn't start", cli("install", str(broken), "--sha256", inst.sha256(broken)) == 3)
         why = refused(inst.install, home, broken, inst.sha256(broken))
         check("a version that doesn't start isn't kept", "doesn't start" in why and not (home.releases / "90.3.0").exists(), why)
         check("nor does it change what runs", home.active() == "90.2.0")
         c.write_bytes(c.read_bytes() + b"x")
         check("a damaged download is refused", "checksum" in refused(inst.install, home, c))
+        check("exit code 2: a damaged download", cli("install", str(c)) == 2)
+        check("exit code 2: not a zip", cli("install", str(config), "--sha256", inst.sha256(config)) == 2)
+        check("exit code 5: a version that isn't there", cli("use", "1.2.3") == 5)
+        check("none of these switched anything", (home.active(), home.previous()) == ("90.2.0", "90.0.0"), (home.active(), home.previous()))
+        with zipfile.ZipFile(b) as z:   # the copy in the zip, on its own, as an updater runs it
+            alone = tmp / "alone.py"
+            alone.write_bytes(z.read(f"{inst.ZIP_ROOT}/install-linux.py"))
+        code = lambda *args: subprocess.run([sys.executable, str(alone), *args], capture_output=True, text=True)   # noqa: E731
+        out = code("--root", str(home.root), "list")
+        check("the zip's own copy works by itself", out.returncode == 0 and "90.2.0 (current)" in out.stdout, out.stdout + out.stderr)
+        check("exit code 1: a wrong command", code("nonsense").returncode == 1 and code("use").returncode == 1)
+        check("exit code 4: nothing to go back to", code("--root", str(tmp / "empty"), "rollback").returncode == 4)
         check("the Sony helper wasn't touched", [p.name for p in bridge.iterdir()] == ["multicam-crsdk-bridge"])
         test_helper(user, home.releases / "90.2.0" / "app")
     print("all passed")

@@ -44,16 +44,29 @@ turned pictures, `?view=` for the sizes and passing messages up to the prompter.
 
 ## Updating multicam on a Pi
 
-`install-linux.py` is published with each release, beside `multicam-viewer-vX.zip` and their `.sha256` files. It needs no root and restarts nothing:
+`install-linux.py` is in the top folder of `multicam-viewer-vX.zip`, and published beside it too for installing by hand. An updater should run the
+copy from the zip, whose SHA-256 it has checked. It needs no root and restarts nothing:
 
 | Command | What it does |
 |---|---|
 | `python3 install-linux.py install <zip>` | Checks the zip against `<zip>.sha256` (or `--sha256`), unpacks it, gives it its own Python packages, and starts it once with a made-up camera. A version that doesn't start is removed again. The running version isn't touched |
 | `python3 install-linux.py use <version>` | Copies the settings to `~/multicam/config-before-<version>.json` and points `current` at that version. It runs from the next start |
-| `python3 install-linux.py rollback` | Points `current` back at the version before. The settings stay as they are |
+| `python3 install-linux.py rollback` | Points `current` back at the version before. The settings stay as they are. Repeated, it stays there |
 | `python3 install-linux.py list` | The versions there are |
 
-Each exits with 0 if it worked, or 1 with the reason on stderr. After `use` or `rollback`, restart with `sudo systemctl restart multicam`, when nothing
+Every command can be repeated: what is already so stays so. The reason for a failure is on stderr, and after one the version that runs from the
+next start is the same as before.
+
+| Exit code | |
+|---|---|
+| 0 | Done, or already so |
+| 1 | The command itself is wrong |
+| 2 | The zip is refused: its checksum is missing or wrong, or it isn't a proper release |
+| 3 | The new version doesn't start on this computer. It has been removed again |
+| 4 | `rollback`: there is no version to go back to |
+| 5 | Anything else: the packages can't be fetched, no space, `use` of a version that isn't installed |
+
+`--root <folder>` before the command uses another folder than `~/multicam`, for tests. After `use` or `rollback`, restart with `sudo systemctl restart multicam`, when nothing
 is recording: the script doesn't check that.
 
     ~/multicam/releases/<version>/app, venv, release.json
@@ -61,8 +74,13 @@ is recording: the script doesn't check that.
     ~/multicam/run            what the service starts: it follows the link once, so a switch can't mix two versions' files
     ~/multicam/state.json     the version before
 
-The current version and the one before are kept, and older ones removed. **Not there yet:** a signature (the checksum only catches a broken download),
-and going back by itself when a new version fails after the switch.
+The current version and the one before are kept, and older ones removed. Multicam's releases have no signature
+of their own: the PiPrompter's signed `pi-release.json` names the zip's URL, size and SHA-256, and its updater passes that SHA-256 on with `--sha256`.
+Going back by itself when a new version fails after the switch isn't part of this script.
+
+`requirements-pi.lock`, in the zip's top folder, has every Python package at its exact version with its hashes, all ready-made for a 64-bit Pi
+(Python 3.11 and later). The app itself is run from its unpacked folder, through a `.pth` file in its venv, rather than installed with pip: that would
+fetch setuptools to build it, which no lock covers.
 
 ## Starting and stopping every camera
 

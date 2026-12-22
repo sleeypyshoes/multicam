@@ -1,8 +1,10 @@
-"""GET /api/version, and the installer for Linux where it can be tried without installing (scripts/install-linux.py;
+"""GET /api/version, and the installer for Linux where it can be tried without installing (install-linux.py;
 scripts/test-linux-install.py tries the rest)."""
 
 import importlib.util
 import json
+import re
+import tomllib
 import zipfile
 from pathlib import Path
 
@@ -12,8 +14,8 @@ from multicam import API_VERSION, __version__, versions
 from multicam.manager import CameraManager
 from multicam.server import make_app
 
-SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
-spec = importlib.util.spec_from_file_location("install_linux", SCRIPTS / "install-linux.py")
+ROOT = Path(__file__).resolve().parents[1]
+spec = importlib.util.spec_from_file_location("install_linux", ROOT / "install-linux.py")
 inst = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(inst)
 
@@ -55,6 +57,15 @@ def test_helper_rebuild(helper, tmp_path, monkeypatch):
     assert versions.helper()["rebuild_needed"] is True
     monkeypatch.setattr(versions, "find_bridge", lambda: None)
     assert versions.helper() == {"present": False, "sdk": None, "built_from": None, "built_at": None, "rebuild_needed": None}
+
+
+def test_the_lock_has_every_package_with_its_hashes():
+    lock = (ROOT / "requirements-pi.lock").read_text(encoding="utf-8")
+    entries = [e for e in lock.replace("\\\n", " ").splitlines() if e and not e.startswith("#")]
+    assert all(re.match(r'[a-z-]+==[\d.]+( ; python_version (<|>=) "3.12")? .*--hash=sha256:[0-9a-f]{64}', e) for e in entries)
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    needed = project["dependencies"] + project["optional-dependencies"]["dji"]
+    assert {re.match(r"[\w-]+", n)[0].lower() for n in needed} <= {e.split("==")[0] for e in entries}
 
 
 def release(path, version="9.9.9", **more):

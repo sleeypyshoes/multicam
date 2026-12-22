@@ -26,7 +26,7 @@ def _read_json(path: Path) -> dict:
 
 def installed() -> str | None:
     """The version on disk: another one than the running one after an update, until the restart."""
-    if root := os.environ.get("MULTICAM_ROOT"):   # started by ~/multicam/run (scripts/install-linux.py)
+    if root := os.environ.get("MULTICAM_ROOT"):   # started by ~/multicam/run (install-linux.py)
         return _read_json(Path(root) / "current" / "release.json").get("version")
     try:
         m = VERSION_RE.search((PACKAGE / "__init__.py").read_text(encoding="utf-8"))
