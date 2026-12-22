@@ -56,6 +56,7 @@ button, input, select { font: inherit; color: inherit; }
 .btn.square { width: 48px; padding: 0; }
 .btn.wide { width: 100%; }
 .btn.primary, .btn.toggle.on { background: var(--accent); color: var(--on-accent); }
+.btn.toggle.on:hover { background: var(--accent); }   /* not the plain buttons' pale hover, under white words */
 .btn.big { min-height: 64px; font-size: 20px; width: 100%; }
 .dot { width: 14px; height: 14px; border-radius: 50%; background: var(--rec); flex-shrink: 0;
   transition: border-radius .2s, background-color .2s; }
@@ -667,7 +668,7 @@ html:-webkit-full-screen { background: var(--bg); }
    a fixed place with its key number, the countdown length, the last few cuts and Back to grid.
    A camera a countdown will cut to is amber with the seconds left. Below the picture on a tall
    screen. */
-.live-btn.on { background: var(--rec); color: #fff; }
+.live-btn.on, .btn.live-btn.on:hover { background: var(--rec); color: #fff; }
 .grid.live { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
 .live-main { display: grid; min-height: 0; min-width: 0; }
 .live-main > .tile { min-height: 0; }
@@ -783,6 +784,6 @@ html:-webkit-full-screen { background: var(--bg); }
 .theme-box b { font-size: 17px; }
 .theme-choices { display: flex; flex-wrap: wrap; gap: 8px; }
 .theme-choices .btn { gap: 10px; background: var(--raised-2); }
-.theme-choices .btn.on { background: var(--accent); }
+.theme-choices .btn.on { background: var(--accent); color: var(--on-accent); }
 .theme-dot { width: 22px; height: 22px; border-radius: 50%; border: 2px solid var(--gg-line);
   background: linear-gradient(135deg, var(--gg-bg) 50%, var(--gg-accent) 50%); }
