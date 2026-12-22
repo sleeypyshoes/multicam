@@ -53,6 +53,13 @@ def main():
         check("light: Live stays white on red under the pointer", page.evaluate(BOTH, "#liveBtn") == ["rgb(198, 40, 40)", WHITE],
               page.evaluate(BOTH, "#liveBtn"))
         page.click("#liveBtn")
+        page.click("#recAllBtn")
+        page.wait_for_selector("#recAllBtn.recording")
+        page.wait_for_timeout(300)
+        check("light: Stop all is white on red", page.evaluate(BOTH, "#recAllBtn") == ["rgb(198, 40, 40)", WHITE],
+              page.evaluate(BOTH, "#recAllBtn"))
+        page.click("#recAllBtn")
+        page.wait_for_selector("#recAllBtn:not(.recording)")
         check("light: words on the black under a picture stay light", page.evaluate(COLOUR, ".tile .bottom") == "rgb(243, 241, 255)",
               page.evaluate(COLOUR, ".tile .bottom"))
         check("light: words in the top bar are dark", page.evaluate(COLOUR, ".topbar") == "rgb(22, 22, 22)", page.evaluate(COLOUR, ".topbar"))

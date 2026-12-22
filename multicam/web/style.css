@@ -60,7 +60,7 @@ button, input, select { font: inherit; color: inherit; }
 .btn.big { min-height: 64px; font-size: 20px; width: 100%; }
 .dot { width: 14px; height: 14px; border-radius: 50%; background: var(--rec); flex-shrink: 0;
   transition: border-radius .2s, background-color .2s; }
-.btn.recording { background: var(--rec); }
+.btn.recording { background: var(--rec); color: var(--gg-on-rec); }
 .btn.recording .dot { background: #fff; border-radius: 3px; }
 
 /* ---------- top bar ---------- */
