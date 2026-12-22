@@ -34,7 +34,7 @@
 // on the grid with live switching off, the first LB/RB turns it on.
 (() => {
   "use strict";
-  const PICK = 'button, a[href], select, input:not([type="hidden"]), textarea, .tile';
+  const PICK = 'button, a[href], select, [role="slider"]:not([aria-disabled="true"]), input:not([type="hidden"]), textarea, .tile';
   const LAYERS = ["#moreMenu", "#quick", "#copySheet", "#logSheet", "#toolSheet", "#picker", "#manager", "#focus"];
   const DIRS = ["up", "down", "left", "right"];
   const SLACK = 6;   // px two controls may overlap and still count as one beyond the other
@@ -248,6 +248,11 @@
     if (cur && cur.tagName === "SELECT" && (action === "left" || action === "right")) {
       const i = Math.max(0, Math.min(cur.options.length - 1, cur.selectedIndex + (action === "right" ? 1 : -1)));
       if (i !== cur.selectedIndex) { cur.selectedIndex = i; cur.dispatchEvent(new Event("change", { bubbles: true })); }
+      return;
+    }
+    // The focus wheel: left and right move it, up and down go past it
+    if (cur?.getAttribute("role") === "slider" && (action === "left" || action === "right")) {
+      cur.dispatchEvent(new KeyboardEvent("keydown", { key: action === "right" ? "ArrowRight" : "ArrowLeft", bubbles: true }));
       return;
     }
     if (DIRS.includes(action)) { if (cur) move(scope, list, action); return; }

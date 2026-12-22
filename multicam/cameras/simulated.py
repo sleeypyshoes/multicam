@@ -76,6 +76,9 @@ def _exposure_gain(iso: str, shutter: str, aperture: str) -> float:
     return max(0.08, min(gain, 4.0))
 
 
+SIM_LENS = [[0, 0.19], [13000, 0.3], [26000, 0.5], [39000, 1.0], [52000, 3.0], [60000, 10.0], [65535, None]]
+
+
 class SimulatedCamera(Camera):
     driver = "simulated"
     driver_label = "Simulated camera"
@@ -114,6 +117,7 @@ class SimulatedCamera(Camera):
         self._ev = "0"
         self._focus = "AF-C"
         self._area = "Wide"
+        self._distance = 30000      # the focus wheel, 0..65535
         self._point: list[float] | None = None
         self._refresh_extra()
         self._rec_started: float | None = None
@@ -224,6 +228,11 @@ class SimulatedCamera(Camera):
                           readonly=self._focus == "Manual",
                           hint="Needs an autofocus mode" if self._focus == "Manual" else None),
             extra_setting("autofocus", "Autofocus", "Focus", "button", options=["Focus now"]),
+            # Every other camera focuses in steps like the A7 III, the rest by position like the A7 IV
+            extra_setting("focus_nudge", "Move focus", "Focus", "button", hint="Nudges the focus in steps (manual focus)",
+                          options=["Near 7", "Near 3", "Near 1", "Far 1", "Far 3", "Far 7"]) if self.index % 2 else
+            extra_setting("focus_position", "Focus position", "Focus", "range", value=str(self._distance), min=0, max=65535,
+                          step=1, hint="Drag to focus by hand", scale=SIM_LENS if self.index % 4 == 0 else []),
         ]
         manual = self._focus == "Manual"
         self.state.touch = {
@@ -259,6 +268,14 @@ class SimulatedCamera(Camera):
             self._point = list(parse_point(value))
         elif key == FOCUS_RESET:
             self._point = None
+        elif key == "focus_position" and not self.index % 2:
+            self._focus, self._point = "Manual", None
+            self._distance = int(min(65535, max(0, float(value))))
+        elif key == "focus_nudge" and self.index % 2:
+            way, _, steps = value.partition(" ")
+            if self._focus != "Manual":
+                raise CameraError("Move focus needs manual focus")
+            self._distance += (-1 if way == "Near" else 1) * int(steps) * 200
         elif key == "autofocus":
             if self._focus == "Manual":
                 raise CameraError("Autofocus needs an AF focus mode (the camera is on manual focus)")

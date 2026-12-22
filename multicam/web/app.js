@@ -832,12 +832,15 @@ function renderFocus() {
   const recordingKeys = RECORDING_ORDER.filter((k) => s.settings[k] !== undefined);
   renderSettings($("#exposureSettings"), cam, SETTING_ORDER);
   renderSettings($("#recordingSettings"), cam, recordingKeys);
-  const extra = s.extra || [];
+  const extra = (s.extra || []).filter((e) => e.key !== "focus_position");   // that's the focus wheel, above the settings
   renderExtra($("#exposureExtra"), cam, inSections("Exposure", extra.filter((e) => e.group === "Exposure")));
   const groups = EXTRA_TABS.filter((g) => extra.some((e) => e.group === g));
   syncExtraTabs(groups);
   for (const g of groups) renderExtra(document.querySelector(`.tab[data-tab="x-${g}"] .settings`), cam,
     inSections(g, [...(g === "Focus" ? touchItems(cam) : []), ...extra.filter((e) => e.group === g)]));
+  const focusTab = document.querySelector('.tab[data-tab="x-Focus"]');
+  if (focusTab && wheels.menu.box.parentElement !== focusTab) focusTab.prepend(wheels.menu.box);
+  wheels.menu.update(cam.id);
   fillTouch($("#focusImg"), $("#focusReset"), cam);
   const tabs = ["exposure", "monitor", ...(recordingKeys.length ? ["recording"] : []), ...groups.map((g) => `x-${g}`)];
   showTab(tabs.includes(state.tab) ? state.tab : "exposure", recordingKeys.length > 0);
@@ -873,6 +876,8 @@ function showTab(tab, hasRecording) {
 }
 
 // One tab button and tab per group of extra settings, placed before Monitor.
+const wheels = { quick: new FocusWheel(), menu: new FocusWheel() };
+
 function syncExtraTabs(groups) {
   const bar = $("#tabs"), body = $(".panel-body");
   for (const b of [...bar.querySelectorAll("[data-tab^='x-']")]) if (!groups.includes(b.dataset.tab.slice(2))) b.remove();
@@ -895,7 +900,7 @@ const SECTIONS = {
     ["Focus", ["focus_mode", "focus_area", "autofocus", "af_hold", "tracking", "tracking_af_on"]],
     ["Faces and subjects", ["subject_recognition", "recognition_target", "eye_select", "face_eye_af", "registered_face_priority"]],
     ["How autofocus behaves", ["af_transition_speed", "af_subject_shift", "af_assist"]],
-    ["Manual focus", ["focus_nudge", "focus_position", "magnifier", "magnifier_move", "magnifier_time", "touch_function_mf"]],
+    ["Manual focus", ["focus_nudge", "magnifier", "magnifier_move", "magnifier_time", "touch_function_mf"]],
     ["On the camera's own screen", ["touch_operation", "face_frame_display", "focus_map"]],
     ["Photos", ["af_tracking_sensitivity", "af_priority_s", "af_priority_c", "af_with_shutter", "pre_af", "af_illuminator",
       "aperture_drive_af", "magnifier_initial", "magnifier_af"]]],
@@ -1706,16 +1711,19 @@ function fillStrip(bottom, cam, pane = false) {
     pending: state.pending[`${cam.id}/focus_mode`] !== undefined, lock: quickLock(cam, focus) });
   const area = focus && quickItem(cam, "focus_area");
   if (area) area.shown = state.pending[`${cam.id}/focus_area`] ?? area.value;
-  if (focus && focusSections(cam).length) focus.lock = null;   // something in the focus panel can be changed
+  const wheel = s.connected ? wheelOf(cam) : null;
+  if (focus && (focusSections(cam).length || (wheel && !wheel.lock))) focus.lock = null;   // something in the focus panel can be changed
   const af = s.connected && !pane ? extraOf(cam, "autofocus") : null;
   const afBusy = state.pending[`${cam.id}/autofocus`] !== undefined;
   const afLock = af && (cam.held ? HELD : af.readonly ? "The camera won't autofocus right now"
     : focus && isManualFocus(focus.shown) ? "Focus mode is MF: switch to an AF mode first" : null);
+  const distance = wheel?.kind === "position" && focus && isManualFocus(focus.shown) ? wheelText(wheel, wheel.value) : null;
+  const back = focus && wheel?.back && isManualFocus(focus.shown) ? wheel.back : null;   // AF turns into the way back to it
   const armed = state.recArm?.camId === cam.id && state.recArm.until > now;
   const open = state.quick?.camId === cam.id && state.quick.pane === pane ? state.quick.key : null;
   const shows = [items.map((i) => [i.key, i.shown, i.pending, i.lock]), focus && [focus.shown, focus.pending, focus.lock],
     area && area.shown,
-    af && [afBusy, afLock], s.connected, s.recording, armed, open, state.recBusy[cam.id], cam.held, recLocked(cam), cam.rotation];
+    af && [afBusy, afLock], back, distance, s.connected, s.recording, armed, open, state.recBusy[cam.id], cam.held, recLocked(cam), cam.rotation];
   fill(bottom, shows, () => {
     const readouts = items.map((it) => {
       const text = it.key === "exposure_comp" ? evText(it.shown) : String(it.shown);
@@ -1727,13 +1735,16 @@ function fillStrip(bottom, cam, pane = false) {
       cam.held ? icon("lock") : null, quickName(it.key, text) ? el("small", {}, quickName(it.key, text)) : null, el("span", { class: "v" }, text));
     });
     const actions = [];
-    if (focus) actions.push(el("button", { class: "chip q focus_mode" + (focus.pending ? " pending" : "") + (open === "focus_mode" ? " open" : ""),
+    if (focus) actions.push(el("button", { class: "chip q focus_mode" + (isManualFocus(focus.shown) ? " mf" : "") + (focus.pending ? " pending" : "") + (open === "focus_mode" ? " open" : ""),
       "data-key": "focus_mode", title: focus.lock || `Focus: ${focus.shown}${area ? `, ${area.shown}` : ""}. Tap to change`,
       "aria-label": `Focus ${focus.shown}${area ? `, ${area.shown}` : ""}`, "aria-haspopup": "dialog", ...(focus.lock ? { "aria-disabled": "true" } : {}),
       onclick: (e) => { e.stopPropagation(); if (cam.held) heldToast(cam); else if (!focus.lock) openQuick(cam.id, "focus_mode", e.currentTarget); } },
     el("span", {}, focusShort(focus.shown)),
-    area && !isManualFocus(focus.shown) ? el("span", { class: "area" }, areaShort(area.shown)) : null));
-    if (af) actions.push(el("button", { class: "chip af" + (afBusy ? " pending" : ""), "data-key": "autofocus",
+    distance ? el("span", { class: "area" }, distance) : area && !isManualFocus(focus.shown) ? el("span", { class: "area" }, areaShort(area.shown)) : null));
+    if (af && back) actions.push(el("button", { class: "chip af back", "data-key": "autofocus",
+      title: cam.held ? HELD : `Autofocus is off. Tap to go back to ${back}`, "aria-label": `Back to ${back}`, ...(cam.held ? { "aria-disabled": "true" } : {}),
+      onclick: (e) => { e.stopPropagation(); backToAutofocus(cam.id); } }, focusShort(back)));
+    else if (af) actions.push(el("button", { class: "chip af" + (afBusy ? " pending" : ""), "data-key": "autofocus",
       title: afLock || "Focus now (one-shot autofocus)", "aria-label": "Autofocus now", ...(afLock ? { "aria-disabled": "true" } : {}),
       onclick: (e) => { e.stopPropagation(); if (cam.held) heldToast(cam); else if (!afLock && !afBusy) quickAutofocus(cam); } }, afBusy ? "AF…" : "AF"));
     if (s.connected && !pane) {
@@ -1814,7 +1825,10 @@ function openQuick(camId, key, anchor) {
   pop.classList.remove("hidden");
   pop._built = null;
   renderQuick();
+  pop.style.minHeight = "";
   placeQuick(anchor);
+  // Manual focus has fewer settings: keep the panel's size, so the wheel stays under the finger
+  if (key === "focus_mode") pop.style.minHeight = `${pop.offsetHeight}px`;
   refreshCam(camId);
   const current = pop.querySelector(".qp-options .current");
   current?.scrollIntoView({ block: "center" });
@@ -1825,6 +1839,7 @@ function closeQuick(returnFocus = false) {
   if (!state.quick) return;
   const { camId, key } = state.quick, strip = stripOf(state.quick);
   state.quick = null;
+  wheels.quick.update(null);
   $("#quick").classList.add("hidden");
   $("#quickBackdrop").classList.add("hidden");
   refreshCam(camId);
@@ -1850,8 +1865,11 @@ function renderQuick() {
   if (!q) return;
   const cam = state.cameras.find((c) => c.id === q.camId);
   const sections = cam ? quickSections(cam, q.key) : [];
-  if (!sections.length) return closeQuick();
-  const item = sections[0], many = sections.length > 1;
+  const wheel = cam && q.key === "focus_mode" ? wheelOf(cam) : null;
+  if (!sections.length && !(wheel && !cam.held)) return closeQuick();
+  const item = sections[0] || quickItem(cam, q.key), many = sections.length > 1 || !!wheel;
+  if (wheel && wheels.quick.box.parentElement !== $("#quickWheel")) $("#quickWheel").append(wheels.quick.box);
+  wheels.quick.update(wheel ? q.camId : null);
   const pop = $("#quick");
   const kelvin = q.key === "white_balance" ? extraOf(cam, KELVIN_KEY) : null;
   const key = JSON.stringify([q.camId, q.key, sections.map((it) => [it.key, it.options]), !!kelvin, kelvin?.min, kelvin?.max]);
@@ -1926,7 +1944,7 @@ async function quickApply(camId, key, value) {
   const r = await applySetting(camId, key, value, true);
   if (state.quick !== q) return;   // closed meanwhile
   const cam = state.cameras.find((c) => c.id === camId);
-  if (r.ok && cam && quickSections(cam, q.key).length > 1) {   // a panel stays open for the next change
+  if (r.ok && cam && (quickSections(cam, q.key).length > 1 || (q.key === "focus_mode" && wheelOf(cam)))) {   // a panel stays open for the next change
     q.asked = null;
     renderQuick();
   } else if (r.ok) {
@@ -1954,7 +1972,7 @@ function quickKeys(e) {
   const opts = quickButtons();
   const i = opts.indexOf(document.activeElement);
   if (e.key === "Tab") {   // keep the keyboard inside the picker while it's open
-    const all = [...$("#quick").querySelectorAll("button, input")].filter((b) => b.offsetParent !== null);
+    const all = [...$("#quick").querySelectorAll("button, input, [role=slider]")].filter((b) => b.offsetParent !== null);
     const at = all.indexOf(document.activeElement);
     if (e.shiftKey && at <= 0) { e.preventDefault(); all[all.length - 1].focus(); }
     else if (!e.shiftKey && at === all.length - 1) { e.preventDefault(); all[0].focus(); }

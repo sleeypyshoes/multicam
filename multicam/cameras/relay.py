@@ -109,6 +109,7 @@ class RelayCamera(Camera):
         s = cam.get("state", {})
         remote_ok = bool(s.get("connected"))
         self.state.model = s.get("model") or self.state.model
+        self.state.lens = s.get("lens")
         self.state.settings = dict(s.get("settings") or {})
         self.state.options = {k: list(v) for k, v in (s.get("options") or {}).items()}
         self.state.extra = [dict(e) for e in (s.get("extra") or [])]

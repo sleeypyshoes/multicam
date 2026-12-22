@@ -31,17 +31,18 @@ EXTRA_TYPES = ("choice", "toggle", "range", "button", "text")
 
 def extra_setting(key: str, label: str, group: str = "Other", type: str = "choice", value: Any = None,
                   options: list[str] | None = None, min: float | None = None, max: float | None = None,
-                  step: float | None = None, readonly: bool = False, hint: str | None = None) -> dict[str, Any]:
+                  step: float | None = None, readonly: bool = False, hint: str | None = None, **more: Any) -> dict[str, Any]:
     """One extra setting, as drivers put it in ``CameraState.extra``.
 
     type: "choice" (pick from options), "toggle" (two options, e.g. Off/On),
     "range" (a number from min to max), "button" (an action; options, if any,
-    are one button each) or "text" (read only information).
+    are one button each) or "text" (read only information). ``more``: anything else the page
+    knows for that setting, such as ``scale`` for the focus wheel ([[position, metres or None for far away], ...]).
     """
     assert type in EXTRA_TYPES, type
     return {"key": key, "label": label, "group": group if group in EXTRA_GROUPS else "Other",
             "type": type, "value": value, "options": list(options or []), "min": min, "max": max,
-            "step": step, "readonly": readonly, "hint": hint}
+            "step": step, "readonly": readonly, "hint": hint, **more}
 
 
 # The extra setting cameras use for a colour temperature typed in, in kelvin.
@@ -101,6 +102,7 @@ class CameraState:
     error: str | None = None
     note: str | None = None  # what the driver is doing while it connects, for the screen
     model: str | None = None
+    lens: str | None = None     # which lens is on, if the camera says
     recording: bool = False
     battery: int | None = None  # percent, None if unknown
     # Minutes of battery left as the camera itself reports them (most don't: see Camera.battery_time)
@@ -140,6 +142,7 @@ class CameraState:
             "error": self.error,
             "note": self.note,
             "model": self.model,
+            "lens": self.lens,
             "recording": self.recording,
             "battery": self.battery,
             "battery_minutes": self.battery_minutes,

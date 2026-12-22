@@ -33,8 +33,11 @@ OTHER = {
 props = {"movie_format": 9, "picture_profile": 0, "look_contrast": -5, "wb_shift_ab": 192, "audio_recording": 1,
          "kelvin": 5600, "exposure_comp": 0, "focus_mode": 3, "focus_area": 1, "subject_recognition": 2,
          "recognition_target": 1, "eye_select": 1, "touch_operation": 2, "touch_function": 4, "s1": 1,
+         "follow_focus": 23000, "focus_position": 23000,
          "af_position": (320 << 16) | 240, "iso": 800, "shutter": (1 << 16) | 50, "aperture": 400, "white_balance": 0, "battery": 76, "recording": 0}
 touched = {"at": None}
+lens = {"model": "FE 24-50mm F2.8 G", "scale": [[0, 19], [30000, 100], [65535, 0xFFFFFFFF]]}
+locked = set()     # settings the camera won't let anyone change: {"cmd": "lock", "prop": ...}
 stuck = set()      # settings the camera takes but ignores: {"cmd": "stick", "prop": ...}
 lv = {"on": False, "fps": 25}
 
@@ -59,6 +62,12 @@ def focus_props():
     out["s1"] = {"value": props["s1"], "writable": True, "values": [1, 2]}
     out["af_position"] = {"value": props["af_position"], "writable": not mf, "values": []}
     out["near_far"] = {"value": 1 if mf else 0, "writable": mf, "values": []}
+    for k in ("follow_focus", "focus_position"):
+        out[k] = {"value": props[k], "values": [0, 65535, 1], "range": True, "writable": mf}
+        out[k + "_now"] = {"value": props[k], "values": [0, 65535, 1], "range": True, "writable": False}
+    for k in locked:
+        if k in out:
+            out[k]["writable"] = False
     can_touch = not mf and props["touch_operation"] == 2 and props["touch_function"] != 1
     out["remote_touch_enabled"] = {"value": int(can_touch), "writable": False}
     out["cancel_touch_enabled"] = {"value": int(touched["at"] is not None), "writable": False}
@@ -112,6 +121,7 @@ def main():
             send_json({"event": "info", "model": "ILCE-7M4 (fake)", "fingerprint": ""})
             send_json({"req": req, "ok": True})
             send_props()
+            send_json({"event": "lens", **lens})
             send_boxes()
         elif cmd == "liveview":
             lv["on"], lv["fps"] = bool(c.get("on")), int(c.get("fps", 25))
@@ -122,6 +132,10 @@ def main():
             send_json({"req": req, "ok": True})
             send_props()
             send_boxes()
+        elif cmd == "lock":
+            locked.add(c["prop"])
+            send_json({"req": req, "ok": True})
+            send_props()
         elif cmd == "stick":
             stuck.add(c["prop"])
             send_json({"req": req, "ok": True})

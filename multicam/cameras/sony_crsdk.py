@@ -205,6 +205,7 @@ class SonyCrSdkCamera(Camera):
         self._props: dict[str, Any] = {}      # the last properties from the helper, raw
         self._props_changed = asyncio.Event()
         self._point: list[float] | None = None        # where the picture was last tapped
+        self._lens: list[list[float | None]] = []     # the lens's distances: [[focus position, metres], ...]
         self._held = False                            # the camera is holding a tapped spot
         self._area_before: int | None = None          # focus area before a tap switched it to a spot
         self._pending: dict[int, asyncio.Future] = {}
@@ -336,6 +337,13 @@ class SonyCrSdkCamera(Camera):
             self.apply_props(ev.get("props", {}))
             self._props_changed.set()
             self.notify()
+        elif kind == "lens":
+            self._lens = ss.lens_scale(ev.get("scale") or [])
+            if ev.get("model") != self.state.lens:
+                self.state.lens = ev.get("model") or None
+                log.info("camera %s: lens %s, %d distances", self.id, self.state.lens or "unknown", len(self._lens))
+            self._refresh_extra()
+            self.notify()
         elif kind == "boxes":
             self.set_focus_boxes(ss.boxes_from_event(ev.get("boxes") or []))
         elif kind == "info":
@@ -460,15 +468,51 @@ class SonyCrSdkCamera(Camera):
                                      options=["Near 7", "Near 3", "Near 1", "Far 1", "Far 3", "Far 7"], readonly=not can,
                                      hint="Nudges the focus in steps" if can
                                      else "Needs manual focus (MF), and a lens the camera can drive"))
-        raw, values, can, is_range = ss.parse(props.get("focus_position"))
-        if is_range and len(values) >= 2 and values[1] > values[0]:
-            now = _val(props, "focus_position_now")
+        prop = self._wheel_prop()
+        raw, values, can, _ = ss.parse(props.get(prop))
+        if prop:
+            now = _val(props, f"{prop}_now")
+            if not mf:      # moving it switches to manual focus first: autofocus would only pull it back
+                can = self._can_go_manual()
+            hint = (("Drag to focus by hand" if mf else "Moving it switches to manual focus") if can else
+                    "This lens can't be focused from here right now" if mf else ss.FOCUS_LOCKED)
             out.append(extra_setting("focus_position", "Focus position", "Focus", "range",
                                      value=str(raw if now is None else now), min=values[0], max=values[1],
-                                     step=(values[2] if len(values) > 2 else 1) or 1, readonly=not can,
-                                     hint="Drag to focus by hand" if can
-                                     else "Needs manual focus (MF), and a lens the camera can drive"))
+                                     step=(values[2] if len(values) > 2 else 1) or 1, readonly=not can, hint=hint,
+                                     scale=self._lens if prop == "follow_focus" else []))
         return out
+
+    def _wheel_prop(self) -> str | None:
+        """Which of the camera's two focus positions to use: the one for filming if it can be set, else the other."""
+        ranges = []
+        for name in ("follow_focus", "focus_position"):
+            raw, values, can, is_range = ss.parse(self._props.get(name))
+            if raw is not None and is_range and len(values) >= 2 and values[1] > values[0]:
+                if can:
+                    return name
+                ranges.append(name)
+        return ranges[0] if ranges else None
+
+    def _can_go_manual(self) -> bool:
+        prop = self._props.get("focus_mode")
+        return bool(prop) and ss.parse(prop)[2] and ss.MF in ss.choices(prop)
+
+    async def _set_focus_position(self, value: str) -> None:
+        try:
+            asked = float(value)
+        except ValueError:
+            raise CameraError(f"{value} isn't a focus position") from None
+        if _val(self._props, "focus_mode") != ss.MF:
+            await self._set_raw("focus_mode", ss.MF, "the focus mode", lambda v: ss.FOCUS_MODES.get(v, str(v)))
+        end = asyncio.get_running_loop().time() + CONFIRM_WAIT
+        while not (prop := self._wheel_prop()) or not ss.parse(self._props[prop])[2]:   # it unlocks a moment later
+            self._props_changed.clear()
+            try:
+                await asyncio.wait_for(self._props_changed.wait(), max(0.0, end - asyncio.get_running_loop().time()))
+            except asyncio.TimeoutError:
+                raise CameraError("The camera is on manual focus now, but won't let the app move this lens") from None
+        lo, hi = ss.parse(self._props[prop])[1][:2]
+        await self._send({"cmd": "set", "prop": prop, "value": int(min(hi, max(lo, asked)))})
 
     def _refresh_touch(self) -> None:
         if not any(k in self._props for k in ("remote_touch_enabled", "af_position")):
@@ -575,12 +619,7 @@ class SonyCrSdkCamera(Camera):
                 raise CameraError(f"{value} isn't a focus step")
             await self._send({"cmd": "set", "prop": "near_far", "value": int(steps) * (-1 if way == "Near" else 1)})
         elif key == "focus_position":
-            _, values, _, _ = ss.parse(self._props.get(key))
-            try:
-                raw = int(min(values[1], max(values[0], float(value))))
-            except ValueError:
-                raise CameraError(f"{value} isn't a focus position") from None
-            await self._send({"cmd": "set", "prop": key, "value": raw})
+            await self._set_focus_position(value)
         elif key == "magnifier_move":
             now = _val(self._props, "magnifier") or 0
             pos = now & 0xFFFFFFFF

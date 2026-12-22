@@ -79,3 +79,9 @@ won't change at the moment. To see everything a camera has, send the helper `{"c
 
 Values (ISO, shutter, ...) are converted from the SDK's raw codes in
 `multicam/cameras/sony_crsdk.py`.
+
+## The focus wheel
+
+In manual focus the wheel moves the lens to a position. It shows metres when the camera gives the lens's
+distance table (movie mode, compatible lens), else percent. That needs a helper built from v0.14 or later:
+build it again after updating. With an older helper the wheel works, in percent.
