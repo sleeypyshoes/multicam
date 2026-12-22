@@ -113,6 +113,8 @@ class Setting:
         return self.labels.get(raw, f"0x{raw:X}" if raw else "—")   # 0: the camera has nothing to say
 
 
+FOCUS_LOCKED = ("The camera has its focus mode locked. If the lens has an AF/MF switch, set it to AF, "
+                "and check the lens is clicked in properly")
 _AF_ONLY = "Needs an autofocus mode (AF-S or AF-C), or isn't available in the camera's current mode"
 _MF_ONLY = "Needs manual focus (MF or DMF)"
 _PHOTO = "Photo mode only"
@@ -128,7 +130,7 @@ SETTINGS = [
     Setting("metering", "Metering", "Exposure", METERING),
 
     Setting("focus_mode", "Focus mode", "Focus", FOCUS_MODES,
-            locked="Set by the lens's AF/MF switch or the camera's mode"),
+            locked=FOCUS_LOCKED),
     Setting("focus_area", "Focus area", "Focus", FOCUS_AREAS,
             locked="Not in manual focus, or while the camera follows something you tapped"),
     Setting("subject_recognition", "Subject recognition", "Focus", OFF_ON, "toggle", locked=_AF_ONLY,
@@ -258,6 +260,12 @@ SETTINGS = [
 BY_KEY = {s.key: s for s in SETTINGS}
 
 
+def lens_scale(rows: list[list[int]]) -> list[list[float | None]]:
+    """The lens's distances as [[position, metres], ...] by position; None is infinity. [] if they make no sense."""
+    out = sorted([int(p), None if d >= 0xFFFFFF or d <= 0 else d / 100] for p, d in rows)
+    return out if len(out) > 1 and any(m is not None for _, m in out) else []
+
+
 def parse(prop: dict[str, Any] | None) -> tuple[int | None, list[int], bool, bool]:
     """(value, values, can be changed, values are min/max/step) of one property from the bridge."""
     if not prop or prop.get("value") is None:
@@ -296,7 +304,8 @@ def touch_state(props: dict[str, Any]) -> dict[str, Any]:
     elif val("touch_function") == 1:
         out["reason"] = "Moving the focus spot isn't possible in the camera's current mode. Under Focus, set When you tap to Touch tracking"
     else:
-        out["reason"] = "The camera won't take a touch in its current mode"
+        locked = props.get("focus_mode") and not parse(props["focus_mode"])[2]
+        out["reason"] = FOCUS_LOCKED if locked else "The camera won't take a touch in its current mode"
     return out
 
 

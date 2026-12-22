@@ -86,6 +86,50 @@ def test_build_zip_from_an_installed_copy(tmp_path):
     assert selfupdate.zip_version(data) == "0.8.0"
 
 
+def test_build_zip_from_a_pip_install_takes_only_the_app(tmp_path):
+    """On the Pi the app is in site-packages: all of it went to the box once, 41 MB where 24 are allowed."""
+    site = tmp_path / "site-packages"
+    for name in ("multicam/__init__.py", "multicam/web/app.js", "av.libs/libx265.so", "aiohttp/web.py", "docs/other.md",
+                 "multicam_viewer-0.8.0.dist-info/METADATA"):
+        (site / name).parent.mkdir(parents=True, exist_ok=True)
+        (site / name).write_text('__version__ = "0.8.0"\n')
+    data = selfupdate.build_zip(site)
+    assert sorted(zipfile.ZipFile(io.BytesIO(data)).namelist()) == [
+        "multicam-viewer/multicam/__init__.py", "multicam-viewer/multicam/web/app.js"]
+    # A box takes it, and keeps what isn't in it
+    app = fake_install(tmp_path)
+    selfupdate.swap_in(app, selfupdate.safe_extract(data, tmp_path / "staged"), tmp_path / "backup")
+    assert (app / "multicam" / "web" / "app.js").exists() and (app / ".venv" / "keep").exists()
+    assert (app / "README.md").read_text() == "old readme"
+
+
+def test_what_a_box_is_sent_fits_and_has_no_strays():
+    from multicam.server import MAX_UPLOAD, own_release_zip
+    data = own_release_zip()
+    tops = {n.split("/")[1] for n in zipfile.ZipFile(io.BytesIO(data)).namelist()}
+    assert len(data) < MAX_UPLOAD / 4 and tops <= selfupdate.RELEASE_NAMES
+
+
+async def test_update_box_says_why_when_it_is_too_big(unused_tcp_port, monkeypatch):
+    install_fake_gphoto2(monkeypatch)
+    box = CameraManager(None)
+    box.config["cameras"] = [{"id": "usb", "name": "A7 III", "driver": "gphoto2_usb", "options": {"fps": 20}}]
+    box.load()
+    monkeypatch.setattr("multicam.server.MAX_UPLOAD", 1000)
+    runner = web.AppRunner(make_app(box, box={"app_dir": "."}))
+    await runner.setup()
+    await web.TCPSite(runner, "127.0.0.1", unused_tcp_port).start()
+    cam = RelayCamera("r1", "A7 III", {"host": f"127.0.0.1:{unused_tcp_port}"})
+    cam.start()
+    try:
+        await asyncio.wait_for(_until(lambda: cam.state.connected), 8)
+        with pytest.raises(Exception, match="too big for the box"):
+            await cam.update_box(b"x" * 5000, __version__, wait=1)
+    finally:
+        await cam.stop()
+        await runner.cleanup()
+
+
 # ----- the swap -------------------------------------------------------------------------
 def test_swap_and_roll_back(tmp_path):
     app = fake_install(tmp_path)

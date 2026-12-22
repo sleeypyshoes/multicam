@@ -36,6 +36,10 @@ async def test_phone_needs_the_pin(aiohttp_client, tmp_path, as_phone):
     client = await aiohttp_client(make_app(manager, lan=lan))
     r = await client.get("/", allow_redirects=False)
     assert r.status == 302 and r.headers["Location"] == "/login"
+    # The prompter's frame says how big things are: kept past the PIN, and nothing else is
+    for query, there in (("view=remote", "/login?view=remote"), ("view=//evil.test", "/login"), ("next=/x", "/login")):
+        r = await client.get(f"/?{query}", allow_redirects=False)
+        assert r.status == 302 and r.headers["Location"] == there
     r = await client.get("/api/state")
     assert r.status == 401 and (await r.json())["pin"]
     assert (await client.get("/stream/s1")).status == 401

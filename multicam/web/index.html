@@ -29,6 +29,10 @@
   <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
   <symbol id="i-flag" viewBox="0 0 24 24"><path d="M5 21V4M5 4h11l-2 4 2 4H5"/></symbol>
   <symbol id="i-live" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M6.3 6.3a8 8 0 0 0 0 11.4M17.7 6.3a8 8 0 0 1 0 11.4"/></symbol>
+  <symbol id="i-rotate" viewBox="0 0 24 24"><path d="M19 12a7 7 0 1 1-2.3-5.2M19.5 3.5v4.5H15"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></symbol>
+  <symbol id="i-unlock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V7a4 4 0 0 1 7.6-1.7"/></symbol>
+  <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 4v8M7.5 7a7 7 0 1 0 9 0"/></symbol>
   <symbol id="i-more" viewBox="0 0 24 24"><path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="4"/></symbol>
   <symbol id="i-full-exit" viewBox="0 0 24 24"><path d="M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5"/></symbol>
 </svg>
@@ -62,6 +66,8 @@
   <!-- One camera's settings (⋯): a large pop-up over the pictures -->
   <section id="focus" class="focus hidden">
     <div class="focus-box">
+    <!-- The picture and its switches: in the same place whatever section is open -->
+    <div class="focus-side">
     <div class="focus-view">
       <canvas id="focusImg"></canvas>
       <canvas class="histogram hidden" id="histogram" width="256" height="100"></canvas>
@@ -74,6 +80,8 @@
       </div>
       <div class="offline hidden" id="focusOffline"></div>
       <button class="btn focus-reset hidden" id="focusReset"></button>
+    </div>
+    <div class="cam-switches" id="camSwitches"></div>
     </div>
     <div class="panel-title"><b id="focusName"></b><span id="focusMeta"></span></div>
     <div class="focus-actions">
@@ -96,7 +104,7 @@
         <div class="tab" data-tab="recording"><div class="settings" id="recordingSettings"></div></div>
         <div class="tab" data-tab="monitor"><div class="tool-grid" id="toolButtons"></div></div>
       </div>
-      <!-- Values for one setting, in the middle of the sheet -->
+      <!-- Values for one setting, beside the picture, where the sections were -->
       <div class="picker hidden" id="picker">
         <div class="panel-head">
           <button class="btn quiet square" id="pickerClose" aria-label="Back"><svg class="icon"><use href="#i-back"/></svg></button>
@@ -113,6 +121,8 @@
       <div class="sheet-head"><span>Monitoring tools</span><button class="btn quiet" id="toolSheetClose">Done</button></div>
       <div class="sheet-body tools-body">
         <div class="tools-left">
+          <div class="tool-rows preview-rows" id="rotateRows"></div>
+          <div class="tool-rows preview-rows" id="holdRows"></div>
           <div class="tool-rows preview-rows" id="previewRows"></div>
           <div class="tool-rows" id="toolPicRows"></div>
         </div>
@@ -177,12 +187,14 @@
       <div class="qp-sections" id="quickOptions"></div>
       <div class="qp-kelvin hidden" id="quickKelvin"></div>
     </div>
+    <div class="qp-wheel" id="quickWheel"></div>
     <div class="qp-status" id="quickStatus" role="status" aria-live="polite"></div>
   </div>
 
-  <div id="toast" class="toast hidden" role="status"></div>
+  <div id="toasts" class="toasts" role="region" aria-label="Messages"></div>
 </div>
 <script src="/static/picture.js"></script>
+<script src="/static/wheel.js"></script>
 <script src="/static/app.js"></script>
 <script src="/static/pad.js"></script>
 </body>

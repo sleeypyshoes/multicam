@@ -141,8 +141,11 @@ async def copy_settings(source: Camera, target: Camera, keys: list[str]) -> list
         def result(status: str, **extra: Any) -> None:
             results.append({"key": key, "status": status, "wanted": value, **extra})
 
+        if target.held:
+            result("skipped", reason="the camera is on hold")
+            continue
         if not target.state.connected:
-            result("skipped", reason="camera is offline")
+            result("skipped", reason="camera is offline" if target.enabled else "the camera is turned off")
             continue
         if not value or value in ("?", "--"):
             result("skipped", reason=f"{source.name} isn't reporting it")

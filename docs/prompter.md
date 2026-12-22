@@ -13,7 +13,7 @@ in milliseconds since 1970 (UTC). Both are from multicam's clock, not the phone'
 `GET /api/ping` answers:
 
 ```json
-{"app": "multicam-viewer", "version": "0.13.0", "api": 3, "pid": 1062}
+{"app": "multicam-viewer", "version": "0.14.0", "api": 4, "pid": 1062}
 ```
 
 `version` is the app's. `api` is the version of what this document describes, and is the same number
@@ -22,7 +22,8 @@ something here is added or changed, so a newer prompter can tell what an older m
 Multicam 0.11.0 and earlier don't send `api`, although their `ready` already says 1: they also ignore
 the `source` of `/api/record_all`. `api` 2 added a camera's picture during a take, and RT passed up as `record`.
 `api` 3 added the record button inside the frame, `fps` on the live pictures, and turned the pictures
-during a take off until someone turns them on.
+during a take off until someone turns them on. `api` 4 added cameras that are turned off, cameras on hold,
+turned pictures, `?view=` for the sizes and passing messages up to the prompter.
 
 ## Starting and stopping every camera
 
@@ -31,6 +32,43 @@ stops them if any is recording and starts them if not. `source` is optional (up 
 `all` when left out) and says who asked. It comes back as `source` in the `recording` event and in
 the take, for the start and the stop separately. Don't send `camera`, which multicam uses for one
 camera's own REC button. Answers `{"ok": true, "errors": {"a1b2c3d4": null}}`, an entry a connected camera.
+
+## Cameras turned off, cameras on hold
+
+Every camera, in the snapshot, `/api/state` and each `camera` message, has:
+
+- `enabled`: false when it is turned off. It keeps its place in the list and its setup, but multicam doesn't look for
+  it or connect to it (`state.connected` is false). It is left out of `/api/record_all`, a new take's `cameras` and
+  live switching, so don't count it as a camera that is missing. Left out by older versions: take that as true.
+- `held`: true when it is on hold: nobody can change its settings, focus or preview quality on any screen, nor turn
+  it off, edit or remove it, until it is released.
+
+Both are kept between runs and are the same for every viewer. The snapshot's `hold_rec` says whether hold also locks
+a camera's own REC button (false unless someone turns it on in Tools). `/api/record_all` always includes held cameras.
+
+| Address | Does |
+|---|---|
+| `POST /api/cameras/<id>/enabled` `{"on": false}` | turns it off (or on). Can take some seconds to answer, while the camera is let go; viewers are told at once |
+| `POST /api/cameras/<id>/hold` `{"on": true}` | puts it on hold (or releases it) |
+| `POST /api/hold` `{"on": true}` | every camera. `{"rec": true}` locks the REC buttons of held cameras too |
+
+A change to a camera on hold is refused with status 423 and
+`{"ok": false, "held": true, "error": "Camera is on hold. Release it first (the padlock)"}`.
+
+Turning off the live camera makes the first one left live: a `switch` like any other, with `source: "camera_off"`.
+Turning one off here doesn't stop it if it is recording.
+
+## Turned pictures
+
+`rotation` on every camera: how far each screen turns its picture, in degrees clockwise (0, 90, 180 or 270; 0 when left
+out). It is for viewing only: the camera, its recordings and the pictures multicam sends are never turned, so a page
+that draws them itself has to turn them. `focus_boxes` and a `focus_point` stay in the camera's own frame.
+It works on hold and during a take, and is kept between runs.
+
+| Address | Does |
+|---|---|
+| `POST /api/cameras/<id>/rotation` `{"rotation": 90}` | turns one camera's picture |
+| `POST /api/rotation` `{"rotation": 90}` | every camera |
 
 ## The WebSocket, `/ws`
 
@@ -168,7 +206,7 @@ Every cut, on `/ws`:
 
 `take_id` is null when nothing is recording (the cut is then not logged). `countdown` is true for
 a cut made at the end of a countdown, and `at` is then the moment of the cut, not of the press.
-`source` is `page`, `pad` (LB / RB) or whatever was sent to `/api/switch`.
+`source` is `page`, `pad` (LB / RB), `camera_off` (the live camera was turned off) or whatever was sent to `/api/switch`.
 
 Inside the PiPrompter's frame, multicam's page also posts each cut to the parent window:
 
@@ -232,9 +270,45 @@ The `ready` message multicam sends its parent now says what it can do, so the pr
 can stop drawing its own captions:
 
 ```json
-{"type": "multicam-pad", "ready": true, "version": 3, "captions": true, "switcher": true,
- "recordButton": true}
+{"type": "multicam-pad", "ready": true, "version": 4, "captions": true, "switcher": true,
+ "recordButton": true, "toasts": true}
 ```
+
+## How big things are: `?view=`
+
+The page that holds multicam in a frame says what kind of screen it is on, in the frame's address:
+
+| Address | Sizes |
+|---|---|
+| `/?view=glass` | the prompter's own screen, read from metres away: the top bar as big as the prompter's pill (3.6vw), large values under the pictures |
+| `/?view=remote` | a phone, tablet or computer window: the same sizes as multicam on its own, growing a little with the window |
+| `/` in a frame | as `glass` (what a prompter that doesn't send it yet expects) |
+| `/` on its own | as `remote` |
+
+Only the sizes differ. The record button, captions, marks and controller work the same in both. The PIN page keeps `view`.
+
+## Messages in the corner
+
+"Marked", "Camera is on hold" and errors are cards in the bottom right corner, above any row of buttons there. Three at most,
+newest lowest. A tap anywhere on a card closes it, as does B on a controller (or Escape) when nothing is open over the page. `ok`
+and `info` go after 4 seconds, `warning` after 6, `error` stays until closed. The same message again keeps its card up longer.
+
+A prompter that would rather show them with its own:
+
+1. `toasts: true` in `ready` says this multicam can pass them up.
+2. After `ready`, the prompter posts `{"type": "multicam-host", "toasts": true}`. Any card still up is passed up and closed. From
+   the parent window only, as captions are. `false` gives them back.
+3. From then on multicam draws none and posts each one:
+
+   ```json
+   {"type": "multicam-toast", "id": 7, "kind": "warning", "text": "Wide is on hold. Tap its padlock to release it"}
+   ```
+
+   `kind` is `ok`, `info`, `warning` or `error`. A repeat comes again with a new `id`: refreshing the card is up to the prompter.
+4. B with nothing open in multicam then posts `{"type": "multicam-pad", "action": "toast-close"}` in place of `{"back": true}`: close
+   the newest message or, when there is none, do what `back` does. In a camera's quick settings B still goes back to its picture.
+
+Questions that need an answer (such as removing a camera) are not messages and stay in multicam.
 
 ## The record button in the frame
 
@@ -257,6 +331,19 @@ nothing itself: it tells the prompter, and shows what the prompter says.
 4. RT only moves the highlight to the button. Where the button isn't shown, multicam posts
    `{"type": "multicam-pad", "action": "record"}` without `press`: move to your own button, start nothing.
 
+### Full screen
+
+If only the frame is full screen, the browser shows nothing of the prompter's page, its freestyle menu included. So when
+Record would start something, multicam first leaves full screen, then posts the press. To stay full screen instead, the
+prompter makes its own page full screen:
+
+1. After `ready`, and on every `fullscreenchange`, post `{"type": "multicam-fullscreen-state", "on": false}` into the
+   frame (`on`: whether the prompter's page is full screen). The first one tells multicam the prompter can do this.
+2. Multicam's full screen button then posts `{"type": "multicam-fullscreen", "on": true}` (or false). Call
+   `document.documentElement.requestFullscreen()` (or `document.exitFullscreen()`) straight from the message handler:
+   the tap in the frame counts for the page around it. Make the whole page full screen, not the frame or the prompter
+   part, or the menu is hidden again.
+
 ## Fewer pictures a second
 
 `/frames?...&fps=10` (WebSocket) and `/stream/<camera_id>?q=light&fps=10` (for an `<img>`) send at most
@@ -271,7 +358,7 @@ uses:
 | Button | Multicam |
 |---|---|
 | A | press the highlighted button. On a camera's picture: focus in the middle, and again to let go (⋯ in the strip under it opens its settings) |
-| B | close the top layer (as Escape). In a camera's quick settings: back to its picture |
+| B | close the top layer (as Escape). With nothing open: close the newest message. In a camera's quick settings: back to its picture |
 | D-pad, left stick | move the highlight |
 | Right stick up/down | scroll |
 | LB, RB | a camera's settings (⋯): the tab before or after. Otherwise: the camera before or after in the live switcher (A cuts to it), turning live switching on first if it is off |

@@ -24,11 +24,13 @@ log = logging.getLogger(__name__)
 MAX_CAMERAS = 4
 TICK_SECONDS = 20   # how often time-based readouts (battery time left) are checked for a change
 
+ROTATIONS = (0, 90, 180, 270)
 DEFAULT_CONFIG: dict[str, Any] = {
     "layout": "auto",  # auto | 1 | 2 | 4
     "preview_quality": "",   # the last preset chosen for every camera at once ("" = never)
     "lan_access": False,     # phones and tablets on the Wi-Fi, with a PIN (see lan.py)
     "update_repo": "sleeypyshoes/multicam",   # GitHub "owner/name" the app updates from ("" = off)
+    "hold_rec": False,       # a camera on hold can't be started or stopped with its own REC button either
     "switcher": {"on": False, "camera_id": "", "countdown": False},   # live switching (switcher.py)
     "cameras": [],
 }
@@ -67,7 +69,8 @@ class CameraManager:
         if not self.config_path:
             return
         self.config["cameras"] = [
-            {"id": c.id, "name": c.name, "driver": c.driver, "options": c.options} for c in self.cameras
+            {"id": c.id, "name": c.name, "driver": c.driver, "enabled": c.enabled, "held": c.held,
+             "rotation": c.rotation, "options": c.options} for c in self.cameras
         ]
         tmp = self.config_path.with_suffix(".tmp")
         tmp.write_text(json.dumps(self.config, indent=2), encoding="utf-8")
@@ -80,6 +83,9 @@ class CameraManager:
             raise CameraError(f"Unknown camera type {driver}")
         cam = cls(entry.get("id") or uuid.uuid4().hex[:8], entry.get("name") or "Camera",
                   dict(entry.get("options") or {}))
+        cam.enabled = entry.get("enabled") is not False
+        cam.held = entry.get("held") is True
+        cam.rotation = entry.get("rotation") if entry.get("rotation") in ROTATIONS else 0
         cam.add_listener(self._on_camera_change)
         cam.on_options_changed = self.save
         cam.on_boxes = self._on_boxes
@@ -144,14 +150,19 @@ class CameraManager:
 
     async def remove(self, cam_id: str) -> None:
         cam = self.get(cam_id)
+        cam.check_hold()
+        cam.enabled = False   # so nothing starts it again meanwhile
         await cam.stop()
-        self.cameras.remove(cam)
+        if cam in self.cameras:
+            self.cameras.remove(cam)
         self.save()
         self._broadcast_list()
         self.switcher.camera_removed()
 
     async def update(self, cam_id: str, name: str | None = None, options: dict | None = None) -> Camera:
         cam = self.get(cam_id)
+        if options is not None:
+            cam.check_hold()   # it reconnects
         if name:
             cam.name = name
         if options is not None:
@@ -159,12 +170,66 @@ class CameraManager:
             if not options.get("password") and cam.options.get("password"):
                 options["password"] = cam.options["password"]
             cam.options.update(options)
-            await cam.stop()
-            cam.frames.clear()  # it may be a different camera now
-            cam.start()
+            async with cam.restarting:
+                await cam.stop()
+                cam.frames.clear()  # it may be a different camera now
+                cam.start()
         self.save()
         self._broadcast_list()
         return cam
+
+    async def set_enabled(self, cam_id: str, on: bool) -> Camera:
+        """Turn a camera on or off. Off, it stays in the list and the config, but nothing looks for it or
+        connects to it (no Bluetooth, Wi-Fi or USB), and it is left out of Record all and live switching."""
+        cam = self.get(cam_id)
+        if on == cam.enabled:
+            return cam
+        if not on:
+            cam.check_hold()
+        was_live = self.switcher.live() is cam
+        cam.enabled = on
+        self.save()
+        log.info("camera %s turned %s", cam.id, "on" if on else "off")
+        if not on:
+            self.switcher.camera_off(cam, was_live)
+        self._broadcast_list()   # shown at once: letting go of a camera can take a few seconds
+        async with cam.restarting:
+            if cam.enabled:   # as it is wanted by now
+                cam.start()
+            else:
+                await cam.stop()
+                cam.frames.clear()
+                cam.state.error = cam.state.note = None
+        self._broadcast_list()
+        return cam
+
+    def set_held(self, on: bool, cam_id: str | None = None) -> None:
+        """Hold (lock) or release a camera, or every one: while held, nobody can change its settings."""
+        cams = [self.get(cam_id)] if cam_id else self.cameras
+        changed = [c for c in cams if c.held != on]
+        for cam in changed:
+            cam.held = on
+        if changed:
+            log.info("%s: %s", "on hold" if on else "released", ", ".join(c.id for c in changed))
+            self.save()
+        for cam in changed:
+            cam.notify()
+
+    def set_rotation(self, rotation: int, cam_id: str | None = None) -> None:
+        """Turn a camera's picture (or every camera's) on every screen. Nothing is sent to the camera, so it works
+        on hold and during a take."""
+        changed = [c for c in ([self.get(cam_id)] if cam_id else self.cameras) if c.rotation != rotation]
+        for cam in changed:
+            cam.rotation = rotation
+        if changed:
+            self.save()
+        for cam in changed:
+            cam.notify()
+
+    def set_hold_rec(self, on: bool) -> None:
+        self.config["hold_rec"] = on
+        self.save()
+        self._broadcast_list()
 
     async def move(self, cam_id: str, index: int) -> None:
         cam = self.get(cam_id)
@@ -192,6 +257,8 @@ class CameraManager:
         self.save()
 
         async def one(cam: Camera) -> str | None:
+            if not cam.enabled:
+                return "Turned off, so it wasn't changed"
             if cam.preview is None and cam.state.get_extra(pv.QUALITY_KEY) is None:
                 return "Not connected, so it couldn't be changed" if not cam.state.connected else \
                     "This camera has no preview quality setting"
@@ -214,7 +281,7 @@ class CameraManager:
         goes to every listener (see ``recording_event``). ``source`` is who asked,
         for that event and the take's log.
         """
-        cams = [c for c in self.cameras if c.state.connected]
+        cams = [c for c in self.cameras if c.enabled and c.state.connected]
         delays = record_delays(cams, recording)
         if any(delays):
             log.info("record %s: holding back %s", "start" if recording else "stop",
@@ -236,6 +303,8 @@ class CameraManager:
 
     async def record_one(self, cam: Camera, recording: bool) -> None:
         """One camera's REC button: as ``Camera.record``, then the same ``recording`` event."""
+        if self.config.get("hold_rec"):
+            cam.check_hold()
         asked = time.time()
         try:
             with self._command(recording, "camera"):
@@ -287,6 +356,7 @@ class CameraManager:
             "preview_presets": list(pv.PRESETS),
             "update": self.updater.state() if self.updater else None,
             "max_cameras": MAX_CAMERAS,
+            "hold_rec": bool(self.config.get("hold_rec")),
             "take": summary(self.takes.current, recording=True) if self.takes.current else None,
             "switcher": self.switcher.to_dict(),
             "cameras": [c.to_dict() for c in self.cameras],
@@ -316,7 +386,7 @@ class CameraManager:
         # None: multicam wasn't asked (done on the camera itself, or the last camera dropped off)
         source = next((who for on, who in reversed(self._commands) if on == rolling), None)
         if rolling:
-            take = self.takes.start([{"id": c.id, "name": c.name} for c in self.cameras], source=source)
+            take = self.takes.start([{"id": c.id, "name": c.name} for c in self.cameras if c.enabled], source=source)
             self.switcher.take_started()
             self.pictures.start(take["id"])
             log.info("take %s started", take["id"])

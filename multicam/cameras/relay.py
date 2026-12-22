@@ -109,6 +109,7 @@ class RelayCamera(Camera):
         s = cam.get("state", {})
         remote_ok = bool(s.get("connected"))
         self.state.model = s.get("model") or self.state.model
+        self.state.lens = s.get("lens")
         self.state.settings = dict(s.get("settings") or {})
         self.state.options = {k: list(v) for k, v in (s.get("options") or {}).items()}
         self.state.extra = [dict(e) for e in (s.get("extra") or [])]
@@ -237,7 +238,11 @@ class RelayCamera(Camera):
                     if r.status in (404, 405):
                         raise CameraError("This box is older than v0.8, so it can't be updated from here. "
                                           "Update it once by hand (docs/relay-box.md).")
-                    data = await r.json(content_type=None)
+                    try:
+                        data = await r.json(content_type=None)
+                    except ValueError:   # not the box's own answer: aiohttp's page for a refused request
+                        raise CameraError("The update is too big for the box" if r.status == 413 else
+                                          f"The box refused the update (error {r.status})") from None
         except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
             raise CameraError(f"Couldn't send the update to the box ({exc.__class__.__name__})") from exc
         finally:

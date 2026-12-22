@@ -48,7 +48,7 @@ class Switcher:
 
     @property
     def on(self) -> bool:
-        return bool(self._cfg.get("on")) and bool(self.m.cameras)
+        return bool(self._cfg.get("on")) and bool(self.cameras)
 
     @property
     def countdown(self) -> bool:
@@ -65,12 +65,15 @@ class Switcher:
     def countdown_seconds(self, seconds: float) -> None:
         self._cfg["countdown_seconds"] = float(seconds)
 
+    @property
+    def cameras(self) -> list:
+        """The cameras that can be live: not the ones turned off."""
+        return [c for c in self.m.cameras if c.enabled]
+
     def live(self):
-        """The live camera (the first one if the saved one has gone), or None with no cameras."""
-        for c in self.m.cameras:
-            if c.id == self._cfg.get("camera_id"):
-                return c
-        return self.m.cameras[0] if self.m.cameras else None
+        """The live camera (the first one if the saved one has gone or is off), or None with no cameras."""
+        cams = self.cameras
+        return next((c for c in cams if c.id == self._cfg.get("camera_id")), cams[0] if cams else None)
 
     def _camera(self, cam_id: str | None):
         return next((c for c in self.m.cameras if c.id == cam_id), None)
@@ -130,13 +133,15 @@ class Switcher:
             return "cancelled"
         live = self.live()
         if camera_id is None and step:
-            cams = self.m.cameras
+            cams = self.cameras
             i = cams.index(live) if live in cams else 0
             target = cams[(i + (1 if step > 0 else -1)) % len(cams)]
         else:
             target = self._camera(camera_id)
             if target is None:
                 raise CameraError("No such camera")
+            if not target.enabled:
+                raise CameraError(f"{target.name} is turned off")
         if target is live:
             return "already"
         if self.countdown if countdown is None else countdown:
@@ -152,7 +157,7 @@ class Switcher:
         self._timer = None
         pending, self.pending = self.pending, None
         target = pending and self._camera(pending["camera_id"])
-        if target:
+        if target and target.enabled:
             self._do_cut(target, True, pending.get("source", "page"))
         else:
             self._broadcast()
@@ -182,6 +187,15 @@ class Switcher:
 
     def take_started(self) -> None:
         self._log_live("start")
+
+    def camera_off(self, cam, was_live: bool) -> None:
+        """A camera was turned off. If it was the live one, the first one left is live now: a cut like any other."""
+        if self.pending and self.pending["camera_id"] == cam.id:
+            self._cancel()
+        if was_live and self.on:
+            self._do_cut(self.live(), False, "camera_off")
+        else:
+            self._broadcast()
 
     def camera_removed(self) -> None:
         if self.pending and not self._camera(self.pending["camera_id"]):

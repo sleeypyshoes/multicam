@@ -25,8 +25,9 @@
 html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); overflow: hidden;
   user-select: none; -webkit-user-select: none; touch-action: manipulation; }
 button, input, select { font: inherit; color: inherit; }
-/* Inside the PiPrompter: as big as its own Prompter / Multicam pill, which is 3.6vw high */
-:root.in-frame { --bar-btn: clamp(50px, 3.6vw, 110px); --bar-font: clamp(16px, 1.7vw, 52px); }
+/* On the prompter's glass, read from metres away: as big as its own Prompter / Multicam pill, which is 3.6vw high.
+   Everywhere else (a window, a phone, the prompter's remote) the sizes above. See VIEW in app.js. */
+:root.glass { --bar-btn: clamp(50px, 3.6vw, 110px); --bar-font: clamp(16px, 1.7vw, 52px); }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .hidden { display: none !important; }
 .icon { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round;
@@ -99,6 +100,15 @@ button, input, select { font: inherit; color: inherit; }
   padding: 0 6px 6px; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
 .grid.n2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .grid.n4 { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(2, minmax(0, 1fr)); }
+/* Upright pictures (turned 90 or 270 degrees). See settleGrid(): tiles keep their order, and change size once. */
+.grid.n2.uw { grid-template-columns: minmax(0, .6fr) minmax(0, 1fr); }
+.grid.n2.wu { grid-template-columns: minmax(0, 1fr) minmax(0, .6fr); }
+@media (min-aspect-ratio: 1/1) {
+  .grid.all-upright { grid-template-columns: repeat(var(--shown), minmax(0, 1fr)); grid-template-rows: minmax(0, 1fr); }
+  .grid.all-upright > .tile.empty { display: none; }
+}
+/* Beside an upright picture: the panel's colour, not black bars */
+.tile.upright > .pic, .focus-view.upright, .switch-item.upright .card-pic { background: var(--panel); }
 .tile { position: relative; background: #000; border-radius: var(--radius); overflow: hidden; display: flex;
   flex-direction: column; cursor: pointer; min-height: 0; min-width: 0; container-type: inline-size; }
 .tile::after { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; z-index: 3;
@@ -119,6 +129,15 @@ canvas { display: block; }
   display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; min-width: 0;
   font-variant-numeric: tabular-nums; }
 .badge .label { overflow: hidden; text-overflow: ellipsis; }
+/* The preview's own frame rate. The number has room for 3 digits, so the badge never changes size. */
+.fps-badge { position: absolute; left: 10px; bottom: 8px; z-index: 1; padding: 3px 8px; border-radius: 6px; font-size: 13px;
+  font-weight: 600; white-space: pre; background: rgba(0, 0, 0, .72); color: #d5d9dd; pointer-events: none;
+  font-variant-numeric: tabular-nums; transition: opacity .15s; }
+.fps-badge .num { display: inline-block; width: 4.4ch; text-align: right; }
+.fps-badge.low { background: var(--warn); color: #000; }
+.fps-badge.bad { background: var(--rec); color: #fff; }
+.fps-badge.away, .is-frozen .fps-badge { opacity: 0; }
+.glass .tile .fps-badge { font-size: clamp(13px, 1.9cqw, 18px); }
 .status { width: 10px; height: 10px; border-radius: 50%; background: #6b7178; flex-shrink: 0; transition: background-color .25s; }
 .status.ok { background: var(--ok); }
 .status.wait { background: var(--warn); }
@@ -134,6 +153,7 @@ canvas { display: block; }
 @container (max-width: 380px) {
   .badge { font-size: 13px; padding: 4px 7px; gap: 5px; }
   .top-left, .top-right { top: 6px; gap: 4px; }
+  .fps-badge { left: 5px; bottom: 5px; font-size: 11px; padding: 2px 6px; }
   .top-left { left: 6px; max-width: 44%; } .top-right { right: 6px; max-width: 54%; }
 }
 .meta-line { display: block; color: var(--muted); font-size: 13px; }
@@ -142,8 +162,9 @@ canvas { display: block; }
 /* Readouts sit on solid black under the picture, so a bright scene can't wash them out. Each value is a
    button that opens the quick picker; quick controls (focus, AF, REC, ⋯) sit at the right end. */
 .bottom { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; background: #000; padding: 4px 8px 6px;
-  font-size: clamp(16px, 3.4cqw, 30px); line-height: 1.2; font-weight: 600; font-variant-numeric: tabular-nums;
+  font-size: clamp(16px, 2.6cqw, 22px); line-height: 1.2; font-weight: 600; font-variant-numeric: tabular-nums;
   cursor: default; }
+.glass .bottom { font-size: clamp(16px, 3.4cqw, 30px); }
 .bottom:empty { display: none; }
 .readouts { display: flex; flex: 1 1 auto; justify-content: space-between; align-items: center; gap: 2px 6px; min-width: 0; }
 .quick-actions { display: flex; align-items: center; gap: 6px; margin-left: auto; flex: none; }
@@ -176,10 +197,11 @@ canvas { display: block; }
 .chip.rec-btn.on.armed { background: #3a0f0d; }
 @keyframes arm { 50% { box-shadow: inset 0 0 0 2px var(--rec), 0 0 0 3px rgba(224, 50, 42, .35); } }
 @media (pointer: coarse) { .chip, .bottom .q:not(.chip) { min-height: 44px; } .chip { min-width: 44px; } }
-/* Narrower tiles: focus mode and AF move to the full settings (⋯), then (very narrow) EV. Values still tap to change. */
+/* Narrower tiles: AF moves to the full settings (⋯), then (very narrow) focus mode and EV. Values still tap to change. */
 .chip.focus_mode .area { color: var(--muted); }
 @container (max-width: 760px) { .chip.focus_mode .area { display: none; } }
-@container (max-width: 560px) { .bottom .chip.focus_mode, .bottom .chip.af { display: none; } }
+@container (max-width: 560px) { .bottom .chip.af { display: none; } .bottom .chip.focus_mode { min-width: 4.4em; } }
+@container (max-width: 340px) { .bottom .chip.focus_mode { display: none; } }
 @container (max-width: 440px) {
   .bottom { gap: 2px 6px; padding: 2px 4px 4px; }
   .bottom .q:not(.chip) { padding: 3px 4px; }
@@ -188,7 +210,29 @@ canvas { display: block; }
   .chip.rec-btn:not(.armed):not(.on) .rec-word { display: none; }
 }
 @container (max-width: 340px) { .bottom .q.exposure_comp { display: none; } }
-@container (max-width: 300px) { .readouts { flex-wrap: wrap; justify-content: flex-start; } .quick-actions { flex: 1 0 100%; justify-content: flex-end; } }
+@container (max-width: 300px) { .readouts { flex-wrap: wrap; justify-content: flex-start; } .quick-actions { flex: 1 0 100%; gap: 3px; }
+  .quick-actions .chip { flex: 1 1 36px; min-width: 0; padding: 0 3px; } }
+
+/* On hold: the values stay readable, with a padlock, and can't be tapped open */
+.chip .icon { width: 1.3em; height: 1.3em; }
+.chip.hold, .chip.rotate { padding: 0 8px; }
+.chip.hold.on { background: var(--accent); color: var(--on-accent); }
+.bottom .q .icon { width: .7em; height: .7em; margin-right: 4px; color: var(--accent); }
+.bottom .q + .q .icon { display: none; }   /* one padlock for the row */
+
+/* Cameras that are off: one slim row under the pictures */
+.off-row { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; }
+.off-tile { flex: 1 1 260px; min-width: 0; display: flex; align-items: center; gap: 10px; background: var(--panel);
+  border-radius: var(--radius); padding: 2px 4px 2px 14px; color: var(--muted); font-size: 16px; }
+.off-tile b { color: var(--text); opacity: .7; font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.off-tile .icon { width: 18px; height: 18px; }
+.off-tile .btn { margin-left: auto; min-height: 44px; }
+.offline .turn-off { margin-top: 6px; color: var(--text); }
+.cam-switches { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
+.cam-switches .hint { flex: 1 1 240px; font-size: 14px; }
+.cam-switches .label { min-width: 5.4em; text-align: left; }   /* as wide for either wording, so nothing beside it moves */
+#holdBtn .label { min-width: 4em; }
+.cam-row.off .info { opacity: .6; }
 
 /* ---------- quick picker ---------- */
 .quick-backdrop { position: absolute; inset: 0; z-index: 15; background: transparent; }
@@ -225,6 +269,42 @@ canvas { display: block; }
 .qp-kelvin-row input[type=number] { width: 6.2em; min-height: 44px; padding: 4px 8px; font-size: 18px;
   background: var(--bg); border: 1px solid var(--line); border-radius: 8px; user-select: text; -webkit-user-select: text; }
 .qp-kelvin-row input[type=range] { flex: 1; min-width: 0; min-height: 36px; accent-color: var(--accent); }
+/* The focus wheel (wheel.js) */
+.qp-wheel { flex: none; margin-top: auto; padding: 0 12px; }
+.qp-wheel .focus-wheel { border-top: 1px solid var(--line); padding: 10px 0 12px; }
+.tab > .focus-wheel { background: var(--raised); border-radius: var(--radius); padding: 10px 12px; margin-bottom: 10px; }
+.fw-head { display: flex; align-items: center; gap: 10px; height: 52px; margin-bottom: 8px; }
+.fw-text { flex: 1; min-width: 0; line-height: 1.25; }
+.fw-text b { display: block; font-size: 19px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.focus-wheel.manual .fw-text b { color: var(--warn); }
+.fw-about { color: var(--muted); font-size: 14px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.focus-wheel.error .fw-about { color: #ff8a83; }
+.btn.fw-back { background: var(--warn); color: var(--on-accent); padding: 0 14px; }
+.btn.fw-back:hover { background: #ffc04d; }
+.btn.fw-back:disabled { visibility: hidden; }
+.fw-track { position: relative; height: 64px; border-radius: 10px; background: #000; overflow: hidden; cursor: grab;
+  touch-action: pan-y; user-select: none; -webkit-user-select: none; box-shadow: inset 0 0 0 1px var(--line); }
+.moving .fw-track { cursor: grabbing; box-shadow: inset 0 0 0 2px var(--accent); }
+.fw-tape { position: absolute; left: 50%; top: 0; width: 2401px; height: 100%; transition: transform .15s linear;
+  background: repeating-linear-gradient(90deg, #7b828a 0 1px, transparent 1px 24px) 0 100% / 100% 14px no-repeat,
+    repeating-linear-gradient(90deg, #d5d9dd 0 2px, transparent 2px 120px) 0 100% / 100% 24px no-repeat; }
+.moving .fw-tape { transition: none; }
+.fw-tape span { position: absolute; top: 8px; transform: translateX(-50%); font-size: 15px; font-weight: 600; white-space: nowrap; }
+.fw-needle { position: absolute; left: calc(50% - 1.5px); bottom: 0; width: 3px; height: 32px; background: var(--accent); border-radius: 2px; }
+.fw-knob, .drive .fw-tape { display: none; }
+.drive .fw-knob { display: block; position: absolute; top: 8px; width: 76px; height: 48px; margin-left: -38px; border-radius: 10px;
+  background: var(--raised-2); box-shadow: inset 0 0 0 2px var(--muted); transition: left .18s var(--ease); z-index: 1; }
+.drive.moving .fw-knob { transition: none; background: var(--accent); box-shadow: none; }
+.drive .fw-needle { height: 100%; opacity: .35; }
+.fw-ends { display: flex; justify-content: space-between; color: var(--muted); font-size: 13px; padding: 4px 2px 0; }
+.focus-wheel:not(.drive) .fw-ends { display: none; }
+.focus-wheel.locked .fw-track { opacity: .4; cursor: default; }
+.chip.focus_mode.mf { background: var(--warn); color: var(--on-accent); }
+.chip.focus_mode.mf .area { color: inherit; font-variant-numeric: tabular-nums; }
+.chip.af.back { box-shadow: inset 0 0 0 2px var(--warn); color: var(--warn); }
+@container (min-width: 761px) { .chip.focus_mode { min-width: 8.2em; } }   /* the same in MF, so the values beside it stay put */
+.chip.af { min-width: 4.4em; }     /* as wide for AF as for AF-C, so nothing beside it moves */
+
 .qp-status { flex: none; padding: 0 16px; font-size: 14px; line-height: 1.35; color: var(--muted); }
 .qp-status:empty { display: none; }
 .qp-status.busy, .qp-status.error { padding: 8px 16px 12px; }
@@ -245,23 +325,22 @@ canvas { display: block; }
 .focus { position: absolute; inset: 0; z-index: 5; background: rgba(0, 0, 0, .45); display: grid; place-items: center; }
 .focus-box { position: relative; width: min(1500px, 94%); height: 92%; min-height: 0; background: var(--panel); border-radius: 18px;
   overflow: hidden; box-shadow: 0 0 0 1px var(--line), 0 16px 60px rgba(0, 0, 0, .7); padding: 14px 18px 0; display: grid;
-  gap: 12px 16px; grid-template-columns: minmax(0, 1fr) auto auto; grid-template-rows: auto auto minmax(0, 1fr);
-  grid-template-areas: "title actions done" "tabs tabs tabs" "body body body"; align-items: center; }
-.focus-view { grid-area: view; position: relative; display: none; align-items: center; justify-content: center; min-width: 0;
-  min-height: 0; width: 100%; height: 100%; background: #000; border-radius: 10px; overflow: hidden; }
+  gap: 12px 16px; grid-template-columns: minmax(0, 45fr) minmax(0, 55fr) auto; grid-template-rows: auto auto minmax(0, 1fr);
+  grid-template-areas: "title actions done" "side tabs tabs" "side body body"; align-items: center; }
+/* The picture keeps its place and size in every section; only the settings beside it (or under it) change and scroll */
+.focus-side { grid-area: side; align-self: stretch; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 12px;
+  padding-bottom: 18px; overflow: hidden auto; scrollbar-width: none; }
+.focus-view { position: relative; flex: none; display: flex; align-items: center; justify-content: center; min-width: 0;
+  width: 100%; aspect-ratio: 16 / 9; max-height: 62vh; container-type: inline-size; background: #000; border-radius: 10px; overflow: hidden; }
 .focus-box > .panel-title { grid-area: title; }
-.focus-actions { grid-area: actions; display: flex; gap: 8px; }
+#focusMeta { display: block; min-height: 57px; }   /* three lines, whatever a camera reports: the picture stays put from one to the next */
+.focus-actions { grid-area: actions; justify-self: end; display: flex; gap: 8px; }
 .focus-actions .btn, #backBtn { min-height: 56px; }
 .focus-actions .square { width: 56px; }
 #focusRecBtn { min-width: 11em; }
 #backBtn { grid-area: done; padding: 0 28px; font-size: 18px; }
 .focus-box > .tabs { grid-area: tabs; }
-.focus-box > .panel-body { grid-area: body; align-self: stretch; padding-bottom: 24px; }
-/* Monitor: its tools (and the histogram) draw on the picture, so only there the pop-up has one */
-.focus.monitoring .focus-box { grid-template-rows: auto auto minmax(0, 1fr) auto;
-  grid-template-areas: "title actions done" "tabs tabs tabs" "view view view" "body body body"; }
-.focus.monitoring .focus-view { display: flex; }
-.focus.monitoring .panel-body { max-height: 34vh; }
+.focus-box > .panel-body { grid-area: body; align-self: stretch; padding-bottom: 24px; scrollbar-gutter: stable; }
 .histogram { position: absolute; left: 14px; bottom: 14px; width: 256px; height: 100px; border-radius: 8px; }
 .is-frozen .histogram { bottom: 54px; }
 .legend { position: absolute; right: 14px; top: 14px; background: rgba(0, 0, 0, .82); border-radius: 8px; padding: 10px 14px;
@@ -322,9 +401,9 @@ canvas.can-focus { cursor: crosshair; }
 .action-row .btn:hover { background: #30353a; }
 .tool-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(170px, 46%), 1fr)); gap: 8px; }
 .tool-grid .btn { padding: 0 6px; min-height: 56px; }
-.picker { position: absolute; inset: 0; margin: auto; width: min(860px, 100%); height: min(660px, 100%); background: var(--panel);
-  padding: 14px; display: flex; flex-direction: column; gap: 12px; z-index: 3; border-radius: 16px;
-  box-shadow: 0 0 0 1px var(--line), 0 0 0 100vmax rgba(0, 0, 0, .65); }
+/* In place of the sections and settings, so the picture stays in sight while values are tried */
+.picker { position: relative; grid-area: 2 / 2 / 4 / 4; align-self: stretch; min-width: 0; min-height: 0; background: var(--panel);
+  padding-bottom: 18px; display: flex; flex-direction: column; gap: 12px; z-index: 3; }
 .options { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(98px, 1fr)); gap: 8px;
   overflow-y: auto; align-content: start; scrollbar-width: thin; }
 .options.words { grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr)); }
@@ -400,16 +479,29 @@ canvas.can-focus { cursor: crosshair; }
 .found { display: flex; flex-direction: column; gap: 8px; }
 .empty-note { color: var(--muted); line-height: 1.5; }
 
-.toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: var(--text); color: #111;
-  padding: 14px 20px; border-radius: var(--radius); font-size: 17px; font-weight: 600; z-index: 50; max-width: 90vw;
-  box-shadow: 0 8px 30px rgba(0, 0, 0, .5); }
-.toast.error { background: var(--rec); color: #fff; }
+/* Messages: cards in the bottom right corner, newest lowest. placeToasts() in app.js keeps them above a strip of
+   buttons there. A tap anywhere on one closes it. */
+.toasts { position: absolute; right: 12px; bottom: 12px; z-index: 50; display: flex; flex-direction: column; gap: 8px;
+  align-items: stretch; width: min(360px, 90vw); pointer-events: none; }
+.glass .toasts { width: max(360px, 19vw); }
+.toast { --edge: var(--muted); pointer-events: auto; display: flex; align-items: center; gap: 4px; min-height: 48px;
+  padding: 2px 2px 2px 14px; border: 1px solid var(--line); border-left: 5px solid var(--edge); border-radius: var(--radius);
+  background: var(--panel); color: var(--text); font-size: 15px; line-height: 1.35; font-weight: 500; text-align: left;
+  box-shadow: 0 8px 30px rgba(0, 0, 0, .5); cursor: pointer; animation: toast-in .2s var(--ease); }
+.glass .toast { font-size: clamp(15px, .95vw, 30px); }
+.toast.ok { --edge: var(--ok); } .toast.warning { --edge: var(--warn); } .toast.error { --edge: var(--rec); }
+.toast .t { flex: 1; min-width: 0; padding: 7px 0; overflow-wrap: anywhere; max-height: 9em; overflow-y: auto; }
+.toast button { flex: none; width: 44px; height: 44px; border: 0; border-radius: 10px; background: none; color: var(--muted);
+  display: grid; place-items: center; cursor: pointer; }
+.toast button:hover { background: var(--raised-2); color: var(--text); }
+.toast.again { animation: toast-again .3s ease; }
+@keyframes toast-in { from { opacity: 0; transform: translateX(24px); } }
+@keyframes toast-again { 50% { background: var(--raised-2); } }
 
 /* ---------- movement: things slide or fade to where they're going instead of popping ---------- */
-.focus, .sheet-backdrop, .toast, .picker, .quick-pop { transition: opacity .2s ease, visibility .2s, transform .28s var(--ease); }
+.focus, .sheet-backdrop, .picker, .quick-pop { transition: opacity .2s ease, visibility .2s, transform .28s var(--ease); }
 .sheet { transition: transform .28s var(--ease); }
 .focus.hidden, .sheet-backdrop.hidden, .picker.hidden, .quick-pop.hidden { display: flex !important; visibility: hidden; opacity: 0; pointer-events: none; }
-.toast.hidden { display: block !important; visibility: hidden; opacity: 0; transform: translate(-50%, 12px); }
 .focus.hidden { display: grid !important; transform: translateY(24px); }
 .sheet-backdrop.hidden .sheet { transform: translateY(40px); }
 .picker.hidden { transform: translateY(16px); }
@@ -417,7 +509,7 @@ canvas.can-focus { cursor: crosshair; }
 /* shown at once (it takes the keyboard focus straight away), faded out when closed */
 .quick-pop:not(.hidden) { transition: opacity .2s ease, visibility 0s, transform .28s var(--ease); }
 .quick-pop.sheet-mode.hidden { transform: translateY(40px); }
-@media (prefers-reduced-motion: reduce) { * { transition-duration: .01ms !important; } }
+@media (prefers-reduced-motion: reduce) { * { transition-duration: .01ms !important; } .toast { animation: none !important; } }
 
 /* ---------- phones and tablets: notches, rounded corners and home bars ----------
    The app box stops short of them (0 on a PC), and everything inside is placed against the box,
@@ -426,7 +518,6 @@ canvas.can-focus { cursor: crosshair; }
   bottom: env(safe-area-inset-bottom, 0px); left: env(safe-area-inset-left, 0px); }
 .sheet { padding-bottom: env(safe-area-inset-bottom, 0px); }
 .sheet-backdrop { padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) 0 env(safe-area-inset-left, 0px); }
-.toast { bottom: calc(24px + env(safe-area-inset-bottom, 0px)); }
 html:fullscreen { background: var(--bg); }
 html:-webkit-full-screen { background: var(--bg); }
 .btn, .tile, .setting { touch-action: manipulation; }
@@ -459,21 +550,58 @@ html:-webkit-full-screen { background: var(--bg); }
   .preview-cams .hint { grid-column: 1 / -1; margin-bottom: 4px; }
 }
 @media (max-aspect-ratio: 1/1) {
-  .grid.n2 { grid-template-columns: minmax(0, 1fr); grid-template-rows: repeat(2, minmax(0, 1fr)); }
+  .grid.n2, .grid.n2.uw, .grid.n2.wu { grid-template-columns: minmax(0, 1fr); grid-template-rows: repeat(2, minmax(0, 1fr)); }
 }
-/* A phone or an upright tablet: the buttons get a row of their own */
 @media (max-width: 820px) {
-  .focus-box { width: calc(100% - 16px); height: 95%; gap: 10px; padding: 10px 10px 0; grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-rows: auto auto auto minmax(0, 1fr); grid-template-areas: "title done" "actions actions" "tabs tabs" "body body"; }
-  .focus.monitoring .focus-box { grid-template-rows: auto auto auto minmax(0, 1fr) auto;
-    grid-template-areas: "title done" "actions actions" "tabs tabs" "view view" "body body"; }
-  .focus-actions #focusRecBtn { flex: 1; }
+  .focus-box { width: calc(100% - 16px); height: 95%; gap: 10px; padding: 10px 10px 0; }
   #backBtn { padding: 0 18px; }
+}
+/* On a smaller picture, what is drawn over it is smaller too */
+@container (max-width: 480px) {
+  .focus-badges { top: 8px; left: 8px; }
+  .focus-badges .badge { font-size: 13px; padding: 4px 8px; }
+  .histogram { left: 8px; bottom: 8px; width: 42%; height: auto; aspect-ratio: 256 / 100; }
+  .legend { right: 8px; top: 8px; padding: 6px 8px; gap: 2px; font-size: 11px; line-height: 1.2; }
+  .legend i { width: 11px; height: 11px; }
+}
+/* A phone or a tablet held upright: the picture is a band across the top, everything else goes under it */
+@media (max-aspect-ratio: 1/1) {
+  .focus-box { gap: 8px; grid-template-columns: minmax(0, 1fr) auto auto; grid-template-rows: auto auto auto auto minmax(0, 1fr);
+    grid-template-areas: "title title done" "view view view" "actions actions switches" "tabs tabs tabs" "body body body"; }
+  .focus-side { display: contents; }
+  .focus-view { grid-area: view; max-height: 40vh; }
+  .focus-box .cam-switches { grid-area: switches; flex-wrap: nowrap; gap: 8px; }
+  .cam-switches .hint { display: none; }
+  .focus-actions { justify-self: stretch; }
+  #backBtn { justify-self: end; }
+  .focus-actions #focusRecBtn { flex: 1; min-width: 0; padding: 0 8px; }
+  .focus-actions .btn, .focus-box .cam-switches .btn, #backBtn { min-height: 48px; }
+  .picker { grid-area: 4 / 1 / 6 / 4; }
+}
+@media (max-width: 620px) and (max-aspect-ratio: 1/1) {
+  .cam-switches .label { display: none; }
+  .cam-switches .btn, .focus-actions .square { width: 48px; padding: 0; }
+  .focus-actions #focusRecBtn { padding: 0 4px; font-size: 15px; line-height: 1.1; }
+}
+@media (max-width: 360px) and (max-aspect-ratio: 1/1) {
+  .cam-switches .btn, .focus-actions .square { width: 40px; }
+  .focus-actions, .focus-box .cam-switches { gap: 6px; }
+  .focus-actions #focusRecBtn { font-size: 13px; }
+  #focusRecBtn .label { white-space: normal; }
+}
+/* Little room: two lines, so the picture is in the same place for every camera. A warning or an update button gets all it needs */
+@media (max-width: 620px), (max-height: 640px) {
+  #focusMeta { min-height: 0; height: 2.6em; line-height: 1.3; font-size: 13px; overflow: hidden; }
+  #focusMeta .meta-line { display: inline; }
+  #focusMeta .meta-line::before { content: " · "; }
+  #focusMeta:has(button, .warn, .bad) { height: auto; min-height: 2.6em; }
 }
 @media (max-width: 520px) {
   .sheet, .sheet.wide { height: auto; max-height: min(96vh, 100%); border-radius: 16px 16px 0 0; }
   .manager-body { padding: 8px 14px 18px; gap: 18px; }
   .lan-box .lan-on { grid-template-columns: 1fr; }
+  .cam-row { flex-wrap: wrap; justify-content: flex-end; gap: 4px 12px; }   /* the buttons under the name */
+  .cam-row .info { flex: 1 1 calc(100% - 40px); }
   .lan-box img.qr { width: 180px; height: 180px; }
   .tool-rows { padding: 8px 14px 18px; }
   .choices .btn { min-height: 44px; }
@@ -483,7 +611,10 @@ html:-webkit-full-screen { background: var(--bg); }
   .sheet.wide:not(.tools) { height: 100%; }
   .sheet-head { padding-top: 4px; }
   .focus-box { gap: 8px 12px; padding: 8px 12px 0; height: 97%; }
-  .picker { gap: 8px; padding: 8px; }
+  .picker { gap: 8px; padding-bottom: 8px; }
+  .focus-side .hint { display: none; }
+  .focus-side .btn.toggle { padding: 0 10px; font-size: 15px; }
+  .focus-actions .btn, #backBtn { min-height: 48px; }
   .btn.big { min-height: 54px; }
   .setting { min-height: 76px; padding: 8px 12px; }
 }
@@ -583,7 +714,6 @@ html:-webkit-full-screen { background: var(--bg); }
 .captions span { max-width: 1100px; max-height: 2.5em; overflow: hidden; display: flex; flex-direction: column;
   justify-content: flex-end; }
 #app.captions-on .grid, #app.captions-on .focus { bottom: var(--capbar); }
-#app.captions-on .toast { bottom: calc(var(--capbar) + 16px); }
 @media (max-width: 520px), (max-height: 500px) { :root { --capbar: 64px; } .captions { font-size: 19px; } }
 
 /* The switch log */

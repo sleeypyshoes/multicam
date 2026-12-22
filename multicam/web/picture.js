@@ -22,6 +22,7 @@ const tools = {
   falseColour: false, histogram: false,
   guides: false, thirds: true, centre: false, safe: false, frame: "Off",
   focusBoxes: true,   // the camera's own focus, face and tracking frames
+  fps: true,          // each picture's own frame rate on this screen, in its corner
   captions: true,   // the PiPrompter's live captions, when multicam is in its frame
   cams: {},   // camId -> { squeeze: 1, lut: "", lutOn: false }
 };
@@ -102,7 +103,7 @@ function getLut(name) {
     .then((t) => { luts.set(name, parseCube(t)); redrawAll(); })
     .catch(() => {
       luts.set(name, "failed");
-      if (typeof toast === "function") toast(`Couldn't load the LUT “${name}”`, true);
+      if (typeof toast === "function") toast(`Couldn't load the LUT “${name}”`, "error");
     });
   return null;
 }
@@ -238,6 +239,7 @@ gpu.canvas.addEventListener("webglcontextrestored", () => { gpu.gl = null; redra
 
 // ---------------------------------------------------------------- players
 const players = new Map();   // camId -> Player
+const RATE_MS = 3000;        // the frame rate shown is over this long
 
 // Pictures arrive over a WebSocket (/frames/<id>): one binary message each, a 4-byte sequence
 // number then the JPEG. (The page used to read the multipart /stream with fetch(), which Safari on
@@ -263,12 +265,20 @@ function decodeJpeg(bytes) {
   });
 }
 
+const sameBytes = (a, b) => {
+  if (!a || a.length !== b.length) return false;   // two different pictures hardly ever have the same length
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+};
+
 class Player {
   constructor(id) {
     this.id = id;
     this.bitmap = null;
     this.frameAt = 0;       // when the last *new* picture arrived
-    this.times = [];        // arrival times of recent pictures, for the frame rate
+    this.times = [];        // when each new picture of the last RATE_MS was shown, for the frame rate
+    this.since = 0;         // when it started playing
+    this.last = null;       // the picture before, as it came
     this.views = new Set();
     this.wanted = false;    // on screen: should be playing (unless the page is hidden)
     this.abort = null;      // set while connected or connecting
@@ -295,7 +305,8 @@ class Player {
     const play = this.wanted && !document.hidden;
     if (play && !this.abort) {
       this.abort = new AbortController();
-      this.frameAt = performance.now();
+      this.frameAt = this.since = performance.now();
+      this.times = [];
       this.connect(this.abort.signal);
     } else if (!play && this.abort) {
       this.abort.abort();
@@ -305,10 +316,15 @@ class Player {
     }
   }
 
-  fps() {
-    const t = this.times.filter((x) => performance.now() - x < 3000);
-    return t.length > 1 ? Math.round((1000 * (t.length - 1)) / (t[t.length - 1] - t[0])) : 0;
+  // New pictures a second over the last 3 seconds; repeats of the same picture don't count. null: too soon to say.
+  rate() {
+    const now = performance.now(), t = this.times.filter((x) => now - x < RATE_MS);
+    if (!this.abort || (now - this.since < 1500 && t.length < 4)) return null;
+    if (t.length < 2) return t.length / (RATE_MS / 1000);
+    const gap = (t[t.length - 1] - t[0]) / (t.length - 1), quiet = now - t[t.length - 1];
+    return 1000 / (quiet > 2 * gap ? (now - t[0]) / t.length : gap);   // none for a while: let it fall
   }
+  fps() { return Math.round(this.rate() || 0); }
 
   destroy() {
     this.stop();
@@ -329,7 +345,11 @@ class Player {
       const seq = new DataView(e.data).getUint32(0);
       if (seq === this.seq) return;
       this.seq = seq;
-      this.next = new Uint8Array(e.data, 4);   // newest wins: replaces any picture not yet decoded
+      const jpeg = new Uint8Array(e.data, 4);
+      // Some cameras send the same picture twice: nothing to decode or draw
+      if (this.bitmap && sameBytes(this.last, jpeg)) { this.frameAt = performance.now(); return; }
+      this.last = jpeg;
+      this.next = jpeg;   // newest wins: replaces any picture not yet decoded
       this.decode(signal);
     };
     // The app restarted, the network blinked or the PIN changed (the main connection in app.js
@@ -353,9 +373,9 @@ class Player {
         if (this.bitmap) this.bitmap.close();
         this.bitmap = bmp;
         this.frameAt = performance.now();
-        this.times = [...this.times.slice(-29), this.frameAt];
+        this.times = [...this.times.filter((x) => this.frameAt - x < RATE_MS), this.frameAt];
         this.redraw();
-      } catch { /* a damaged picture: wait for the next */ }
+      } catch { this.last = null; /* a damaged picture: wait for the next */ }
     }
     this.next = null;
     this.decoding = false;
@@ -378,6 +398,8 @@ function playerFor(id) {
   return players.get(id);
 }
 function redrawAll() { for (const p of players.values()) p.redraw(); }
+// At once rather than on the next frame: when the layout changes, the pictures change size in the same step
+function drawAllNow() { for (const p of players.values()) for (const v of p.views) drawView(v, p); }
 
 // Shows a camera in a canvas. `hist` is an optional canvas for the histogram.
 function attachView(canvas, camId, hist = null) {
@@ -407,12 +429,27 @@ function playOnly(ids, slow = []) {
   for (const id of ids) { playerFor(id).setLimit(slow.includes(id) ? SLOW_FPS : 0); playerFor(id).start(); }
 }
 
+// ---------------------------------------------------------------- turned pictures
+// A camera's picture can be shown turned clockwise by 0, 90, 180 or 270 degrees, the same on every screen. Only the
+// drawing turns. Places on the picture (taps, focus frames) stay in the camera's own frame, 0..1 from its top left.
+const rotations = new Map();   // camId -> degrees
+const rotationOf = (id) => rotations.get(id) || 0;
+function setRotation(id, degrees = 0) {
+  if (rotationOf(id) === degrees) return;
+  rotations.set(id, degrees);
+  players.get(id)?.redraw();
+}
+// A place in the camera's frame -> where it is on the turned picture, and back
+const toScreen = (rot, x, y) => (rot === 90 ? [1 - y, x] : rot === 180 ? [1 - x, 1 - y] : rot === 270 ? [y, 1 - x] : [x, y]);
+const toCamera = (rot, u, v) => toScreen((360 - rot) % 360, u, v);
+
 // ---------------------------------------------------------------- drawing
 function drawView(view, player) {
   const { canvas, ctx } = view, bmp = player.bitmap, box = canvas.parentElement;
   if (!bmp || !box || !box.clientWidth || !box.clientHeight) return;
   const cam = camTools(view.camId);
-  const shape = (bmp.width * cam.squeeze) / bmp.height;
+  const rotation = rotationOf(view.camId), upright = rotation % 180 === 90;
+  const own = (bmp.width * cam.squeeze) / bmp.height, shape = upright ? 1 / own : own;
   const cssW = Math.min(box.clientWidth, box.clientHeight * shape), cssH = cssW / shape;
   const scale = Math.min(window.devicePixelRatio || 1, 1920 / cssW);
   const w = Math.max(1, Math.round(cssW * scale)), h = Math.max(1, Math.round(cssH * scale));
@@ -422,7 +459,16 @@ function drawView(view, player) {
 
   const lut = cam.lutOn && cam.lut ? cam.lut : "";
   const needsGpu = tools.zebra || tools.peaking || tools.falseColour || lut;
-  if (!needsGpu || !gpu.draw(ctx, bmp, w, h, lut, scale)) ctx.drawImage(bmp, 0, 0, w, h);
+  // The picture is drawn the camera's way up (pw x ph) onto a turned canvas; the rest is drawn the viewer's way up
+  const [pw, ph] = upright ? [h, w] : [w, h];
+  if (rotation) {
+    ctx.save();
+    ctx.translate(w / 2, h / 2);
+    ctx.rotate((rotation * Math.PI) / 180);
+    ctx.translate(-pw / 2, -ph / 2);
+  }
+  if (!needsGpu || !gpu.draw(ctx, bmp, pw, ph, lut, scale)) ctx.drawImage(bmp, 0, 0, pw, ph);
+  if (rotation) ctx.restore();
   if (tools.guides) drawGuides(ctx, w, h, scale);
   drawFocus(ctx, view.camId, w, h, scale);
 
@@ -492,12 +538,17 @@ function bracket(ctx, x, y, w, h, colour, scale) {
 }
 
 function drawFocus(ctx, id, w, h, scale) {
-  if (tools.focusBoxes) for (const b of focusBoxes.get(id) || [])
-    bracket(ctx, b.x * w, b.y * h, b.w * w, b.h * h, BOX_COLOURS[b.state] || "#fff", scale);
+  const rot = rotationOf(id);
+  if (tools.focusBoxes) for (const b of focusBoxes.get(id) || []) {
+    const [u1, v1] = toScreen(rot, b.x, b.y), [u2, v2] = toScreen(rot, b.x + b.w, b.y + b.h);
+    bracket(ctx, Math.min(u1, u2) * w, Math.min(v1, v2) * h, Math.abs(u2 - u1) * w, Math.abs(v2 - v1) * h,
+      BOX_COLOURS[b.state] || "#fff", scale);
+  }
   const tap = tapMarks.get(id);
   if (!tap || (tap.state !== "asking" && performance.now() - tap.at > TAP_SHOWS_MS)) return;
   const r = Math.max(18 * scale, Math.min(w, h) * 0.05), ring = new Path2D();
-  ring.arc(tap.x * w, tap.y * h, r, 0, Math.PI * 2);
+  const [u, v] = toScreen(rot, tap.x, tap.y);
+  ring.arc(u * w, v * h, r, 0, Math.PI * 2);
   ctx.strokeStyle = "rgba(0,0,0,.6)"; ctx.lineWidth = 5 * scale; ctx.stroke(ring);
   ctx.strokeStyle = tap.state === "error" ? "#ff5a50" : "#f2b84b"; ctx.lineWidth = 2.5 * scale; ctx.stroke(ring);
 }

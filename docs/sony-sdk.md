@@ -32,9 +32,19 @@ https://support.d-imaging.sony.co.jp/app/sdk/en/index.html
    This makes `bridge/build/multicam-crsdk-bridge`, which the app finds
    automatically.
 
+   Without cmake (it is one source file; 12 s on a Pi 4), into the folder the app looks in first:
+   ```bash
+   mkdir -p ~/.multicam/bridge
+   g++ -std=c++17 -fsigned-char -O2 -Isdk/app crsdk_bridge.cpp -o ~/.multicam/bridge/multicam-crsdk-bridge \
+     -Lsdk/external/crsdk -Wl,-rpath,'$ORIGIN' -Wl,-rpath-link,sdk/external/crsdk -lCr_Core -lpthread -ldl
+   cp -r sdk/external/crsdk/. ~/.multicam/bridge/
+   ```
+   A running app picks it up at its next try; it doesn't need a restart.
+
 **Status (SDK v2.02.00):** works on Windows 11 with a real A7 IV over Wi-Fi (December 2026):
 1024 x 576 live view at just under 30 fps, 70 or so settings, touch to focus and tracking, battery and card
-time, and starting and stopping a recording. Not yet built on Linux or a Pi. The Python side is
+time, and starting and stopping a recording. On a Raspberry Pi 4 it builds, connects and shows the A7 IV's live view
+(recording and touch to focus not tried there yet). The Python side is
 also tested against a fake helper (`tools/fake_crsdk_bridge.py`) that speaks the same protocol.
 
 ## Camera setup (A7 IV)
@@ -53,7 +63,7 @@ If the aperture can be read but not changed, turn the lens's aperture ring to **
 
 ## Touch to focus
 
-Tap the picture, in the grid, or the one on the Monitor tab of its settings (⋯).
+Tap the picture, in the grid, or the one in its settings (⋯).
 What a tap does is the camera's own setting, *When you tap*, in the focus button's panel and the Focus tab:
 
 - **Touch tracking**: follows what you tap until you press *Cancel touch focus*.
@@ -69,3 +79,9 @@ won't change at the moment. To see everything a camera has, send the helper `{"c
 
 Values (ISO, shutter, ...) are converted from the SDK's raw codes in
 `multicam/cameras/sony_crsdk.py`.
+
+## The focus wheel
+
+In manual focus the wheel moves the lens to a position. It shows metres when the camera gives the lens's
+distance table (movie mode, compatible lens), else percent. That needs a helper built from v0.14 or later:
+build it again after updating. With an older helper the wheel works, in percent.

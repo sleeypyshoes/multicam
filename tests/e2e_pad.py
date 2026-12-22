@@ -197,10 +197,26 @@ def main():
         check("A opens a setting's values", f.evaluate("() => !!document.querySelector('#picker:not(.hidden) .pad-on')"))
         press("b")
         page.wait_for_timeout(350)
+        PLACED = "() => JSON.stringify($('.focus-view').getBoundingClientRect())"
         check("B closes the values, not the settings", f.evaluate("() => !!state.focusId && !state.picking"))
         press("b")
         page.wait_for_timeout(350)
         check("B again closes the settings", f.evaluate("() => !state.focusId"))
+        # The picture and its switches are beside the settings: across to them and back
+        f.evaluate("() => { state.tab = 'exposure'; openFocus(state.cameras[0].id); }")
+        page.wait_for_timeout(300)
+        was = f.evaluate(PLACED)
+        press("enter")
+        spots = [press("left") for _ in range(6)]
+        check("left from the settings reaches the switches under the picture", "#powerBtn" in spots and "#holdBtn" in spots, spots)
+        spots = [press("right") for _ in range(3)]
+        check("right from the switches goes back to the settings", any(s and s not in ("#powerBtn", "#holdBtn") for s in spots), spots)
+        spots = [press("up") for _ in range(5)]
+        check("up reaches the sections or the buttons over them", any("tab" in str(s) or s in ("#focusRecBtn", "#backBtn", "#prevCam", "#nextCam") for s in spots), spots)
+        check("and the picture hasn't moved", f.evaluate(PLACED) == was)
+        f.evaluate("() => closeFocus()")
+        page.wait_for_timeout(200)
+        press("enter")
         f.evaluate("() => openFocus(state.cameras[0].id)")
         page.wait_for_timeout(150)
         press("rt")
@@ -294,12 +310,13 @@ def main():
         check("A changes it there", True)
         check("the highlight is still on that value", f.evaluate(WHERE) == f"card:{wait_id}:iso", f.evaluate(WHERE))
         check("right goes along the values", press("right") == f"card:{wait_id}:shutter", f.evaluate(WHERE))
+        f.evaluate("() => { while (closeNewestToast()); }")   # B closes a message that is still up first
         check("B goes back to the camera, and nothing was cut", press("b") == f"#switch-{wait_id}"
               and f.evaluate("() => state.switcher.camera_id") == live_before, f.evaluate(WHERE))
         f.evaluate("([id, v]) => applySetting(id, 'iso', v)", [wait_id, was])
         keys = f.evaluate(f"() => [...document.querySelectorAll('.switch-item[data-cam=\"{wait_id}\"] .bottom [data-key]')].filter(b => b.offsetParent).map(b => b.dataset.key)")
         check("ISO to exposure compensation, focus and all settings are there",
-              keys == ["iso", "shutter", "aperture", "white_balance", "exposure_comp", "focus_mode", "more"], keys)
+              keys == ["iso", "shutter", "aperture", "white_balance", "exposure_comp", "focus_mode", "rotate", "hold", "more"], keys)
         # Countdown: set 3 s, A starts it, the card shows NEXT, A again cancels
         f.evaluate("() => setCountdown(3)")
         page.wait_for_timeout(300)

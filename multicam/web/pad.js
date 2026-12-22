@@ -6,6 +6,7 @@
 // buttons and tiles of whatever is on top (a pop-up, a sheet, the focus view, else the page),
 // A presses, B closes the top layer as Escape does. Messages back to the frame's parent:
 // {ready} once loaded, {edge: "up"} when up has nowhere to go, {back} when B has nothing to close,
+// {action: "toast-close"} instead of {back} when the parent shows our messages,
 // {mark: true} when the Mark button is pressed (see docs/prompter.md).
 // Buttons the PiPrompter keeps for itself (View, Menu, X while recording, both stick presses) are
 // never needed here. X is "mark" only when multicam is the whole page; inside the prompter, the
@@ -33,7 +34,7 @@
 // on the grid with live switching off, the first LB/RB turns it on.
 (() => {
   "use strict";
-  const PICK = 'button, a[href], select, input:not([type="hidden"]), textarea, .tile';
+  const PICK = 'button, a[href], select, [role="slider"]:not([aria-disabled="true"]), input:not([type="hidden"]), textarea, .tile';
   const LAYERS = ["#moreMenu", "#quick", "#copySheet", "#logSheet", "#toolSheet", "#picker", "#manager", "#focus"];
   const DIRS = ["up", "down", "left", "right"];
   const SLACK = 6;   // px two controls may overlap and still count as one beyond the other
@@ -52,9 +53,9 @@
     return document.body;
   }
   const layerKey = (scope) => (scope === document.body ? "page" : "#" + scope.id);
-  function items(scope) {
+  function items(scope) {   // (never the message cards: B closes those)
     return [...scope.querySelectorAll(PICK)].filter((el) => {
-      if (el.disabled || !shown(el)) return false;
+      if (el.closest(".toasts") || el.disabled || !shown(el)) return false;
       const r = el.getBoundingClientRect();
       return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== "hidden";
     });
@@ -234,6 +235,8 @@
   function act(action, amount) {
     if (action === "mark" || (action === "x" && !inFrame && rolling())) { if (typeof doMark === "function") doMark(); return; }
     if (action === "rt") { toRecordAll(); return; }
+    // Nothing open over the page: B closes the newest message first, and the highlight stays put
+    if (action === "b" && !anyOpen() && typeof closeNewestToast === "function" && closeNewestToast()) return;
     const scope = layer(), list = items(scope);
     if (!cur || !list.includes(cur)) {
       if (action === "b") { back(); return; }
@@ -245,6 +248,11 @@
     if (cur && cur.tagName === "SELECT" && (action === "left" || action === "right")) {
       const i = Math.max(0, Math.min(cur.options.length - 1, cur.selectedIndex + (action === "right" ? 1 : -1)));
       if (i !== cur.selectedIndex) { cur.selectedIndex = i; cur.dispatchEvent(new Event("change", { bubbles: true })); }
+      return;
+    }
+    // The focus wheel: left and right move it, up and down go past it
+    if (cur?.getAttribute("role") === "slider" && (action === "left" || action === "right")) {
+      cur.dispatchEvent(new KeyboardEvent("keydown", { key: action === "right" ? "ArrowRight" : "ArrowLeft", bubbles: true }));
       return;
     }
     if (DIRS.includes(action)) { if (cur) move(scope, list, action); return; }
@@ -285,7 +293,8 @@
     mark(cards[(i + step + cards.length) % cards.length]);
   }
   function back() {
-    if (!anyOpen()) { tell({ back: true }); return; }
+    // The prompter shows the messages: it closes one, or takes this as {back} when it has none
+    if (!anyOpen()) { tell(typeof toasts !== "undefined" && toasts.host ? { action: "toast-close" } : { back: true }); return; }
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
   }
 
@@ -296,7 +305,7 @@
     if (e.data.action === "leave") { mark(null); return; }
     act(String(e.data.action || ""), Number(e.data.amount) || 0);
   });
-  tell({ ready: true, version: 3, captions: true, switcher: true, recordButton: true });
+  tell({ ready: true, version: 4, captions: true, switcher: true, recordButton: true, toasts: true });
   // For tests: the pure geometry, on rectangles
   window.__padGeometry = { beyond, measure, score };
 

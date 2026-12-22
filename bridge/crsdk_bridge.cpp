@@ -19,6 +19,7 @@
 //   {"cmd":"quit"}
 // Every command with "req" gets a reply: {"req":N,"ok":true,...} or {"req":N,"ok":false,"error":"..."}
 // Unprompted events: {"event":"props","props":{...}}, {"event":"disconnected","reason":"..."},
+//   {"event":"lens","model":"FE 24-50mm F2.8 G","scale":[[0,19],[65535,4294967295]]}  (focus position, metres x 100)
 //   {"event":"boxes","boxes":[{"kind":"focus","state":2,"x":0.4,"y":0.4,"w":0.1,"h":0.1}]}  (0..1, top left)
 //
 // Builds on Windows and Linux against Camera Remote SDK v2.02: see docs/sony-sdk.md.
@@ -161,6 +162,9 @@ static const PropMap PROPS[] = {
     P("af_illuminator", AFIlluminator), P("push_af", PushAutoFocus),
     P("near_far", NearFar), P("focus_position", FocusPositionSetting),
     P("focus_position_now", FocusPositionCurrentValue), P("focus_driving", FocusDrivingStatus),
+    // The same made for filming; the lens's own table turns it into metres (the "lens" event)
+    P("follow_focus", FollowFocusPositionSetting), P("follow_focus_now", FollowFocusPositionCurrentValue),
+    P("lens_info", LensInformationEnableStatus),
     P("magnifier", Focus_Magnifier_Setting), P("magnifier_time", FocusMagnificationTime),
     P("magnifier_initial", InitialFocusMagnifier), P("magnifier_af", AFInFocusMagnifier), P("focus_map", FocusMap),
     P("af_position", AF_Area_Position), P("touch_operation", TouchOperation),
@@ -257,6 +261,9 @@ public:
     std::mutex props_mtx;
     std::condition_variable props_cv;
     bool props_dirty = false, props_stop = false;
+    // The lens's distance table: asked for when the camera offers it, read when a warning says it's there
+    std::atomic<bool> lens_ask{true}, lens_ready{false};
+    std::string last_lens;
 
     Bridge() {
         props_thread = std::thread([this] {
@@ -266,7 +273,7 @@ public:
                 if (props_stop) return;
                 props_dirty = false;
                 lock.unlock();
-                if (connected) send_props();
+                if (connected) { send_props(); send_lens(); }
                 lock.lock();
             }
         });
@@ -279,6 +286,7 @@ public:
     // ----- SDK callbacks ----------------------------------------------------
     void OnConnected(DeviceConnectionVersioin version) override {
         (void)version;
+        lens_ask = true;
         connected = true;
         LOG("connected");
         long req = pending_connect_req.exchange(-1);
@@ -296,7 +304,13 @@ public:
     void OnLvPropertyChangedCodes(CrInt32u num, CrInt32u* codes) override { (void)num; (void)codes; }
     void OnCompleteDownload(CrChar* filename, CrInt32u type) override { (void)filename; (void)type; }
     void OnNotifyContentsTransfer(CrInt32u notify, CrContentHandle h, CrChar* filename) override { (void)notify; (void)h; (void)filename; }
-    void OnWarning(CrInt32u warning) override { LOG("warning 0x%X", warning); }
+    void OnWarning(CrInt32u warning) override {
+        LOG("warning 0x%X", warning);
+        if (warning == CrWarning_LensInformationChanged) lens_ask = true;
+        else if (warning == CrWarning_RequestLensInformation_Result_Success) lens_ready = true;
+        else return;
+        request_props();
+    }
     void OnWarningExt(CrInt32u warning, CrInt32 p1, CrInt32 p2, CrInt32 p3) override { (void)p1; (void)p2; (void)p3; LOG("warning 0x%X", warning); }
     void OnError(CrInt32u error) override {
         LOG("error 0x%X", error);
@@ -341,6 +355,46 @@ public:
         o << "]}";
     }
 
+    std::string lens_name;    // guarded by types_mtx
+    bool lens_offered = false;
+
+    // Which lens is on, and its distances: {"event":"lens","model":"...","scale":[[position, metres x 100],...]}
+    void send_lens() {
+        std::string name;
+        bool offered;
+        { std::lock_guard<std::mutex> lock(types_mtx); name = lens_name; offered = lens_offered; }
+        if (offered && lens_ask.exchange(false)) {
+            CrError e = RequestLensInformation(handle);
+            if (CR_FAILED(e)) LOG("no lens information (0x%X)", e);
+        }
+        if (!offered) lens_ask = true;      // the lens came off, or photo mode: ask again when it's back
+        if (offered && lens_ready.exchange(false)) {
+            CrLensInformation* list = nullptr;
+            CrInt32u num = 0;
+            CrError e = GetLensInformation(handle, &list, &num);
+            std::ostringstream s;
+            bool first = true;
+            for (CrInt32u i = 0; CR_SUCCEEDED(e) && list && i < num; i++) {
+                if (list[i].type != CrLensInformationType_Meter) continue;
+                s << (first ? "" : ",") << "[" << list[i].normalizedValue << "," << list[i].focusPosition << "]";
+                first = false;
+            }
+            if (list) ReleaseLensInformation(handle, list);
+            lens_scale = s.str();
+        }
+        std::string msg = "{\"event\":\"lens\",\"model\":\"" + esc(name) + "\",\"scale\":[" + (offered ? lens_scale : "") + "]}";
+        if (msg != last_lens) { last_lens = msg; send_json(msg); }
+    }
+    std::string lens_scale;
+
+    // A text property: its length first, then the characters
+    static std::string read_text(const CrDeviceProperty& p) {
+        const CrInt16u* s = p.GetCurrentStr();
+        std::string out;
+        for (CrInt16u i = 1; s && i <= s[0] && s[i]; i++) out += s[i] >= 0x20 && s[i] < 0x7F ? (char)s[i] : '?';
+        return out;
+    }
+
     void send_props(bool always = false) {
         if (!handle) return;
         CrDeviceProperty* props = nullptr;
@@ -351,7 +405,12 @@ public:
         bool first = true;
         {
             std::lock_guard<std::mutex> lock(types_mtx);
+            lens_name.clear();
+            lens_offered = false;
             for (CrInt32 i = 0; i < count; i++) {
+                if (props[i].GetCode() == CrDevicePropertyCode::CrDeviceProperty_LensModelName) lens_name = read_text(props[i]);
+                if (props[i].GetCode() == CrDevicePropertyCode::CrDeviceProperty_LensInformationEnableStatus)
+                    lens_offered = props[i].GetCurrentValue() == CrLensInformation_Enable;
                 for (const auto& m : PROPS) {
                     if (props[i].GetCode() != m.code) continue;
                     types[m.name] = props[i].GetValueType();

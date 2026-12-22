@@ -91,7 +91,7 @@ class TakePictures:
             return
         self.current = take_id
         self._tasks = [asyncio.create_task(self._save(cam, take_id), name=f"take-pictures-{cam.id}")
-                       for cam in self.manager.cameras if SAFE_ID.fullmatch(cam.id)]
+                       for cam in self.manager.cameras if cam.enabled and SAFE_ID.fullmatch(cam.id)]
 
     def finish(self) -> None:
         for t in self._tasks:

@@ -12,6 +12,7 @@ import asyncio
 import logging
 import math
 import time
+from collections import deque
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
@@ -21,6 +22,7 @@ log = logging.getLogger(__name__)
 
 FIRST_RETRY = 0.2  # seconds before reconnecting after a working link drops
 MAX_RETRY = 4.0    # longest wait between tries while a camera can't be reached
+STOP_AGAIN = 8.0   # seconds a driver has to tidy up before it is told to stop again
 
 # Groups that extra, camera-specific settings are shown under (as tabs).
 EXTRA_GROUPS = ("Exposure", "Focus", "Image", "Movie", "Still", "Preview", "Other")
@@ -29,17 +31,18 @@ EXTRA_TYPES = ("choice", "toggle", "range", "button", "text")
 
 def extra_setting(key: str, label: str, group: str = "Other", type: str = "choice", value: Any = None,
                   options: list[str] | None = None, min: float | None = None, max: float | None = None,
-                  step: float | None = None, readonly: bool = False, hint: str | None = None) -> dict[str, Any]:
+                  step: float | None = None, readonly: bool = False, hint: str | None = None, **more: Any) -> dict[str, Any]:
     """One extra setting, as drivers put it in ``CameraState.extra``.
 
     type: "choice" (pick from options), "toggle" (two options, e.g. Off/On),
     "range" (a number from min to max), "button" (an action; options, if any,
-    are one button each) or "text" (read only information).
+    are one button each) or "text" (read only information). ``more``: anything else the page
+    knows for that setting, such as ``scale`` for the focus wheel ([[position, metres or None for far away], ...]).
     """
     assert type in EXTRA_TYPES, type
     return {"key": key, "label": label, "group": group if group in EXTRA_GROUPS else "Other",
             "type": type, "value": value, "options": list(options or []), "min": min, "max": max,
-            "step": step, "readonly": readonly, "hint": hint}
+            "step": step, "readonly": readonly, "hint": hint, **more}
 
 
 # The extra setting cameras use for a colour temperature typed in, in kelvin.
@@ -99,6 +102,7 @@ class CameraState:
     error: str | None = None
     note: str | None = None  # what the driver is doing while it connects, for the screen
     model: str | None = None
+    lens: str | None = None     # which lens is on, if the camera says
     recording: bool = False
     battery: int | None = None  # percent, None if unknown
     # Minutes of battery left as the camera itself reports them (most don't: see Camera.battery_time)
@@ -138,6 +142,7 @@ class CameraState:
             "error": self.error,
             "note": self.note,
             "model": self.model,
+            "lens": self.lens,
             "recording": self.recording,
             "battery": self.battery,
             "battery_minutes": self.battery_minutes,
@@ -168,11 +173,15 @@ class FrameBuffer:
     building up latency.
     """
 
+    FPS_WINDOW = 3.0
+
     def __init__(self) -> None:
         self._frame: bytes | None = None
         self._seq = 0
         self._waiting: set[asyncio.Future] = set()
         self._times: list[float] = []
+        self._recent: deque[float] = deque(maxlen=400)   # when pictures came, for fps()
+        self._first = 0.0
 
     @property
     def latest(self) -> bytes | None:
@@ -183,17 +192,26 @@ class FrameBuffer:
         return self._seq
 
     def fps(self) -> float:
+        """Pictures a second. After a pause (a busy computer, a Wi-Fi hiccup) the ones that waited arrive all at
+        once: that isn't a faster camera, so never more than came in the last FPS_WINDOW seconds."""
         if len(self._times) < 2:
             return 0.0
-        span = self._times[-1] - self._times[0]
-        return (len(self._times) - 1) / span if span > 0 else 0.0
+        now, span = time.monotonic(), self._times[-1] - self._times[0]
+        rate = (len(self._times) - 1) / span if span > 0 else float("inf")
+        if now - self._first < self.FPS_WINDOW:      # just started: the window isn't full yet
+            return rate if span > 0 else 0.0
+        return min(rate, sum(t > now - self.FPS_WINDOW for t in self._recent) / self.FPS_WINDOW)
 
     def clear(self) -> None:
         self._frame = None
         self._times.clear()
+        self._recent.clear()
 
     async def put(self, jpeg: bytes) -> None:
         now = asyncio.get_running_loop().time()
+        if not self._recent:
+            self._first = now
+        self._recent.append(now)
         self._times.append(now)
         if len(self._times) > 30:
             self._times.pop(0)
@@ -250,6 +268,18 @@ class Camera:
         self.battery_est = BatteryEstimator()
         # Called when only the focus frames moved (many times a second, so apart from ``notify``)
         self.on_boxes: Callable[[Camera], None] | None = None
+        # Turned off by the user: kept in the list, but nothing looks for it or connects to it
+        self.enabled = True
+        # On hold (locked) by the user: nobody can change its settings, on any screen
+        self.held = False
+        # How far every screen turns its picture, in degrees clockwise: 0, 90, 180 or 270. For viewing only: the
+        # camera and its recordings never change.
+        self.rotation = 0
+        self.restarting = asyncio.Lock()   # held while it is stopped or started, so quick changes don't cross
+
+    def check_hold(self) -> None:
+        if self.held:
+            raise CameraHeld()
 
     def set_focus_boxes(self, boxes: list[dict[str, Any]]) -> None:
         if boxes != self.state.focus_boxes:
@@ -326,6 +356,7 @@ class Camera:
 
     async def change_setting(self, key: str, value: str) -> str | None:
         """A setting from the screen: the preview quality is handled here, anything else by the driver."""
+        self.check_hold()
         if self.handles_preview(key):
             await self.set_preview(key, value)
             return None
@@ -333,16 +364,17 @@ class Camera:
 
     # ----- lifecycle -------------------------------------------------------
     def start(self) -> None:
-        if self._task is None or self._task.done():
+        """Connect, and stay connected. Does nothing for a camera that is turned off."""
+        if self.enabled and (self._task is None or self._task.done()):
             self._task = asyncio.create_task(self._supervise(), name=f"camera-{self.id}")
 
     async def stop(self) -> None:
-        if self._task:
-            self._task.cancel()
-            try:
-                await self._task
-            except (asyncio.CancelledError, Exception):
-                pass
+        task = self._task
+        if task:
+            task.cancel()
+            # A driver tidying up a dropped session can miss being told once, and would go on reconnecting
+            while not (await asyncio.wait({task}, timeout=STOP_AGAIN))[0]:
+                task.cancel()
             self._task = None
         self.state.connected = False
         self.state.connecting = False
@@ -443,9 +475,19 @@ class Camera:
             "driver": self.driver,
             "driver_label": self.driver_label,
             "options": {k: v for k, v in self.options.items() if k not in ("password",)},
+            "enabled": self.enabled,
+            "held": self.held,
+            "rotation": self.rotation,
             "state": {**self.state.to_dict(), "battery_time": self.battery_time()},
         }
 
 
 class CameraError(Exception):
     """Raised by drivers for errors worth showing to the user."""
+
+
+class CameraHeld(CameraError):
+    """The camera is on hold, so it can't be changed."""
+
+    def __init__(self) -> None:
+        super().__init__("Camera is on hold. Release it first (the padlock)")

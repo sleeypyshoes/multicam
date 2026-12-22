@@ -120,6 +120,49 @@ async def test_a7iv_manual_focus_locks_autofocus_things(a7iv):
         await a7iv.set_setting("focus_area", "Wide")
 
 
+async def test_a7iv_focus_wheel(a7iv):
+    """Moving the wheel goes to manual focus first, and uses the position made for filming."""
+    await wait_for(lambda: a7iv.state.lens)
+    w = extra(a7iv, "focus_position")
+    assert a7iv.state.lens == "FE 24-50mm F2.8 G" and not w["readonly"] and "switches to manual" in w["hint"]
+    assert w["scale"] == [[0, 0.19], [30000, 1.0], [65535, None]] and (w["min"], w["max"]) == (0, 65535)
+    await a7iv.set_setting("focus_position", "40000")
+    await wait_for(lambda: extra(a7iv, "focus_position")["value"] == "40000")
+    assert extra(a7iv, "focus_mode")["value"] == "MF"
+    assert a7iv._props["follow_focus"]["value"] == 40000 and a7iv._props["focus_position"]["value"] == 23000
+    await a7iv.set_setting("focus_position", "99999")
+    await wait_for(lambda: extra(a7iv, "focus_position")["value"] == "65535")
+    with pytest.raises(CameraError, match="isn't a focus position"):
+        await a7iv.set_setting("focus_position", "far")
+
+
+async def test_a7iv_focus_wheel_with_an_older_helper_or_lens(a7iv):
+    """Without the filming position the other one is used, in percent: its numbers aren't the lens table's."""
+    a7iv._props = {k: v for k, v in a7iv._props.items() if not k.startswith("follow_focus")}
+    a7iv._refresh_extra()
+    w = extra(a7iv, "focus_position")
+    assert not w["readonly"] and w["scale"] == [] and a7iv._wheel_prop() == "focus_position"
+
+
+async def test_a7iv_focus_mode_locked_on_the_lens(a7iv):
+    await a7iv._send({"cmd": "lock", "prop": "focus_mode"})
+    await wait_for(lambda: extra(a7iv, "focus_mode")["readonly"])
+    w = extra(a7iv, "focus_position")
+    assert w["readonly"] and "AF/MF switch" in w["hint"]      # autofocus would pull the focus straight back
+    with pytest.raises(CameraError, match="AF/MF switch"):
+        await a7iv.set_setting("focus_position", "40000")
+
+
+def test_touch_locked_says_to_look_at_the_lens():
+    locked = {"focus_mode": {"value": 3, "values": [], "writable": False}, "remote_touch_enabled": {"value": 0}}
+    assert "AF/MF switch" in ss.touch_state(locked)["reason"]
+
+
+def test_lens_scale():
+    assert ss.lens_scale([[65535, 0xFFFFFFFF], [0, 19]]) == [[0, 0.19], [65535, None]]
+    assert ss.lens_scale([]) == [] and ss.lens_scale([[5, 100]]) == [] and ss.lens_scale([[0, 0], [9, 0]]) == []
+
+
 async def test_a7iv_says_when_a_setting_did_not_take(a7iv, monkeypatch):
     monkeypatch.setattr("multicam.cameras.sony_crsdk.CONFIRM_WAIT", 0.3)
     await a7iv._send({"cmd": "stick", "prop": "focus_mode"})

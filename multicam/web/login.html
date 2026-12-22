@@ -49,7 +49,8 @@ document.getElementById("f").onsubmit = async (e) => {
     const r = await fetch("/api/login", { method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ pin: document.getElementById("pin").value }) });
     const d = await r.json().catch(() => ({}));
-    if (r.ok && d.ok) { location.replace("/"); return; }
+    if (r.ok && d.ok) { const view = new URLSearchParams(location.search).get("view");
+      location.replace(/^(glass|remote)$/.test(view) ? `/?view=${view}` : "/");  return; }
     err.textContent = d.error || `Error ${r.status}`;
   } catch { err.textContent = "Can't reach the computer. Is it on the same Wi-Fi?"; }
   go.disabled = false;
