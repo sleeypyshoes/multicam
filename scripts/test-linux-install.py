@@ -121,12 +121,14 @@ def test_helper(user, app):
     info = json.loads((bridge / "helper-info.json").read_text())
     check("and says what from", (info["sdk"], info["built_from"]) == ("2.02.00", "90.2.0"), info)
     check("the helper before it is kept", len(list(bridge.parent.glob("bridge-before-*"))) == 1)
-    code = "import json; from multicam import versions; print(json.dumps(versions.helper()))"
+    # -P, as in ~/multicam/run: the installed copy, not the source folder this may be started in
+    code = "import json; from multicam import versions; print(json.dumps({**versions.helper(), 'from': str(versions.PACKAGE)}))"
 
     def helper():
-        return json.loads(subprocess.run([str(app.parent / "venv" / inst.BIN / "python"), "-c", code], capture_output=True,
+        return json.loads(subprocess.run([str(app.parent / "venv" / inst.BIN / "python"), "-P", "-c", code], capture_output=True,
                                          text=True, check=True, env={**os.environ, "HOME": str(user), "USERPROFILE": str(user)}).stdout)
     got = helper()
+    check("asking the installed copy", Path(got["from"]) == (app / "multicam").resolve(), got["from"])
     if not WINDOWS:   # looks for an .exe there
         check("multicam sees it's up to date", got["present"] and got["rebuild_needed"] is False, got)
         with open(app / "bridge" / "crsdk_bridge.cpp", "a") as f:

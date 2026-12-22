@@ -14,6 +14,7 @@ permissions:
 jobs:
   linux:   # a Raspberry Pi's install, on Intel and ARM, with the Python of Bookworm and of Trixie
     strategy:
+      fail-fast: false
       matrix:
         os: [ubuntu-latest, ubuntu-24.04-arm]
         python: ["3.11", "3.13"]
