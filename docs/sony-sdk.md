@@ -32,7 +32,8 @@ https://support.d-imaging.sony.co.jp/app/sdk/en/index.html
    This makes `bridge/build/multicam-crsdk-bridge`, which the app finds
    automatically.
 
-   Without cmake (it is one source file; 12 s on a Pi 4), into the folder the app looks in first:
+   Without cmake (it is one source file; 12 s on a Pi 4), `scripts/build-helper.sh bridge/sdk 2.02.00` builds it into the folder the app
+   looks in first, keeps the helper that was there, and notes what it was built from, so the app can tell when it needs building again. By hand:
    ```bash
    mkdir -p ~/.multicam/bridge
    g++ -std=c++17 -fsigned-char -O2 -Isdk/app crsdk_bridge.cpp -o ~/.multicam/bridge/multicam-crsdk-bridge \

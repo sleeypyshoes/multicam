@@ -21,7 +21,7 @@ from pathlib import Path
 
 from aiohttp import WSMsgType, web
 
-from . import API_VERSION, __version__, selfupdate
+from . import API_VERSION, __version__, selfupdate, versions
 from .cameras.base import CameraHeld
 from .cameras import DRIVER_FIELDS, DRIVERS, SETTING_LABELS, CameraError
 from .cameras.dji_osmo import discover as dji_discover
@@ -218,6 +218,11 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None) -> web.A
         """Lets the window (and a second start of the app) know this server is up and ours."""
         return web.json_response({"app": "multicam-viewer", "version": __version__, "api": API_VERSION,
                                   "pid": os.getpid()})
+
+    @routes.get("/api/version")
+    async def version(_request):
+        """What runs, what the next start would run, and the Sony helper. Open without the PIN: versions only."""
+        return web.json_response(await asyncio.to_thread(versions.report))
 
     @routes.post("/api/window/show")
     async def window_show(request: web.Request):

@@ -69,11 +69,14 @@ def main() -> None:
         sys.exit(f"Release refused. Sony/binary files: {bad}; outside the folder: {outside}; "
                  f"version inside {inside} (want {v})")
 
-    digest = hashlib.sha256(zip_path.read_bytes()).hexdigest()
-    sha_path = args.out / (name + ".sha256")
-    sha_path.write_text(f"{digest}  {name}\n", encoding="utf-8", newline="\n")
     print(f"{zip_path}  ({zip_path.stat().st_size:,} bytes, {len(names)} entries)")
-    print(f"{sha_path}  {digest}")
+    installer = args.out / "install-linux.py"   # beside the zip too: it's what unpacks it on a Pi
+    with zipfile.ZipFile(zip_path) as z:
+        installer.write_bytes(z.read(f"{selfupdate.RELEASE_ROOT}/scripts/install-linux.py"))
+    for path in (zip_path, installer):
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        path.with_name(path.name + ".sha256").write_text(f"{digest}  {path.name}\n", encoding="utf-8", newline="\n")
+        print(f"{path}.sha256  {digest}")
 
 
 if __name__ == "__main__":

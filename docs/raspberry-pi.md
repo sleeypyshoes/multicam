@@ -14,6 +14,27 @@ desktop, official 7" touch display or any HDMI/DSI touch panel.
 
 Settings are saved in `~/.config/multicam/config.json`.
 
+### Updates in folders of their own
+
+`scripts/install-linux.py` installs each release in `~/multicam/releases/<version>` and keeps the one before, so going back is one command. See
+"Updating multicam on a Pi" in [prompter.md](prompter.md). It needs Python 3.11 or later.
+
+A Pi where multicam was installed with pip in `~/multicam-venv` moves over once, with a release newer than the one it runs:
+
+```bash
+python3 install-linux.py migrate multicam-viewer-vX.zip
+```
+
+That changes nothing that runs. It keeps the old venv as the version to go back to, writes the new service file to `~/multicam/multicam.service`
+(only the program it starts differs), and prints the commands that put it in place:
+
+```bash
+sudo cp /etc/systemd/system/multicam.service /etc/systemd/system/multicam.service.before-releases
+sudo install -m 644 ~/multicam/multicam.service /etc/systemd/system/multicam.service
+sudo systemctl daemon-reload
+sudo systemctl restart multicam
+```
+
 Useful commands:
 
 ```bash

@@ -12,7 +12,24 @@ permissions:
   contents: write
 
 jobs:
+  linux:   # a Raspberry Pi's install, on Intel and ARM, with the Python of Bookworm and of Trixie
+    strategy:
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm]
+        python: ["3.11", "3.13"]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+
+      - name: Install, move over from the old layout, update, go back
+        run: python scripts/test-linux-install.py
+
   windows:
+    needs: linux
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -59,6 +76,7 @@ jobs:
             dist/*.zip
             dist/*.exe
             dist/*.sha256
+            dist/install-linux.py
           if-no-files-found: error
 
       - name: Publish the release
@@ -75,9 +93,9 @@ jobs:
 
           Coming from the batch-file version (0.8.x): press **Update available** in the app as before. After it restarts, press **Install as a Windows app**. Then you can delete the old folder.
 
-          Other files: **MulticamViewer-portable-$v.zip** (the app without installing), **multicam-viewer-v$v.zip** (source, for the Raspberry Pi and relay boxes). Each has a ``.sha256``.
+          Other files: **MulticamViewer-portable-$v.zip** (the app without installing), **multicam-viewer-v$v.zip** (source, for the Raspberry Pi and relay boxes), **install-linux.py** (installs that zip on a Raspberry Pi). Each has a ``.sha256``.
           "@
           $whatsNew = "docs/release-notes/${{ github.ref_name }}.md"
           if (Test-Path $whatsNew) { $notes = (Get-Content $whatsNew -Raw) + "`n" + $notes }
-          $files = Get-ChildItem dist -File | Where-Object { $_.Name -match '\.(zip|exe|sha256)$' } | ForEach-Object { $_.FullName }
+          $files = Get-ChildItem dist -File | Where-Object { $_.Name -match '\.(zip|exe|py|sha256)$' } | ForEach-Object { $_.FullName }
           gh release create "${{ github.ref_name }}" $files --title "Multicam Viewer $v" --notes $notes

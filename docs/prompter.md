@@ -13,7 +13,7 @@ in milliseconds since 1970 (UTC). Both are from multicam's clock, not the phone'
 `GET /api/ping` answers:
 
 ```json
-{"app": "multicam-viewer", "version": "0.14.0", "api": 4, "pid": 1062}
+{"app": "multicam-viewer", "version": "0.15.0", "api": 5, "pid": 1062}
 ```
 
 `version` is the app's. `api` is the version of what this document describes, and is the same number
@@ -23,7 +23,46 @@ Multicam 0.11.0 and earlier don't send `api`, although their `ready` already say
 the `source` of `/api/record_all`. `api` 2 added a camera's picture during a take, and RT passed up as `record`.
 `api` 3 added the record button inside the frame, `fps` on the live pictures, and turned the pictures
 during a take off until someone turns them on. `api` 4 added cameras that are turned off, cameras on hold,
-turned pictures, `?view=` for the sizes and passing messages up to the prompter.
+turned pictures, `?view=` for the sizes and passing messages up to the prompter. `api` 5 added `/api/version`.
+
+### Running, installed, and the Sony helper
+
+`GET /api/version` answers without the PIN. It tells versions only, never folders or cameras:
+
+```json
+{"version": "0.15.0", "installed": "0.15.1", "api": 5,
+ "helper": {"present": true, "sdk": "2.02.00", "built_from": "0.15.0", "built_at": "2026-12-22T05:10:00Z", "rebuild_needed": false}}
+```
+
+- `version` is what runs. `installed` is what the next start would run, so another one there means "restart to finish the update".
+- `helper` is the program built with Sony's SDK for the A7 IV (docs/sony-sdk.md). It stays in `~/.multicam/bridge`, and an update never
+  touches it. `built_from` is the multicam version it was built from.
+- `rebuild_needed` is true when the helper's source in this version isn't what the helper was built from. The old helper keeps working as
+  far as it goes. It is `null` when that can't be told: no helper, or one built before `helper-info.json` existed (then `sdk`, `built_from` and
+  `built_at` are `null` too), or multicam installed without its source beside it.
+- A 404 (or 401 from another computer) means a multicam older than `api` 5.
+
+## Updating multicam on a Pi
+
+`install-linux.py` is published with each release, beside `multicam-viewer-vX.zip` and their `.sha256` files. It needs no root and restarts nothing:
+
+| Command | What it does |
+|---|---|
+| `python3 install-linux.py install <zip>` | Checks the zip against `<zip>.sha256` (or `--sha256`), unpacks it, gives it its own Python packages, and starts it once with a made-up camera. A version that doesn't start is removed again. The running version isn't touched |
+| `python3 install-linux.py use <version>` | Copies the settings to `~/multicam/config-before-<version>.json` and points `current` at that version. It runs from the next start |
+| `python3 install-linux.py rollback` | Points `current` back at the version before. The settings stay as they are |
+| `python3 install-linux.py list` | The versions there are |
+
+Each exits with 0 if it worked, or 1 with the reason on stderr. After `use` or `rollback`, restart with `sudo systemctl restart multicam`, when nothing
+is recording: the script doesn't check that.
+
+    ~/multicam/releases/<version>/app, venv, release.json
+    ~/multicam/current        link to the version to run
+    ~/multicam/run            what the service starts: it follows the link once, so a switch can't mix two versions' files
+    ~/multicam/state.json     the version before
+
+The current version and the one before are kept, and older ones removed. **Not there yet:** a signature (the checksum only catches a broken download),
+and going back by itself when a new version fails after the switch.
 
 ## Starting and stopping every camera
 

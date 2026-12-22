@@ -70,6 +70,13 @@ async def test_static_files_are_behind_the_pin_too(aiohttp_client, tmp_path, as_
     assert r.status == 302
 
 
+async def test_versions_need_no_pin(aiohttp_client, tmp_path, as_phone):
+    manager, lan = setup(tmp_path)
+    client = await aiohttp_client(make_app(manager, lan=lan))
+    assert (await client.get("/api/version")).status == 200
+    assert (await client.get("/api/state")).status == 401
+
+
 async def test_too_many_wrong_pins(aiohttp_client, tmp_path, as_phone):
     manager, lan = setup(tmp_path)
     client = await aiohttp_client(make_app(manager, lan=lan))
