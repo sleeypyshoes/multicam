@@ -32,9 +32,19 @@ https://support.d-imaging.sony.co.jp/app/sdk/en/index.html
    This makes `bridge/build/multicam-crsdk-bridge`, which the app finds
    automatically.
 
+   Without cmake (it is one source file; 12 s on a Pi 4), into the folder the app looks in first:
+   ```bash
+   mkdir -p ~/.multicam/bridge
+   g++ -std=c++17 -fsigned-char -O2 -Isdk/app crsdk_bridge.cpp -o ~/.multicam/bridge/multicam-crsdk-bridge \
+     -Lsdk/external/crsdk -Wl,-rpath,'$ORIGIN' -Wl,-rpath-link,sdk/external/crsdk -lCr_Core -lpthread -ldl
+   cp -r sdk/external/crsdk/. ~/.multicam/bridge/
+   ```
+   A running app picks it up at its next try; it doesn't need a restart.
+
 **Status (SDK v2.02.00):** works on Windows 11 with a real A7 IV over Wi-Fi (December 2026):
 1024 x 576 live view at just under 30 fps, 70 or so settings, touch to focus and tracking, battery and card
-time, and starting and stopping a recording. Not yet built on Linux or a Pi. The Python side is
+time, and starting and stopping a recording. On a Raspberry Pi 4 it builds, connects and shows the A7 IV's live view
+(recording and touch to focus not tried there yet). The Python side is
 also tested against a fake helper (`tools/fake_crsdk_bridge.py`) that speaks the same protocol.
 
 ## Camera setup (A7 IV)

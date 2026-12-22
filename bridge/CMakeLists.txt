@@ -23,6 +23,8 @@ if(WIN32)
   target_compile_definitions(multicam-crsdk-bridge PRIVATE UNICODE _UNICODE _CRT_SECURE_NO_WARNINGS)
   target_link_libraries(multicam-crsdk-bridge PRIVATE Cr_Core ws2_32)
 else()
+  # On ARM plain char has no negative values, which Sony's headers need (their own build does the same).
+  target_compile_options(multicam-crsdk-bridge PRIVATE -fsigned-char)
   target_link_libraries(multicam-crsdk-bridge PRIVATE Cr_Core pthread dl)
 endif()
 # Find Sony's library files (and their adapter folder) next to the binary at run time.
