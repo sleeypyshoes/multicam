@@ -1,4 +1,4 @@
-/* gorilla-gear-theme 1.0.0 sha256:9357b6ed53cec1ff. Made by build.py in the gorilla-gear-theme repo: change it there, not here. */
+/* gorilla-gear-theme 1.1.0 sha256:a055aac6c38e5649. Made by build.py in the gorilla-gear-theme repo: change it there, not here. */
 @font-face { font-family: "Inter"; font-weight: 400; font-style: normal; font-display: swap; size-adjust: 92%; src: url("gg-inter-latin-400-normal.woff2") format("woff2"); }
 @font-face { font-family: "Inter"; font-weight: 600; font-style: normal; font-display: swap; size-adjust: 92%; src: url("gg-inter-latin-600-normal.woff2") format("woff2"); }
 @font-face { font-family: "Inter"; font-weight: 700; font-style: normal; font-display: swap; size-adjust: 92%; src: url("gg-inter-latin-700-normal.woff2") format("woff2"); }
@@ -12,7 +12,32 @@
   --gg-font: "Inter", "Segoe UI", system-ui, -apple-system, Roboto, "DejaVu Sans", sans-serif;
   --gg-font-title: "Jost", "Futura", "Century Gothic", sans-serif;
 }
-:root, [data-gg-theme="purple"] {
+:root, [data-gg-theme="midnight"] {
+  color-scheme: dark;
+  --gg-bg: #0C0B14;
+  --gg-bg-2: #141220;
+  --gg-side: #100F1A;
+  --gg-panel: #161424;
+  --gg-raised: #221F33;
+  --gg-raised-2: #2E2A44;
+  --gg-line: #3D3960;
+  --gg-line-soft: #262338;
+  --gg-text: #F3F1FF;
+  --gg-muted: #A9A6C4;
+  --gg-accent: #5442D6;
+  --gg-accent-hover: #6352E0;
+  --gg-on-accent: #FFFFFF;
+  --gg-accent-text: #ABA1FF;
+  --gg-focus: #FFD93D;
+  --gg-rec: #E0322A;
+  --gg-on-rec: #FFFFFF;
+  --gg-ok: #3ECF72;
+  --gg-warn: #FF9F43;
+  --gg-warn-hover: #FFB266;
+  --gg-on-warn: #000000;
+  --gg-error-text: #FF8A83;
+}
+[data-gg-theme="purple"] {
   color-scheme: dark;
   --gg-bg: #150A26;
   --gg-bg-2: #25123F;
@@ -111,6 +136,33 @@
   --gg-warn-hover: #92400E;
   --gg-on-warn: #FFFFFF;
   --gg-error-text: #B3261E;
+}
+/* Controls that sit on the black round a picture. In the light theme they keep the default's colours, or they
+   would be dark on black. */
+[data-gg-theme="light"] .gg-on-picture {
+  color-scheme: dark; color: var(--gg-text);
+  --gg-bg: #0C0B14;
+  --gg-bg-2: #141220;
+  --gg-side: #100F1A;
+  --gg-panel: #161424;
+  --gg-raised: #221F33;
+  --gg-raised-2: #2E2A44;
+  --gg-line: #3D3960;
+  --gg-line-soft: #262338;
+  --gg-text: #F3F1FF;
+  --gg-muted: #A9A6C4;
+  --gg-accent: #5442D6;
+  --gg-accent-hover: #6352E0;
+  --gg-on-accent: #FFFFFF;
+  --gg-accent-text: #ABA1FF;
+  --gg-focus: #FFD93D;
+  --gg-rec: #E0322A;
+  --gg-on-rec: #FFFFFF;
+  --gg-ok: #3ECF72;
+  --gg-warn: #FF9F43;
+  --gg-warn-hover: #FFB266;
+  --gg-on-warn: #000000;
+  --gg-error-text: #FF8A83;
 }
 /* "Multicam by GORILLAGEAR": <div class="gg-lockup"><b>Multicam</b><span>by <i class="gg-wordmark"></i></span></div> */
 .gg-lockup { display: inline-flex; flex-direction: column; gap: .16em; line-height: 1; color: var(--gg-text); }

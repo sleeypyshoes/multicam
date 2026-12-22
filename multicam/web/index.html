@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no, viewport-fit=cover">
-<meta name="theme-color" content="#150A26">
+<meta name="theme-color" content="#0C0B14">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -14,6 +14,7 @@
 <link rel="icon" href="/static/icon-192.png">
 <link rel="stylesheet" href="/static/gg-theme.css">
 <link rel="stylesheet" href="/static/style.css">
+<script src="/static/theme.js"></script>
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -69,7 +70,7 @@
     <div class="focus-box">
     <!-- The picture and its switches: in the same place whatever section is open -->
     <div class="focus-side">
-    <div class="focus-view">
+    <div class="focus-view gg-on-picture">
       <canvas id="focusImg"></canvas>
       <canvas class="histogram hidden" id="histogram" width="256" height="100"></canvas>
       <div class="legend hidden" id="legend"></div>
@@ -157,6 +158,7 @@
         <div class="cam-col">
           <div class="cam-list" id="camList"></div>
           <section class="lan-box hidden" id="lanBox"></section>
+          <section class="theme-box" id="themeBox"></section>
           <div class="about"><div class="gg-lockup"><b>Multicam</b><span>by <i class="gg-wordmark" role="img" aria-label="GorillaGear"></i></span></div><small>gorillagear.uk</small></div>
         </div>
         <form class="cam-form" id="camForm" autocomplete="off">
@@ -179,7 +181,7 @@
   </div>
 
   <!-- The focus wheel over a camera's strip (wheel.js) -->
-  <div id="focusBar" class="focus-bar hidden" role="group" aria-label="Focus">
+  <div id="focusBar" class="focus-bar gg-on-picture hidden" role="group" aria-label="Focus">
     <div class="fb-modes"><button id="fbAuto" data-key="bar-af">AF-C</button><button id="fbManual" data-key="bar-mf">MF</button></div>
     <b id="fbValue"></b>
     <div id="fbWheel"></div>

@@ -76,7 +76,7 @@ class FocusWheel {
     this.auto = el("button", { class: "btn fw-back", "data-key": "wheel-back", onclick: () => backToAutofocus(this.camId) });
     this.tape = el("div", { class: "fw-tape" });
     this.knob = el("div", { class: "fw-knob" });
-    this.track = el("div", { class: "fw-track", role: "slider", tabindex: "0", "data-key": "wheel" },
+    this.track = el("div", { class: "fw-track gg-on-picture", role: "slider", tabindex: "0", "data-key": "wheel" },
       this.tape, this.knob, el("div", { class: "fw-needle" }));
     this.box = slim ? el("div", { class: "focus-wheel slim hidden" }, this.track) : el("div", { class: "focus-wheel hidden" },
       el("div", { class: "fw-head" }, el("div", { class: "fw-text" }, this.name, this.about), this.auto),

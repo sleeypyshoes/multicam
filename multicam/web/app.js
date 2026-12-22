@@ -225,7 +225,9 @@ function hostToast(kind, text) {
   window.parent.postMessage({ type: "multicam-toast", id: ++toasts.n, kind, text }, "*");
 }
 function hostMessage(e) {
-  if (!fromParent(e, "multicam-host") || typeof e.data.toasts !== "boolean") return;
+  if (!fromParent(e, "multicam-host")) return;
+  if (typeof e.data.theme === "string") { Theme.follow(e.data.theme); renderTheme(); }
+  if (typeof e.data.toasts !== "boolean") return;
   toasts.host = e.data.toasts;
   if (toasts.host) for (const card of [...toasts.cards]) { closeToast(card); hostToast(card.kind, card.text); }
 }
@@ -502,10 +504,10 @@ function renderGrid() {
     [...Array.from({ length: n }, (_, i) => {
       const cam = shown[i];
       if (cam) return old.get(cam.id) || buildTile(cam);
-      if (off.length && !on.length) return el("div", { class: "tile empty" }, i ? null : "Every camera is off");
+      if (off.length && !on.length) return el("div", { class: "tile gg-on-picture empty" }, i ? null : "Every camera is off");
       return i === on.length && state.cameras.length < state.maxCameras
-        ? el("div", { class: "tile empty add", onclick: () => openManager() }, icon("plus"), "Add camera")
-        : el("div", { class: "tile empty" });
+        ? el("div", { class: "tile gg-on-picture empty add", onclick: () => openManager() }, icon("plus"), "Add camera")
+        : el("div", { class: "tile gg-on-picture empty" });
     }),
     // The cameras that are off: one slim row under the pictures
     off.length ? el("div", { class: "off-row" }, off.map((c) => el("div", { class: "off-tile", "data-off": c.id },
@@ -602,7 +604,7 @@ function markAllFrozen() {
 }
 
 function buildTile(cam) {
-  const tile = el("div", { class: "tile", "data-id": cam.id, onclick: (e) => tileTap(e, cam.id) },
+  const tile = el("div", { class: "tile gg-on-picture", "data-id": cam.id, onclick: (e) => tileTap(e, cam.id) },
     el("div", { class: "pic", oncontextmenu: (e) => e.preventDefault() },
       el("canvas"),
       el("div", { class: "offline" }),
@@ -676,6 +678,22 @@ function updateCamera(cam) {
   renderTop();
   if (!$("#manager").classList.contains("hidden")) renderCamList();
   if (!$("#toolSheet").classList.contains("hidden")) { renderPreviewRows(); renderHoldRows(); renderRotateRows(); }
+}
+
+// ---------------------------------------------------------------- theme (theme.js)
+function renderTheme() {
+  const now = Theme.current();
+  fill($("#themeBox"), [Theme.host], () => [el("b", {}, "Theme"),
+    Theme.host ? el("span", { class: "hint" }, "Follows the PiPrompter's theme")
+      : el("div", { class: "theme-choices" }, Theme.NAMES.map(([name, label]) =>
+        el("button", { class: "btn", "data-key": `theme-${name}`,
+          onclick: () => { Theme.choose(name); renderTheme(); } }, el("i", { class: "theme-dot", "data-gg-theme": name }), label))),
+    Theme.host ? null : el("span", { class: "hint" }, "For this screen only")]);
+  for (const b of $("#themeBox").querySelectorAll("button")) {   // the same buttons, so the controller stays where it is
+    const on = b.dataset.key === `theme-${now}`;
+    b.classList.toggle("on", on);
+    b.setAttribute("aria-pressed", on ? "true" : "false");
+  }
 }
 
 // ---------------------------------------------------------------- top bar
@@ -1117,7 +1135,7 @@ function renderPane() {
   const s = state.switcher, cams = camsOn().slice(0, state.maxCameras);
   const cards = $("#switchCards");
   if (!cards) return;
-  fill(cards, cams.map((c) => c.id), () => cams.map((cam, i) => el("div", { class: "switch-item", "data-cam": cam.id }, el("button", { class: "switch-card", id: `switch-${cam.id}`,
+  fill(cards, cams.map((c) => c.id), () => cams.map((cam, i) => el("div", { class: "switch-item gg-on-picture", "data-cam": cam.id }, el("button", { class: "switch-card", id: `switch-${cam.id}`,
     "data-cam": cam.id, onclick: () => cardTap(cam.id) },
   el("div", { class: "card-pic" }, el("canvas"), fpsBadge(), el("span", { class: "card-num" }, String(i + 1)), el("span", { class: "card-state" })),
   el("div", { class: "card-label" }, el("b", {}), el("span", { class: "card-sub" }))),
@@ -2000,6 +2018,7 @@ function openManager() {
   $("#manager").classList.remove("hidden");
   resetForm();
   renderCamList();
+  renderTheme();
   loadLan();
 }
 

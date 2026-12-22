@@ -1,5 +1,6 @@
 /* Touch-first, dark UI for a ~7" bright monitor or a desktop window. Big hit targets (>= 48px). */
-:root {
+/* Again on .gg-on-picture: in the light theme, what sits on the black round a picture keeps its dark-theme colours */
+:root, .gg-on-picture {
   /* The colours come from the shared theme (gg-theme.css). Use these names, never a typed-in colour. */
   --bg: var(--gg-bg);
   --panel: var(--gg-panel);
@@ -21,13 +22,14 @@
   --error-text: var(--gg-error-text);
   --picture: var(--gg-picture);        /* round the pictures: neutral, so colours can be judged */
   --strip: var(--picture);             /* the strip under a picture, and the focus bar over it */
+}
+:root {
   --radius: 12px;
   /* The top bar: its buttons grow with the window */
   --bar-btn: clamp(50px, 3vw, 60px);
   --bar-font: clamp(16px, 1.15vw, 20px);
   --top: calc(var(--bar-btn) + 12px);
   --ease: cubic-bezier(.2, .8, .2, 1);
-  color-scheme: dark;
   font-family: var(--gg-font);
 }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -775,3 +777,12 @@ html:-webkit-full-screen { background: var(--bg); }
 .about { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; padding: 18px 4px 4px; color: var(--muted); }
 .about .gg-lockup { font-size: 30px; }
 .about small { font-size: 14px; }
+
+/* ---------- theme ---------- */
+.theme-box { display: flex; flex-direction: column; gap: 10px; margin-top: 14px; padding: 14px 16px; border-radius: var(--radius); background: var(--raised); }
+.theme-box b { font-size: 17px; }
+.theme-choices { display: flex; flex-wrap: wrap; gap: 8px; }
+.theme-choices .btn { gap: 10px; background: var(--raised-2); }
+.theme-choices .btn.on { background: var(--accent); }
+.theme-dot { width: 22px; height: 22px; border-radius: 50%; border: 2px solid var(--gg-line);
+  background: linear-gradient(135deg, var(--gg-bg) 50%, var(--gg-accent) 50%); }

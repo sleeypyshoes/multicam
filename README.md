@@ -156,6 +156,9 @@ The colours, fonts and logo come from the shared GorillaGear theme, in `multicam
 edit them here (a test checks). `style.css` uses the theme's names, never a typed-in colour, and keeps plain black round the pictures so
 that colours can be judged.
 
+Cameras > Theme changes the colours on that screen only: Midnight (the default), Purple, Dark, Blue or Light. Anything that sits on the black
+round a picture needs the class `gg-on-picture`, which keeps it readable in the light theme.
+
 ## Licence
 
 MIT. The DJI connection library in `multicam/vendor/camlink` is from Osmo Client

@@ -601,8 +601,8 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None) -> web.A
     async def manifest(_request):
         return web.json_response({
             "name": "Multicam viewer", "short_name": "Multicam", "start_url": "/", "scope": "/",
-            "display": "standalone", "orientation": "any", "background_color": "#150A26",
-            "theme_color": "#150A26",
+            "display": "standalone", "orientation": "any", "background_color": "#0C0B14",
+            "theme_color": "#0C0B14",
             "icons": [{"src": "/static/icon-192.png", "sizes": "192x192", "type": "image/png"},
                       {"src": "/static/icon-512.png", "sizes": "512x512", "type": "image/png",
                        "purpose": "any maskable"}],
