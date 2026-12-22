@@ -40,6 +40,7 @@ function showControls(id) {
   if (tile && cam) fillTile(tile, cam);
   if (cam) fillCardStrip(cam);
   players.get(id)?.redraw();
+  renderRecFloat();
   keepControls();
 }
 function hideControls() {
@@ -133,7 +134,67 @@ function fitGrid(grid, shown, shape) {
   // The tile whose badges make room for the button in the top right corner
   const oneColumn = getComputedStyle(grid).gridTemplateColumns.split(" ").length === 1;
   const corner = fit ? cells.findIndex((c) => c.y < .001 && c.x + c.w > .999) : oneColumn ? 0 : Math.min(tiles.length, getComputedStyle(grid).gridTemplateColumns.split(" ").length) - 1;
-  tiles.forEach((tile, i) => { tile.classList.toggle("corner", i === corner); tile.classList.toggle("at-top", !!cells[i] && cells[i].y < .001); });
+  tiles.forEach((tile, i) => { tile.classList.toggle("corner", i === corner); tile.classList.toggle("at-top", !!cells[i] && cells[i].y < .001);
+    // Too low for anything between its two rows of controls: Turn off goes beside the values
+    tile.classList.toggle("low", phoneLook() && !!cells[i] && tile.offsetHeight < 200 && tile.offsetWidth > 300); });
+}
+// ---- Record all in the clean view, where the top row and its button are hidden (inside the PiPrompter). It is that same
+// button: a press goes through it, and what it shows comes from there. Never both at once. A page that owns the clean view
+// (host-clean) has its own record button, so there ours only shows when that page asks for it.
+const recFloat = { host: null, on: false, lift: 0, x: null, y: null, size: "", soon: 0 };   // host, lift: {type: "multicam-host", recordFloat, recordBottom}
+function renderRecFloat() {
+  const b = $("#recFloat"), row = $("#recAllBtn");
+  const show = clean.on && (recFloat.host ?? !document.documentElement.classList.contains("host-clean"))
+    && !row.classList.contains("hidden") && !row.checkVisibility();
+  b.classList.toggle("hidden", !show);
+  if (show !== recFloat.on) {
+    recFloat.on = show;
+    if (IN_FRAME) window.parent.postMessage({ type: "multicam-record-in-clean", on: show }, "*");
+  }
+  if (!show) { recFloat.x = null; return; }
+  const rolls = row.classList.contains("recording"), starting = !rolls && IN_FRAME && shoot.starting;
+  b.classList.toggle("recording", rolls);
+  b.classList.toggle("starting", starting);
+  b.disabled = row.disabled;
+  setText($("#recFloatText"), rolls ? recAllTimer() : starting ? "Starting…" : "");
+  const label = rolls ? "Stop all" : starting ? "Starting to record" : "Record all";
+  if (b.getAttribute("aria-label") !== label) { b.setAttribute("aria-label", label); b.title = label; }
+  if (!recFloat.soon) recFloat.soon = requestAnimationFrame(() => { recFloat.soon = 0; placeRecFloat(); });
+}
+// At the bottom, in the middle, above the strip a camera's controls come up in, so it needn't move when they do. It goes
+// elsewhere only when something to read or press would be under it, and then stays put as long as that place is free.
+const REC_AVOID = ".tile.ctl > .bottom, .tile .badge, .tile .frozen, .tile .focus-reset, .focus-bar, .card-strip, .switch-card, .switch-pane .btn, .off-tile, .captions, #cleanFloat, .offline b, .offline span, .turn-off";
+const REC_STRIPS = ".tile > .bottom, .tile > .bottom .quick-actions, .tile > .bottom .readouts";   // hidden until a tap
+function placeRecFloat() {
+  const b = $("#recFloat"), app = $("#app").getBoundingClientRect();
+  if (b.classList.contains("hidden") || !app.width) return;
+  const h = b.offsetHeight, w = Math.max(b.offsetWidth, h * 2.6), gap = 8, W = app.width, H = app.height - recFloat.lift;   // w: with its time
+  const phone = phoneLook(), box = (n) => {
+    if (!n.matches(".offline span")) return n.getBoundingClientRect();
+    const r = document.createRange(); r.selectNodeContents(n); return r.getBoundingClientRect();
+  };
+  const boxes = (list) => list.map(box).filter((r) => r.width && r.height)
+    .map((r) => ({ l: r.left - app.left - gap, r: r.right - app.left + gap, t: r.top - app.top - gap, b: r.bottom - app.top + gap }));
+  const seen = (n) => n.checkVisibility({ checkVisibilityCSS: true });
+  // On a phone the strip is the whole picture; its two rows are what counts
+  const part = (n) => (phone && n.matches(".tile > .bottom") ? [] : [n]);
+  const strips = [...document.querySelectorAll(REC_STRIPS)].flatMap(part);
+  const hard = boxes([...document.querySelectorAll(REC_AVOID)].flatMap(part).concat(strips.filter((n) => n.closest(".ctl"))).filter(seen));
+  const soft = boxes(strips);
+  const under = (list, x, y) => list.reduce((sum, o) => sum
+    + Math.max(0, Math.min(o.r, x + w / 2) - Math.max(o.l, x - w / 2)) * Math.max(0, Math.min(o.b, y + h) - Math.max(o.t, y)), 0);
+  const cost = (x, y) => under(hard, x, y) * 100 + under(soft, x, y) + (H - y - h) * 2 + (x === W / 2 ? 0 : 400);
+  let best = null;
+  for (const x of [W / 2, W / 4, W * 3 / 4, w / 2 + gap, W - w / 2 - gap]) for (let y = H - h - gap; y >= gap; y -= 6) {
+    const c = cost(x, y);
+    if (!best || c < best.c) best = { x, y, c };
+  }
+  if (!best) return;
+  const size = [W, H, h].join("x"), stay = recFloat.x !== null && recFloat.size === size
+    && (!under(hard, recFloat.x, recFloat.y) || cost(recFloat.x, recFloat.y) <= best.c);
+  if (!stay) Object.assign(recFloat, { x: best.x, y: best.y, size });
+  b.style.left = `${recFloat.x}px`;
+  b.style.top = `${recFloat.y}px`;
 }
 // The page around the frame may own the button: {type: "multicam-host", clean: true}, then {type: "multicam-set-clean", on}
 addEventListener("message", (e) => {
@@ -142,6 +203,11 @@ addEventListener("message", (e) => {
     document.documentElement.classList.add("host-clean");
     fittedFor = "";
     renderAll();
+  }
+  if (e.data.type === "multicam-host" && (typeof e.data.recordFloat === "boolean" || Number.isFinite(e.data.recordBottom))) {
+    if (typeof e.data.recordFloat === "boolean") recFloat.host = e.data.recordFloat;
+    if (Number.isFinite(e.data.recordBottom)) recFloat.lift = Math.max(0, Math.min(e.data.recordBottom, innerHeight / 2));
+    renderRecFloat();
   }
   if (e.data.type === "multicam-set-clean" && typeof e.data.on === "boolean" && e.data.on !== clean.on) setClean(e.data.on);
 });
@@ -173,9 +239,10 @@ function initClean() {
   initLongPress();
   markClean();
   for (const id of ["#cleanBtn", "#cleanFloat"]) $(id).onclick = () => setClean(!clean.on);
+  $("#recFloat").onclick = () => $("#recAllBtn").click();
   document.addEventListener("pointerdown", (e) => {
     if (!clean.cam) return;
-    const inside = e.target.closest(`.tile[data-id="${clean.cam}"], #quick, #quickBackdrop, #focusBar, #focus, .toasts`);
+    const inside = e.target.closest(`.tile[data-id="${clean.cam}"], #quick, #quickBackdrop, #focusBar, #focus, #recFloat, .toasts`);
     if (inside) keepControls(); else hideControls();
   }, true);
 }
