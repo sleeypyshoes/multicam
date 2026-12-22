@@ -513,6 +513,7 @@ function renderGrid() {
       el("button", { class: "btn", id: `turn-on-${c.id}`, onclick: () => turnCamera(c, true) }, "Turn on")))) : null]);
   for (const cam of shown) fillTile(grid.querySelector(`.tile[data-id="${cam.id}"]`), cam);
   if (state.quick && !grid.querySelector(`.tile[data-id="${state.quick.camId}"]`)) closeQuick();
+  renderFocusBar();
   syncPlayers();
 }
 
@@ -658,9 +659,9 @@ function fillTile(tile, cam) {
   bottom.classList.toggle("stale", !s.connected);
   fillStrip(bottom, cam);
   // The strip's REC button shows the timer; the badge is for a camera that dropped while recording,
-  // and for the thumbnails in live switching, which have no strip.
+  // for the thumbnails in live switching, which have no strip, and while the focus bar lies over the strip.
   const thumb = liveOn() && !tile.classList.contains("on-air");
-  tile.querySelector(".badge.rec").classList.toggle("hidden", !s.recording || (s.connected && !thumb));
+  tile.querySelector(".badge.rec").classList.toggle("hidden", !s.recording || (s.connected && !thumb && focusBar.on?.camId !== cam.id));
 }
 
 function updateCamera(cam) {
@@ -669,6 +670,7 @@ function updateCamera(cam) {
   else renderGrid();
   fillCardStrip(cam);
   if (state.quick?.camId === cam.id) renderQuick();
+  if (focusBar.on) renderFocusBar();
   syncPlayers();
   if (state.focusId === cam.id) renderFocus();
   renderTop();
@@ -766,6 +768,7 @@ function focusCam() { return state.cameras.find((c) => c.id === state.focusId); 
 
 function openFocus(id) {
   closeQuick();
+  closeFocusBar();
   state.focusId = id;
   closePicker();
   $("#focus").classList.remove("hidden");
@@ -1092,6 +1095,7 @@ function renderLiveGrid() {
   fillTile(main.querySelector(".tile[data-id]"), live);
   renderPane();
   if (state.quick && !grid.querySelector(stripOf(state.quick))) closeQuick();
+  renderFocusBar();
   syncPlayers();
 }
 
@@ -1816,6 +1820,8 @@ const stripOf = ({ camId, pane }) => `${pane ? `.switch-item[data-cam="${camId}"
 
 function openQuick(camId, key, anchor) {
   const pane = !!anchor.closest(".card-strip");
+  const wheel = key === "focus_mode" && wheelOf(state.cameras.find((c) => c.id === camId));
+  if (wheel && !wheel.lock) return openFocusBar(camId, pane);
   if (state.quick?.camId === camId && state.quick.key === key && state.quick.pane === pane) return closeQuick(true);
   state.quick = { camId, key, pane, asked: null, error: null };
   const pop = $("#quick");
@@ -2369,6 +2375,7 @@ async function init() {
   let lastWidth = innerWidth;
   addEventListener("resize", () => { if (innerWidth !== lastWidth) closeQuick(); lastWidth = innerWidth; });
   initFullscreen();
+  initFocusBar();
   // swipe left/right in focus view to change camera
   let x0 = null;
   $("#focus").addEventListener("touchstart", (e) => { x0 = e.touches[0].clientX; }, { passive: true });
@@ -2382,6 +2389,7 @@ async function init() {
     if (e.key === "Escape") {   // close whatever is on top
       if (moreOpen()) { closeMore(); return; }
       if (state.quick) { e.preventDefault(); closeQuick(true); return; }
+      if (focusBar.on && !document.querySelector(".sheet-backdrop:not(.hidden), #focus:not(.hidden)")) { e.preventDefault(); closeFocusBar(true); return; }
       const open = [["#copySheet", closeCopy], ["#logSheet", closeLog], ["#toolSheet", closeTools],
         ["#manager", closeManager], ["#picker", closePicker]].find(([id]) => !$(id).classList.contains("hidden"));
       if (open) open[1](); else if (state.focusId) closeFocus(); else closeNewestToast();

@@ -1,6 +1,6 @@
 /* Touch-first, dark UI for a ~7" bright monitor or a desktop window. Big hit targets (>= 48px). */
 :root {
-  --bg: #08090a;
+  --strip: #000; --bg: #08090a;
   --panel: #111315;
   --raised: #1b1e21;
   --raised-2: #25292d;
@@ -161,7 +161,7 @@ canvas { display: block; }
 .meta-line.bad { color: #ff6b63; font-weight: 600; }
 /* Readouts sit on solid black under the picture, so a bright scene can't wash them out. Each value is a
    button that opens the quick picker; quick controls (focus, AF, REC, ⋯) sit at the right end. */
-.bottom { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; background: #000; padding: 4px 8px 6px;
+.bottom { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; background: var(--strip); padding: 4px 8px 6px;
   font-size: clamp(16px, 2.6cqw, 22px); line-height: 1.2; font-weight: 600; font-variant-numeric: tabular-nums;
   cursor: default; }
 .glass .bottom { font-size: clamp(16px, 3.4cqw, 30px); }
@@ -299,6 +299,38 @@ canvas { display: block; }
 .fw-ends { display: flex; justify-content: space-between; color: var(--muted); font-size: 13px; padding: 4px 2px 0; }
 .focus-wheel:not(.drive) .fw-ends { display: none; }
 .focus-wheel.locked .fw-track { opacity: .4; cursor: default; }
+/* The focus bar: over a camera's strip, in its exact place, so the picture above it stays in view */
+.focus-bar { position: absolute; z-index: 4; box-sizing: border-box; display: flex; align-items: center; gap: 8px; padding: 4px 8px 6px;
+  background: var(--strip); border-radius: 0 0 var(--radius) var(--radius); font-size: 16px; font-weight: 700; }
+.focus-bar.hidden { display: none; }
+.focus-bar button { min-width: 44px; height: 40px; padding: 0 10px; border: 0; border-radius: 10px; background: var(--raised);
+  font: inherit; color: inherit; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
+.focus-bar button:disabled { opacity: .4; cursor: default; }
+.focus-bar .icon { width: 1.2em; height: 1.2em; }
+.fb-modes { display: flex; gap: 2px; flex: none; }
+.fb-modes button { min-width: 3.6em; background: var(--raised); }
+.fb-modes button:first-child { border-radius: 10px 0 0 10px; }
+.fb-modes button:last-child { border-radius: 0 10px 10px 0; }
+#fbAuto[aria-pressed=true], #fbZoom[aria-pressed=true] { background: var(--accent); color: var(--on-accent); }
+#fbManual[aria-pressed=true] { background: var(--warn); color: var(--on-accent); }
+#fbValue { flex: none; width: 4em; text-align: center; font-size: 18px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+#fbValue.mf { color: var(--warn); }
+#fbWheel { flex: 1; min-width: 0; align-self: stretch; }
+.fb-end { display: flex; gap: 6px; flex: none; }
+.focus-wheel.slim, .slim .fw-track { height: 100%; }
+.slim .fw-tape { background-size: 100% 8px, 100% 14px; }
+.slim .fw-tape span { top: 1px; font-size: 14px; }
+.slim .fw-needle { height: 20px; }
+.slim.drive .fw-knob { top: 4px; height: calc(100% - 8px); }
+.slim.drive .fw-track::before, .slim.drive .fw-track::after { position: absolute; top: 50%; transform: translateY(-50%); color: var(--muted); font-size: 14px; }
+.slim.drive .fw-track::before { content: "Near"; left: 10px; }
+.slim.drive .fw-track::after { content: "Far"; right: 10px; }
+/* Where the strip has two rows: the buttons above, the ruler below */
+.focus-bar.two { display: grid; grid-template: "modes value end" 40px "wheel wheel wheel" minmax(0, 1fr) / auto 1fr auto; gap: 6px 8px; }
+.two .fb-modes { grid-area: modes; } .two #fbValue { grid-area: value; justify-self: center; } .two .fb-end { grid-area: end; } .two #fbWheel { grid-area: wheel; }
+@media (max-width: 420px) { .focus-bar { gap: 6px; padding: 4px; } .fb-modes button { min-width: 3em; padding: 0 6px; } .fb-end { gap: 4px; } }
+.punched .pic, .punched .card-pic { overflow: hidden; }
+.punched canvas { transform: scale(2); }
 .chip.focus_mode.mf { background: var(--warn); color: var(--on-accent); }
 .chip.focus_mode.mf .area { color: inherit; font-variant-numeric: tabular-nums; }
 .chip.af.back { box-shadow: inset 0 0 0 2px var(--warn); color: var(--warn); }
