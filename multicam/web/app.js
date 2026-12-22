@@ -1340,6 +1340,7 @@ function recordStateMessage(e) {
 window.addEventListener("message", captionMessage);
 window.addEventListener("message", recordStateMessage);
 window.addEventListener("message", hostMessage);
+window.addEventListener("message", fullscreenMessage);
 
 // ---------------------------------------------------------------- mark
 // "That went wrong". Inside the PiPrompter the prompter is told directly (it logs the mark as it does
@@ -2228,16 +2229,34 @@ async function exitFullscreen() {
   } catch (e) { /* already out */ }
 }
 
+// Inside the prompter, only this frame would go full screen, over the prompter's own menus. A prompter that says it
+// can (multicam-fullscreen-state) is asked to make its whole page full screen instead.
+const hostFs = { known: false, on: false };
+function fullscreenMessage(e) {
+  if (!fromParent(e, "multicam-fullscreen-state")) return;
+  hostFs.known = true;
+  hostFs.on = e.data.on === true;
+  renderFullscreen();
+}
+
+// The record button in the frame: the prompter does the rest. Starting, it first asks which freestyle, in a menu of
+// its own that this frame would cover while it alone is full screen, so that ends first. Stopping asks nothing.
+async function pressRecord() {
+  if (!shoot.recording && fsElement()) await Promise.race([exitFullscreen(), new Promise((r) => setTimeout(r, 700))]);
+  window.parent.postMessage({ type: "multicam-pad", action: "record", press: true }, "*");
+}
+
 function toggleFullscreen() {
+  if (hostFs.known && !fsElement()) { window.parent.postMessage({ type: "multicam-fullscreen", on: !hostFs.on }, "*"); return; }
   if (fsElement()) { localStorage.setItem(FS_KEY, "0"); exitFullscreen(); }
   else { localStorage.setItem(FS_KEY, "1"); enterFullscreen(); }
 }
 
 function renderFullscreen() {
-  const on = !!fsElement();
+  const on = !!fsElement() || hostFs.on;
   document.documentElement.classList.toggle("is-fullscreen", on);
   for (const b of document.querySelectorAll(".full-btn")) {
-    b.classList.toggle("hidden", !fsSupported() || (standalone() && !on));
+    b.classList.toggle("hidden", !(hostFs.known || fsSupported()) || (standalone() && !on));
     const label = on ? "Exit full screen" : "Full screen";
     b.setAttribute("aria-label", label);
     b.title = label;
@@ -2263,7 +2282,7 @@ function initFullscreen() {
   if (fsSupported() && !standalone() && localStorage.getItem(FS_KEY) === "1") {
     const again = (e) => {
       document.removeEventListener("click", again, true);
-      if (!fsElement() && !e.target.closest?.(".full-btn")) enterFullscreen();
+      if (!hostFs.known && !fsElement() && !e.target.closest?.(".full-btn, #recAllBtn")) enterFullscreen();
     };
     document.addEventListener("click", again, true);
   }
@@ -2287,7 +2306,7 @@ async function init() {
   } catch (e) { toast("Could not load camera types", "error"); }
 
   $("#recAllBtn").onclick = async () => {
-    if (IN_FRAME) { window.parent.postMessage({ type: "multicam-pad", action: "record", press: true }, "*"); return; }
+    if (IN_FRAME) return pressRecord();
     const anyRec = state.cameras.some((c) => c.state.recording && c.state.connected);
     try {
       const r = await api("POST", "/api/record_all", { on: !anyRec });

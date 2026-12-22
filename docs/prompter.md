@@ -331,6 +331,19 @@ nothing itself: it tells the prompter, and shows what the prompter says.
 4. RT only moves the highlight to the button. Where the button isn't shown, multicam posts
    `{"type": "multicam-pad", "action": "record"}` without `press`: move to your own button, start nothing.
 
+### Full screen
+
+If only the frame is full screen, the browser shows nothing of the prompter's page, its freestyle menu included. So when
+Record would start something, multicam first leaves full screen, then posts the press. To stay full screen instead, the
+prompter makes its own page full screen:
+
+1. After `ready`, and on every `fullscreenchange`, post `{"type": "multicam-fullscreen-state", "on": false}` into the
+   frame (`on`: whether the prompter's page is full screen). The first one tells multicam the prompter can do this.
+2. Multicam's full screen button then posts `{"type": "multicam-fullscreen", "on": true}` (or false). Call
+   `document.documentElement.requestFullscreen()` (or `document.exitFullscreen()`) straight from the message handler:
+   the tap in the frame counts for the page around it. Make the whole page full screen, not the frame or the prompter
+   part, or the menu is hidden again.
+
 ## Fewer pictures a second
 
 `/frames?...&fps=10` (WebSocket) and `/stream/<camera_id>?q=light&fps=10` (for an `<img>`) send at most
