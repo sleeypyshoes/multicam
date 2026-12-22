@@ -1,4 +1,4 @@
-"""Turned pictures, in the page. Needs a browser, so it's not part of the pytest run. Start a demo with four cameras:
+"""Turned pictures and the frame rate on each picture, in the page. Needs a browser, so it's not part of the pytest run. Start a demo with four cameras:
 
     python -m multicam --demo 4 --port 8093
     python tests/e2e_rotate.py desktop|phone|prompter [http://127.0.0.1:8093] [screenshot folder]
@@ -135,6 +135,52 @@ def main():
             u, v = f.evaluate("(id) => { const t = tapMarks.get(id); return toScreen(rotationOf(id), t.x, t.y); }", ids[1])
             check(f"{rot} degrees: marked where it was tapped", abs(u - .25) < .02 and abs(v - .7) < .02, (u, v))
             page.wait_for_timeout(200)
+
+        # The preview's frame rate on each picture
+        badge = f"{tile(2)} .fps-badge"
+        read = lambda: f.evaluate("(s) => { const e = document.querySelector(s), r = e.getBoundingClientRect(); return [e.textContent, e.className, Math.round(r.width * 10), parseFloat(e.querySelector('.num').textContent)]; }", badge)
+        page.wait_for_timeout(3200)
+        normal = read()
+        true_rate = f.evaluate("(id) => { const t = players.get(id).times; return 1000 * (t.length - 1) / (t.at(-1) - t[0]); }", ids[2])
+        check("fps: says it is the preview, with the rate of this screen", normal[0].startswith("Preview ") and normal[0].endswith(" fps")
+              and abs(normal[3] - true_rate) < 2 and " low" not in normal[1] and " bad" not in normal[1], (normal, true_rate))
+        shot("fps")
+        everyone(90)
+        ready = read()
+        f.evaluate("(id) => players.get(id).ws.send('fps=5')", ids[2])   # as if the network only let 5 through
+        page.wait_for_timeout(4000)
+        low = read()
+        check("fps: amber under half of what it should be", " low" in low[1] and 4 < low[3] < 6, low)
+        f.evaluate("(id) => players.get(id).ws.send('fps=1')", ids[2])
+        page.wait_for_timeout(4500)
+        bad = read()
+        check("fps: red under 3", " bad" in bad[1] and bad[3] < 2, bad)
+        check("fps: the badge never changes size", ready[2] == low[2] == bad[2], (ready, low, bad))
+        shot("fps-slow")
+        f.evaluate("(id) => players.get(id).ws.send('fps=0')", ids[2])
+        page.wait_for_timeout(3300)
+        # A camera that sends every picture twice: half as many count, and the picture isn't called frozen
+        rate = f.evaluate("""async (id) => { const p = players.get(id), real = p.ws.onmessage; let seq = 5e6, shown = 0; const draw = p.redraw;
+          p.redraw = function () { shown++; draw.call(p); };
+          p.ws.onmessage = (e) => { for (let i = 0; i < 3; i++) { const b = e.data.slice(0); new DataView(b).setUint32(0, seq++); real({ data: b }); } };
+          p.times = []; shown = 0; const from = performance.now(); await new Promise((r) => setTimeout(r, 3000));
+          const got = [p.rate(), shown / (performance.now() - from) * 1000]; p.ws.onmessage = real; delete p.redraw; return got; }""", ids[2])
+        check("fps: a repeated picture doesn't count and isn't drawn again", rate[0] < normal[3] * 1.3 and abs(rate[0] - rate[1]) < 2, (rate, normal))
+        covered = f.evaluate("""(s) => { const id = state.cameras[2].id, e = document.querySelector(s), b = e.getBoundingClientRect(),
+          c = e.closest('.pic').querySelector('canvas').getBoundingClientRect(), keep = focusBoxes.get(id), out = [];
+          const u = (b.left + b.width / 2 - c.left) / c.width, v = (b.top - c.top) / c.height, [x, y] = toCamera(rotationOf(id), Math.min(1, Math.max(0, u)), Math.min(.97, v));
+          focusBoxes.set(id, [{ x: x - .08, y: y - .08, w: .16, h: .16, state: 'focused' }]); markFps(); out.push(e.classList.contains('away'));
+          focusBoxes.set(id, [{ x: .45, y: .45, w: .1, h: .1, state: 'focused' }]); markFps(); out.push(e.classList.contains('away'));
+          focusBoxes.set(id, keep); return out; }""", badge)
+        inside = f.evaluate("(s) => { const e = document.querySelector(s), b = e.getBoundingClientRect(), c = e.closest('.pic').querySelector('canvas').getBoundingClientRect(); return b.right > c.left; }", badge)
+        check("fps: steps aside for a focus frame, on a turned picture too", covered == [inside, False], (covered, inside))
+        f.evaluate("openTools()")
+        f.click("#toolRows .tool-row:has(b:text-is('Preview fps')) button")
+        check("fps: off in Tools", f.locator(".fps-badge:not(.hidden)").count() == 0)
+        f.click("#toolRows .tool-row:has(b:text-is('Preview fps')) button")
+        check("fps: and on again", f.locator(".fps-badge:not(.hidden)").count() == 4)
+        f.evaluate("closeTools()")
+        everyone(0)
 
         # Two cameras: the wide one gets the width the upright one doesn't need
         f.evaluate("api('POST', '/api/layout', {layout: '2'})")

@@ -294,6 +294,7 @@ def main():
         check("A changes it there", True)
         check("the highlight is still on that value", f.evaluate(WHERE) == f"card:{wait_id}:iso", f.evaluate(WHERE))
         check("right goes along the values", press("right") == f"card:{wait_id}:shutter", f.evaluate(WHERE))
+        f.evaluate("() => { while (closeNewestToast()); }")   # B closes a message that is still up first
         check("B goes back to the camera, and nothing was cut", press("b") == f"#switch-{wait_id}"
               and f.evaluate("() => state.switcher.camera_id") == live_before, f.evaluate(WHERE))
         f.evaluate("([id, v]) => applySetting(id, 'iso', v)", [wait_id, was])

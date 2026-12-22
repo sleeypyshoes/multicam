@@ -129,6 +129,15 @@ canvas { display: block; }
   display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; min-width: 0;
   font-variant-numeric: tabular-nums; }
 .badge .label { overflow: hidden; text-overflow: ellipsis; }
+/* The preview's own frame rate. The number has room for 3 digits, so the badge never changes size. */
+.fps-badge { position: absolute; left: 10px; bottom: 8px; z-index: 1; padding: 3px 8px; border-radius: 6px; font-size: 13px;
+  font-weight: 600; white-space: pre; background: rgba(0, 0, 0, .72); color: #d5d9dd; pointer-events: none;
+  font-variant-numeric: tabular-nums; transition: opacity .15s; }
+.fps-badge .num { display: inline-block; width: 4.4ch; text-align: right; }
+.fps-badge.low { background: var(--warn); color: #000; }
+.fps-badge.bad { background: var(--rec); color: #fff; }
+.fps-badge.away, .is-frozen .fps-badge { opacity: 0; }
+.glass .tile .fps-badge { font-size: clamp(13px, 1.9cqw, 18px); }
 .status { width: 10px; height: 10px; border-radius: 50%; background: #6b7178; flex-shrink: 0; transition: background-color .25s; }
 .status.ok { background: var(--ok); }
 .status.wait { background: var(--warn); }
@@ -144,6 +153,7 @@ canvas { display: block; }
 @container (max-width: 380px) {
   .badge { font-size: 13px; padding: 4px 7px; gap: 5px; }
   .top-left, .top-right { top: 6px; gap: 4px; }
+  .fps-badge { left: 5px; bottom: 5px; font-size: 11px; padding: 2px 6px; }
   .top-left { left: 6px; max-width: 44%; } .top-right { right: 6px; max-width: 54%; }
 }
 .meta-line { display: block; color: var(--muted); font-size: 13px; }

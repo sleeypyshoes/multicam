@@ -22,6 +22,7 @@ const tools = {
   falseColour: false, histogram: false,
   guides: false, thirds: true, centre: false, safe: false, frame: "Off",
   focusBoxes: true,   // the camera's own focus, face and tracking frames
+  fps: true,          // each picture's own frame rate on this screen, in its corner
   captions: true,   // the PiPrompter's live captions, when multicam is in its frame
   cams: {},   // camId -> { squeeze: 1, lut: "", lutOn: false }
 };
@@ -238,6 +239,7 @@ gpu.canvas.addEventListener("webglcontextrestored", () => { gpu.gl = null; redra
 
 // ---------------------------------------------------------------- players
 const players = new Map();   // camId -> Player
+const RATE_MS = 3000;        // the frame rate shown is over this long
 
 // Pictures arrive over a WebSocket (/frames/<id>): one binary message each, a 4-byte sequence
 // number then the JPEG. (The page used to read the multipart /stream with fetch(), which Safari on
@@ -263,12 +265,20 @@ function decodeJpeg(bytes) {
   });
 }
 
+const sameBytes = (a, b) => {
+  if (!a || a.length !== b.length) return false;   // two different pictures hardly ever have the same length
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+};
+
 class Player {
   constructor(id) {
     this.id = id;
     this.bitmap = null;
     this.frameAt = 0;       // when the last *new* picture arrived
-    this.times = [];        // arrival times of recent pictures, for the frame rate
+    this.times = [];        // when each new picture of the last RATE_MS was shown, for the frame rate
+    this.since = 0;         // when it started playing
+    this.last = null;       // the picture before, as it came
     this.views = new Set();
     this.wanted = false;    // on screen: should be playing (unless the page is hidden)
     this.abort = null;      // set while connected or connecting
@@ -295,7 +305,8 @@ class Player {
     const play = this.wanted && !document.hidden;
     if (play && !this.abort) {
       this.abort = new AbortController();
-      this.frameAt = performance.now();
+      this.frameAt = this.since = performance.now();
+      this.times = [];
       this.connect(this.abort.signal);
     } else if (!play && this.abort) {
       this.abort.abort();
@@ -305,10 +316,15 @@ class Player {
     }
   }
 
-  fps() {
-    const t = this.times.filter((x) => performance.now() - x < 3000);
-    return t.length > 1 ? Math.round((1000 * (t.length - 1)) / (t[t.length - 1] - t[0])) : 0;
+  // New pictures a second over the last 3 seconds; repeats of the same picture don't count. null: too soon to say.
+  rate() {
+    const now = performance.now(), t = this.times.filter((x) => now - x < RATE_MS);
+    if (!this.abort || (now - this.since < 1500 && t.length < 4)) return null;
+    if (t.length < 2) return t.length / (RATE_MS / 1000);
+    const gap = (t[t.length - 1] - t[0]) / (t.length - 1), quiet = now - t[t.length - 1];
+    return 1000 / (quiet > 2 * gap ? (now - t[0]) / t.length : gap);   // none for a while: let it fall
   }
+  fps() { return Math.round(this.rate() || 0); }
 
   destroy() {
     this.stop();
@@ -329,7 +345,11 @@ class Player {
       const seq = new DataView(e.data).getUint32(0);
       if (seq === this.seq) return;
       this.seq = seq;
-      this.next = new Uint8Array(e.data, 4);   // newest wins: replaces any picture not yet decoded
+      const jpeg = new Uint8Array(e.data, 4);
+      // Some cameras send the same picture twice: nothing to decode or draw
+      if (this.bitmap && sameBytes(this.last, jpeg)) { this.frameAt = performance.now(); return; }
+      this.last = jpeg;
+      this.next = jpeg;   // newest wins: replaces any picture not yet decoded
       this.decode(signal);
     };
     // The app restarted, the network blinked or the PIN changed (the main connection in app.js
@@ -353,9 +373,9 @@ class Player {
         if (this.bitmap) this.bitmap.close();
         this.bitmap = bmp;
         this.frameAt = performance.now();
-        this.times = [...this.times.slice(-29), this.frameAt];
+        this.times = [...this.times.filter((x) => this.frameAt - x < RATE_MS), this.frameAt];
         this.redraw();
-      } catch { /* a damaged picture: wait for the next */ }
+      } catch { this.last = null; /* a damaged picture: wait for the next */ }
     }
     this.next = null;
     this.decoding = false;

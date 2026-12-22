@@ -555,7 +555,41 @@ function markFrozen(box, cam) {
   box.classList.toggle("is-frozen", !!text);
 }
 
-const fpsText = () => ` · ${players.get(state.focusId)?.fps() ?? 0} fps`;
+const fpsText = () => ` · preview ${players.get(state.focusId)?.fps() ?? 0} fps`;
+
+// ---- the preview's frame rate, in the corner of each picture
+const fpsBadge = () => el("span", { class: "fps-badge hidden", title: "New pictures a second on this screen. The camera records at its own frame rate" },
+  "Preview ", el("span", { class: "num" }), " fps");
+const LIGHT_FPS = 15;   // most in the light copy, and what "Camera max" should reach at least
+function fpsTarget(cam) {
+  const chosen = Number(extraOf(cam, "preview_fps")?.value) || LIGHT_FPS;   // "Camera max" isn't a number
+  return Math.min(chosen, streamLight ? LIGHT_FPS : chosen, players.get(cam.id)?.limit || chosen);
+}
+function fillFps(pic, cam) {
+  const badge = pic.querySelector(".fps-badge"), p = players.get(cam.id);
+  const show = tools.fps && hasPicture(cam) && cam.state.connected && !!p?.bitmap;
+  badge.classList.toggle("hidden", !show);
+  if (!show) return;
+  const rate = p.rate();
+  setText(badge.querySelector(".num"), rate === null ? "–" : rate.toFixed(1));
+  badge.classList.toggle("bad", rate !== null && rate < 3);
+  badge.classList.toggle("low", rate !== null && rate >= 3 && rate < fpsTarget(cam) / 2);
+  // Never over a focus frame or the button that lets focus go
+  const b = badge.getBoundingClientRect(), c = pic.querySelector("canvas").getBoundingClientRect();
+  const over = (x1, y1, x2, y2) => x1 < b.right + 4 && x2 > b.left - 4 && y1 < b.bottom + 4 && y2 > b.top - 4;
+  const reset = pic.querySelector(".focus-reset:not(.hidden)")?.getBoundingClientRect(), rot = cam.rotation || 0;
+  const covers = (reset && over(reset.left, reset.top, reset.right, reset.bottom))
+    || (tools.focusBoxes && (focusBoxes.get(cam.id) || []).some((f) => {
+      const [u1, v1] = toScreen(rot, f.x, f.y), [u2, v2] = toScreen(rot, f.x + f.w, f.y + f.h);
+      return over(c.left + Math.min(u1, u2) * c.width, c.top + Math.min(v1, v2) * c.height,
+        c.left + Math.max(u1, u2) * c.width, c.top + Math.max(v1, v2) * c.height);
+    }));
+  badge.classList.toggle("away", !!covers);
+}
+function markFps() {
+  for (const cam of state.cameras) for (const pic of document.querySelectorAll(
+    `.tile[data-id="${cam.id}"] .pic, .switch-card[data-cam="${cam.id}"] .card-pic`)) fillFps(pic, cam);
+}
 
 function markAllFrozen() {
   if ($("#focusFps")) $("#focusFps").textContent = fpsText();
@@ -571,6 +605,7 @@ function buildTile(cam) {
     el("div", { class: "pic", oncontextmenu: (e) => e.preventDefault() },
       el("canvas"),
       el("div", { class: "offline" }),
+      fpsBadge(),
       el("div", { class: "frozen hidden" }),
       el("div", { class: "cut-count hidden" }),
       el("div", { class: "top-left" },
@@ -1079,7 +1114,7 @@ function renderPane() {
   if (!cards) return;
   fill(cards, cams.map((c) => c.id), () => cams.map((cam, i) => el("div", { class: "switch-item", "data-cam": cam.id }, el("button", { class: "switch-card", id: `switch-${cam.id}`,
     "data-cam": cam.id, onclick: () => cardTap(cam.id) },
-  el("div", { class: "card-pic" }, el("canvas"), el("span", { class: "card-num" }, String(i + 1)), el("span", { class: "card-state" })),
+  el("div", { class: "card-pic" }, el("canvas"), fpsBadge(), el("span", { class: "card-num" }, String(i + 1)), el("span", { class: "card-state" })),
   el("div", { class: "card-label" }, el("b", {}), el("span", { class: "card-sub" }))),
   el("div", { class: "bottom card-strip" }))));
   for (const item of cards.children) {
@@ -1443,6 +1478,8 @@ function renderTools() {
     optionRow("Exposure", [flip("falseColour", "False colour"), flip("histogram", "Histogram")],
       "The histogram shows in a camera's settings (⋯), on the Monitor tab"),
     optionRow("Focus boxes", [flip("focusBoxes")], "The camera's own frames, where it sends them: green is in focus"),
+    optionRow("Preview fps", [["On", tools.fps, () => { set({ fps: !tools.fps })(); markFps(); }]],
+      "New pictures a second on this screen, not the recording's frame rate. Amber: under half of what it should be. Red: under 3"),
     optionRow("Guides", [flip("guides"), ...[["thirds", "Thirds"], ["centre", "Centre"], ["safe", "Safe area"]]
       .map(([k, label]) => [label, tools[k], set({ [k]: !tools[k], guides: true })])]),
     optionRow("Frame", Object.keys(FRAME_SHAPES).map((v) =>
@@ -2327,7 +2364,7 @@ async function init() {
     if (state.focusId && e.key === "ArrowRight") stepFocus(1);
     if (state.focusId && e.key === "ArrowLeft") stepFocus(-1);
   });
-  setInterval(() => { tickTimers(); markAllFrozen(); }, 500);
+  setInterval(() => { tickTimers(); markAllFrozen(); markFps(); }, 500);
   setInterval(() => { if (state.switcher.pending) renderPending(); }, 200);
   setInterval(placeToasts, 300);   // what is in the corner changes with sheets, captions and layouts
   new ResizeObserver(fitTopbar).observe($(".topbar"));
