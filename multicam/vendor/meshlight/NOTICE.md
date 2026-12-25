@@ -12,7 +12,7 @@ The Python files in this folder are part of **klixa-lan-devices** (`devices/mesh
 ## Changed here
 
 - Only the parts that talk to a light were taken: not Klixa's own connection, settings, commands or tests.
-- `lq_protocol.py`: `decode_status`, `decode_version` and `decode_capacity` also read the answers that newer lights give (marked in the file).
+- `lq_protocol.py`: `decode_status` and `decode_version` also read the answers that newer lights give (marked in the file).
 - `mesh_client.py`: a light's answer is written to the detailed log, and a wait that ends says what did arrive (marked in the file).
 - `__init__.py` is ours.
 

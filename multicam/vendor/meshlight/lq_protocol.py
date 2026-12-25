@@ -128,10 +128,6 @@ def decode_status(raw):
 def decode_capacity(raw):
     """LqCapacity (0x31) : 8 octets ASCII (chiffres)."""
     data = strip_at_prefix(raw)
-    if data[:2] == bytes([OP_CAPACITY, 0x3A]):      # Changed for Multicam: how an RC 100B and 100C begin it; seven ff: it can't tell
-        data = data[2:]
-        if len(data) == 8 and data[:7] == b"\xff" * 7:
-            return {"battery": None, "autonomy_hours": None, "charge_state": None, "powered_on": data[7] == 0x31}
     if len(data) != 8 or not data.isdigit():
         raise ValueError("Trame de capacité invalide")
     digit = lambda i: data[i] - 0x30  # noqa: E731

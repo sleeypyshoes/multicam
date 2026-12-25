@@ -2,7 +2,7 @@
 // The computer that runs Multicam talks to the lights (lights.py); this only shows and asks.
 "use strict";
 
-const studio = { lights: [], looks: [], doing: "", pretend: false, found: null, adding: null, naming: false, setup: false, dragging: "", low: new Set() };
+const studio = { lights: [], looks: [], doing: "", pretend: false, found: null, adding: null, naming: false, setup: false, dragging: "" };
 const lightsOpen = () => !$("#lightSheet").classList.contains("hidden");
 
 function openLights() {
@@ -16,14 +16,8 @@ function closeLights() {
 }
 function takeLights(msg) {
   Object.assign(studio, { lights: msg.lights, looks: msg.looks, doing: msg.doing, pretend: msg.pretend });
-  for (const l of studio.lights) {      // once each time a battery gets low, on every page
-    const low = Boolean(l.battery?.low);
-    if (low && !studio.low.has(l.id)) toast(`${l.name}: ${lightBattery(l.battery)}`, "error");
-    studio.low[low ? "add" : "delete"](l.id);
-  }
   if (lightsOpen()) renderLights();
 }
-const lightBattery = (b) => `Battery ${b.low ? "low, " : ""}${b.percent}%${b.charging ? ", charging" : b.minutes ? `, about ${fmtMinutes(b.minutes)} left` : ""}`;
 async function lightsApi(method, path, body) {
   try { return await api(method, path, body); } catch (e) { toast(e.message, "error"); return null; }
 }
@@ -68,8 +62,7 @@ function lightCard(light) {
   const s = light.state, set = (change) => () => sendLight(light.id, change);
   const says = light.problem || LIGHT_SAYS[light.status] || "";
   const card = el("section", { class: `light-card${s.on ? "" : " off"}`, "data-light": light.id },
-    el("div", { class: "light-head" }, el("div", {}, el("b", {}, light.name), says ? el("span", { class: light.problem ? "light-problem" : "hint" }, says) : null,
-      light.battery ? el("span", { class: light.battery.low ? "light-problem" : "hint" }, lightBattery(light.battery)) : null),
+    el("div", { class: "light-head" }, el("div", {}, el("b", {}, light.name), says ? el("span", { class: light.problem ? "light-problem" : "hint" }, says) : null),
       el("button", { class: `btn toggle${s.on ? " on" : ""}`, "aria-pressed": String(s.on), "aria-label": `${light.name}: ${s.on ? "on" : "off"}`,
         onclick: set({ on: !s.on }) }, icon("power"), s.on ? "On" : "Off")));
   if (studio.setup) {
