@@ -13,5 +13,5 @@
   },
   "uses": {},
   "updates": "self",
-  "runs_on": ["pi", "windows"]
+  "runs_on": ["pi", "windows", "mac"]
 }

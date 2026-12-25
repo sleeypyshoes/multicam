@@ -192,12 +192,14 @@ async def test_off_is_off_on_a_real_network_address(tmp_path, host):
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         async with ClientSession(timeout=ClientTimeout(total=3)) as http:
-            for _ in range(100):
+            here = None
+            for _ in range(300):                # a busy shared machine can take most of a minute to start Python
                 try:
                     here = await http.get(f"http://127.0.0.1:{port}/api/state")
                     break
-                except ClientConnectionError:
+                except (ClientConnectionError, asyncio.TimeoutError):
                     await asyncio.sleep(0.2)
+            assert here is not None, f"the app never answered on its own machine (it ended with {proc.poll()})"
             assert here.status == 200
             if host == "127.0.0.1":        # how the Windows app starts: not listening there at all
                 with pytest.raises((ClientConnectionError, asyncio.TimeoutError)):
