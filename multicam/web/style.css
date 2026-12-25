@@ -274,7 +274,8 @@ canvas { display: block; }
   padding-bottom: env(safe-area-inset-bottom, 0px); }
 .qp-head { display: flex; align-items: center; gap: 8px; padding: 6px 6px 2px 16px; flex: none; }
 .qp-title { flex: 1; min-width: 0; line-height: 1.25; }
-.qp-title b { display: block; font-size: 18px; }
+.qp-title b { display: block; font-family: var(--gg-font-title); font-style: italic; font-weight: 800; font-size: 21px; }
+#pickerTitle, #formTitle { font-family: var(--gg-font-title); font-style: italic; font-weight: 800; font-size: 21px; }
 .qp-title span { color: var(--muted); font-size: 13px; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .qp-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin;
   padding: 4px 12px 12px; display: flex; flex-direction: column; gap: 12px; }
@@ -512,7 +513,8 @@ canvas.can-focus { cursor: crosshair; }
 .sheet-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 .sheet-body > .tool-rows { overflow: visible; }
 .sheet-head { display: flex; justify-content: space-between; align-items: center; padding: 10px 10px 4px 22px;
-  font-size: 20px; font-weight: 700; }
+  font-family: var(--gg-font-title); font-style: italic; font-weight: 800; font-size: 24px; }
+.sheet-head :is(button, small) { font-family: var(--gg-font); font-style: normal; }
 .tool-rows { padding: 10px 22px 22px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }
 .tool-rows h3 { margin: 10px 0 0; font-size: 18px; }
 .tool-rows > h3:first-child { margin-top: 0; }
