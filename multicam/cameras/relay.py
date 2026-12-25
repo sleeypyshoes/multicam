@@ -16,6 +16,7 @@ any number of them can share one Wi-Fi network.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 from typing import Any
 
@@ -120,7 +121,7 @@ class RelayCamera(Camera):
         self.state.box_power = s.get("box_power")
         # The box has watched the battery longer than this monitor may have: use its estimate (v0.9.5+)
         self._remote_battery_time = s.get("battery_time") if "battery_time" in s else None
-        self.state.recording = bool(s.get("recording"))
+        self._mirror_recording(s, remote_ok)
         self.state.touch = s.get("touch")            # boxes from before touch to focus don't have it
         self.set_focus_boxes(list(s.get("focus_boxes") or []) if remote_ok else [])
         self.state.width, self.state.height = s.get("width"), s.get("height")
@@ -134,6 +135,36 @@ class RelayCamera(Camera):
             why = s.get("error") or s.get("note") or "waiting for the camera"
             self.state.note = f"Relay box online. Camera: {why}"
         self.notify()
+
+    def _mirror_recording(self, s: dict[str, Any], there: bool) -> None:
+        on, mine, was = bool(s.get("recording")), self.state, self.rolling.known
+        if "recording_unsure" not in s:         # a box from before 0.17: it says what its camera was told, not what it does
+            self.rolling.known = False
+            if not there:
+                self.rolling.lost()
+            elif on and mine.recording_unsure != "limit":
+                self.rolling.said(True)
+            elif not on and mine.recording_unsure != "lost":     # perhaps the box was started again: that doesn't stop a camera
+                self.rolling.said(False)
+            return
+        self.rolling.known = bool(s.get("recording_known"))
+        why = s["recording_unsure"]
+        if why:
+            if mine.recording_unsure != why:
+                self.rolling.unsure_at = self.rolling.clock()
+            mine.recording, mine.recording_unsure = on, why
+        elif on or self.rolling.known or mine.recording_unsure != "lost":
+            self.rolling.said(on)
+        if on and s.get("recording_for") is not None:
+            since = self.rolling.clock() - s["recording_for"]
+            if mine.recording_since is None or abs(mine.recording_since - since) > 2:
+                mine.recording_since = since
+
+    async def settle(self) -> None:
+        if self._remote_id:
+            with contextlib.suppress(CameraError):       # an old box, or one that is away: it is settled here all the same
+                await self._post("stopped", {})
+        await super().settle()
 
     async def _run(self) -> None:
         host = self.options.get("host", "").strip()
@@ -261,5 +292,5 @@ class RelayCamera(Camera):
 
     async def set_recording(self, recording: bool) -> None:
         await self._post("record", {"on": recording})
-        self.state.recording = recording
+        self.rolling.told(recording)
         self.notify()

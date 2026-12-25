@@ -25,6 +25,23 @@ log = logging.getLogger(__name__)
 
 MAX_CAMERAS = 4
 TICK_SECONDS = 20   # how often time-based readouts (battery time left) are checked for a change
+ROLL_SECONDS = 2    # ... and whether a camera's recording has become unsure, or it stopped by itself (cameras/rolling.py)
+BACK_SETTLE = 6.0   # seconds a camera that is back gets to say whether it records, before it is told to stop
+LATE_STOP = "late_stop"
+KEPT = 86400.0      # seconds; an older note of what was recording says nothing any more
+
+# What everyone is told about a camera's recording: kind -> (level, words)
+ALERTS = {
+    "stopped": ("error", "{name} has stopped recording. Nobody stopped it here"),
+    "stopped_away": ("error", "{name} is back, and it isn't recording any more"),
+    "lost": ("warning", "{name} dropped out while recording. It may still be recording"),
+    "soon": ("warning", "{name} stops by itself in about 2 minutes, at its 29-minute limit"),
+    "limit": ("warning", "{name} has reached its 29-minute limit and may have stopped. Check the camera"),
+    "stop_due": ("warning", "{name} is out of reach, so it may go on recording. It will be told to stop if it is back within 30 minutes"),
+    "late_stop": ("ok", "{name} is back, and has been told to stop"),
+    "late_stop_failed": ("error", "{name} is back, but it didn't stop. Stop it on the camera"),
+}
+AWAY = "Not connected, so it may go on recording. It will be told to stop if it is back within 30 minutes"
 
 ROTATIONS = (0, 90, 180, 270)
 DEFAULT_CONFIG: dict[str, Any] = {
@@ -46,6 +63,11 @@ class CameraManager:
         self.updater = None   # multicam.updater.Updater on the desktop app, if updates are on
         self._listeners: list[Callable[[dict[str, Any]], None]] = []
         self._ticker: asyncio.Task | None = None
+        self._roll_ticker: asyncio.Task | None = None
+        # Which cameras may be recording, kept beside the config: a restart of multicam doesn't stop a camera
+        self._rolling_file = config_path.with_name("recording.json") if config_path else None
+        self._rolling_saved: list[str] = []
+        self._late: dict[str, asyncio.Task] = {}
         self._shown_battery: dict[str, Any] = {}
         # .cube files live next to the config. A demo saves nothing permanently.
         self.lut_dir = (config_path.parent / "luts" if config_path
@@ -66,6 +88,36 @@ class CameraManager:
             self.config.update(data)
         for entry in self.config.get("cameras", [])[:MAX_CAMERAS]:
             self._create(entry)
+        self._load_rolling()
+
+    def _load_rolling(self) -> None:
+        try:
+            data = json.loads(self._rolling_file.read_text(encoding="utf-8")) if self._rolling_file else {}
+            ids, at = list(data.get("cameras") or []), float(data.get("ts") or 0) / 1000
+        except (OSError, ValueError, TypeError, AttributeError):
+            return
+        self._rolling_saved = ids
+        if 0 <= time.time() - at < KEPT:
+            for cam in self.cameras:
+                if cam.id in ids:
+                    cam.rolling.restore()
+                    if not cam.enabled:
+                        cam.rolling.let_go()
+
+    def _save_rolling(self) -> None:
+        ids = [c.id for c in self.cameras if c.state.recording or c.state.recording_unsure]
+        if not self._rolling_file or ids == self._rolling_saved:
+            return
+        self._rolling_saved = ids
+        try:
+            if ids:
+                tmp = self._rolling_file.with_suffix(".tmp")
+                tmp.write_text(json.dumps({"cameras": ids, "ts": round(time.time() * 1000)}), encoding="utf-8")
+                tmp.replace(self._rolling_file)
+            else:
+                self._rolling_file.unlink(missing_ok=True)
+        except OSError:
+            log.warning("couldn't save which cameras are recording")    # never worth disturbing a recording for
 
     def save(self) -> None:
         if not self.config_path:
@@ -110,6 +162,8 @@ class CameraManager:
         self.pictures.launch()
         if self._ticker is None or self._ticker.done():
             self._ticker = asyncio.create_task(self._tick(), name="camera-ticker")
+        if self._roll_ticker is None or self._roll_ticker.done():
+            self._roll_ticker = asyncio.create_task(self._watch_rolling(), name="recording-ticker")
 
     async def _tick(self) -> None:
         """The battery estimate changes with time alone, so send it again when what it shows has moved."""
@@ -124,10 +178,31 @@ class CameraManager:
                     self._shown_battery[cam.id] = shown
                     self._on_camera_change(cam)
 
+    async def _watch_rolling(self) -> None:
+        while True:
+            await asyncio.sleep(ROLL_SECONDS)
+            self.check_rolling()
+
+    def check_rolling(self) -> None:
+        for cam in list(self.cameras):
+            changed, tell = cam.rolling.check()
+            if changed:
+                cam.notify()
+            for kind in tell:
+                self.alert(cam, kind)
+
+    def alert(self, cam: Camera, kind: str) -> None:
+        """``{type: "camera_alert", camera_id, kind, level, text, at, ts}`` to every viewer."""
+        level, words = ALERTS[kind]
+        log.warning("camera %s: %s", cam.id, kind)
+        self._emit({"type": "camera_alert", "camera_id": cam.id, "camera_name": cam.name, "kind": kind, "level": level,
+                    "text": words.format(name=cam.name), **stamp()})
+
     async def stop(self) -> None:
-        if self._ticker is not None:
-            self._ticker.cancel()
-            self._ticker = None
+        for task in (self._ticker, self._roll_ticker, *self._late.values()):
+            if task is not None:
+                task.cancel()
+        self._ticker = self._roll_ticker = None
         await self.pictures.close()
         await asyncio.gather(*(c.stop() for c in self.cameras), return_exceptions=True)
 
@@ -159,6 +234,7 @@ class CameraManager:
         if cam in self.cameras:
             self.cameras.remove(cam)
         self.save()
+        self._save_rolling()
         self._broadcast_list()
         self.switcher.camera_removed()
 
@@ -295,6 +371,15 @@ class CameraManager:
         for that event and the take's log.
         """
         cams = [c for c in self.cameras if c.enabled and c.state.connected]
+        away = [] if recording else [c for c in self.cameras if c.enabled and not c.state.connected
+                                     and (c.state.recording or c.state.recording_unsure)]
+        for cam in self.cameras:
+            if recording:
+                cam.rolling.stop_due = False       # a new take: an old Stop all must not end it
+            elif cam in away:
+                cam.rolling.stop_when_back()
+                cam.notify()
+                self.alert(cam, "stop_due")
         delays = record_delays(cams, recording)
         if any(delays):
             log.info("record %s: holding back %s", "start" if recording else "stop",
@@ -311,13 +396,15 @@ class CameraManager:
         with self._command(recording, source):
             results = await asyncio.gather(*(one(c, d) for c, d in zip(cams, delays)), return_exceptions=True)
         errors = {c.id: (str(r) if isinstance(r, Exception) else None) for c, r in zip(cams, results)}
-        self._emit(self.recording_event(recording, asked, cams, confirmed, errors, source))
+        errors.update({c.id: AWAY for c in away})
+        self._emit(self.recording_event(recording, asked, cams + away, confirmed, errors, source))
         return errors
 
     async def record_one(self, cam: Camera, recording: bool) -> None:
         """One camera's REC button: as ``Camera.record``, then the same ``recording`` event."""
         if self.config.get("hold_rec"):
             cam.check_hold()
+        cam.rolling.stop_due = False
         asked = time.time()
         try:
             with self._command(recording, "camera"):
@@ -336,6 +423,48 @@ class CameraManager:
             yield
         finally:
             self._commands.remove(command)
+
+    def busy(self) -> list[str]:
+        """What heavy work elsewhere on this computer must wait for (``busy`` in GET /api/ping): ``["recording"]`` from
+        the moment a start is asked for until the last camera has stopped, else an empty list."""
+        starting = any(on for on, _source in self._commands)
+        return ["recording"] if starting or any(c.state.recording for c in self.cameras) else []
+
+    def unsure(self) -> list[str]:
+        """``["recording"]`` while a camera may be recording and nobody can tell (``unsure`` in GET /api/ping)."""
+        return ["recording"] if any(c.state.recording_unsure for c in self.cameras) else []
+
+    async def settle(self, cam: Camera) -> None:
+        """A person says that an unsure camera has stopped. One that can be reached is told to stop, to be certain."""
+        if not cam.state.recording_unsure:
+            raise CameraError("There is nothing unsure about this camera")
+        if self.config.get("hold_rec"):
+            cam.check_hold()
+        if cam.state.connected:
+            with self._command(False, "camera"):
+                await cam.record(False)
+        else:
+            await cam.settle()
+
+    async def _late_stop(self, cam: Camera) -> None:
+        """Stop all was pressed while this camera was away, and now it is back."""
+        end = time.monotonic() + BACK_SETTLE
+        while cam.state.connected and cam.state.recording_unsure and time.monotonic() < end:
+            await asyncio.sleep(0.2)
+        if not cam.state.connected or not cam.rolling.stop_due:
+            return      # gone again: the next time, then
+        if cam.state.recording or cam.state.recording_unsure:
+            try:         # no ``recording`` event: the PiPrompter would take that for a stop of what it is doing now
+                with self._command(False, LATE_STOP):
+                    await cam.record(False)
+            except Exception as exc:  # noqa: BLE001
+                cam.rolling.stop_due = False
+                log.warning("late stop of %s: %s", cam.id, exc)
+                self.alert(cam, "late_stop_failed")
+            else:
+                self.alert(cam, "late_stop")
+        cam.rolling.stop_due = False
+        cam.notify()
 
     def recording_event(self, recording: bool, asked: float, cams: list[Camera], confirmed: dict[str, float],
                         errors: dict[str, str | None], source: str) -> dict[str, Any]:
@@ -388,11 +517,16 @@ class CameraManager:
     def _on_camera_change(self, cam: Camera) -> None:
         self._emit({"type": "camera", "camera": cam.to_dict()})
         self._check_take()
+        self._save_rolling()
+        if cam.rolling.stop_due and cam.state.connected and (cam.id not in self._late or self._late[cam.id].done()):
+            self._late[cam.id] = asyncio.get_running_loop().create_task(self._late_stop(cam), name=f"late-stop-{cam.id}")
 
     # ----- takes and marks ----------------------------------------------------------
     def _check_take(self) -> None:
-        """A take starts when the first camera starts recording and ends when the last one stops."""
-        rolling = any(c.state.recording for c in self.cameras)
+        """A take starts when the first camera starts recording and ends when the last one stops. An unsure camera
+        starts none, but keeps one going for as long as it counts, unless Stop all was pressed."""
+        rolling = any(c.state.recording and not c.rolling.stop_due and (self._rolling or not c.state.recording_unsure)
+                      for c in self.cameras)
         if rolling == self._rolling:
             return
         self._rolling = rolling

@@ -3,7 +3,7 @@ while a take is reviewed (docs/prompter.md, "A camera's picture during a take").
 
 The JPEGs are the live view pictures the app already has, written as they are: nothing is decoded or
 encoded again. Still, on a Pi 4 that is also the prompter it was too much, so it is off until switched on
-(Tools, or Live > Switch log). Pictures already phone-sized (the Light
+(Tools, or Live > Cut log). Pictures already phone-sized (the Light
 preview) are kept at up to 15 a second, larger ones at up to 10.
 
 ``take-pictures/<take id>/<camera id>.mjpg`` is the JPEGs one after another, and ``.idx`` beside it a

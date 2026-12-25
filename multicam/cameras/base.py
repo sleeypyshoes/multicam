@@ -16,6 +16,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
+from .rolling import Rolling, limit_of
 from .runtime import BatteryEstimator
 
 log = logging.getLogger(__name__)
@@ -104,6 +105,9 @@ class CameraState:
     model: str | None = None
     lens: str | None = None     # which lens is on, if the camera says
     recording: bool = False
+    # Why ``recording`` can't be relied on: "lost" or "limit" (rolling.py). None when it is certain
+    recording_unsure: str | None = None
+    recording_since: float | None = None     # when it started (time.monotonic), None if nobody saw it start
     battery: int | None = None  # percent, None if unknown
     # Minutes of battery left as the camera itself reports them (most don't: see Camera.battery_time)
     battery_minutes: int | None = None
@@ -144,6 +148,10 @@ class CameraState:
             "model": self.model,
             "lens": self.lens,
             "recording": self.recording,
+            "recording_unsure": self.recording_unsure,
+            # Seconds it has recorded, as this is sent, and the seconds after which it stops by itself (the A7 III)
+            "recording_for": None if self.recording_since is None else round(time.monotonic() - self.recording_since, 1),
+            "recording_limit": limit_of(self.model),
             "battery": self.battery,
             "battery_minutes": self.battery_minutes,
             "charging": self.charging,
@@ -190,6 +198,10 @@ class FrameBuffer:
     @property
     def seq(self) -> int:
         return self._seq
+
+    def age(self) -> float | None:
+        """Seconds since the latest picture came in, or None without one."""
+        return max(0.0, time.monotonic() - self._recent[-1]) if self._frame is not None and self._recent else None
 
     def fps(self) -> float:
         """Pictures a second. After a pause (a busy computer, a Wi-Fi hiccup) the ones that waited arrive all at
@@ -258,6 +270,7 @@ class Camera:
         self.name = name
         self.options = options or {}
         self.state = CameraState()
+        self.rolling = Rolling(self.state)     # whether it is recording: drivers tell it, rather than set state.recording
         self.frames = FrameBuffer()
         self._listeners: list[Callable[[Camera], None]] = []
         self._task: asyncio.Task | None = None
@@ -380,7 +393,7 @@ class Camera:
             self._task = None
         self.state.connected = False
         self.state.connecting = False
-        self.state.recording = False
+        self.rolling.let_go()
         self.state.focus_boxes = []
         self.notify()
 
@@ -404,8 +417,9 @@ class Camera:
                 self.state.error = str(exc) or exc.__class__.__name__
             if self.state.connected:
                 delay = FIRST_RETRY
-            # ``recording`` keeps its last known value: losing the link doesn't stop
-            # the camera recording. Drivers refresh it when they reconnect.
+            # ``recording`` keeps its last known value for a while, marked unsure: losing the link doesn't
+            # stop the camera recording. Drivers say how it is when they reconnect.
+            self.rolling.lost()
             self.state.connected = False
             self.state.connecting = False
             self.state.focus_boxes = []
@@ -434,7 +448,9 @@ class Camera:
     async def record(self, recording: bool) -> None:
         """``set_recording``, timing how long the camera takes to acknowledge it."""
         t0 = time.monotonic()
+        self.rolling.asked(recording)
         await self.set_recording(recording)
+        self.rolling.asked(recording)
         took = time.monotonic() - t0
         times = self.record_times[recording]
         times.append(took)
@@ -442,6 +458,11 @@ class Camera:
         self.state.record_latency_ms = round(self.record_latency(recording) * 1000)
         log.info("camera %s %s recording acknowledged in %.0f ms (average %.0f ms)", self.id,
                  "started" if recording else "stopped", took * 1000, self.record_latency(recording) * 1000)
+
+    async def settle(self) -> None:
+        """A person says that this unsure camera has stopped."""
+        self.rolling.settled()
+        self.notify()
 
     def record_latency(self, recording: bool = True) -> float | None:
         """Average acknowledgement time of the last few record commands, in seconds."""
@@ -481,7 +502,8 @@ class Camera:
             "held": self.held,
             "rotation": self.rotation,
             "guides": self.guides,
-            "state": {**self.state.to_dict(), "battery_time": self.battery_time()},
+            "state": {**self.state.to_dict(), "recording_known": self.rolling.known, "stop_due": self.rolling.stop_due,
+                      "battery_time": self.battery_time()},
         }
 
 

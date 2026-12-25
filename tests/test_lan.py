@@ -27,8 +27,6 @@ def setup(tmp_path, enabled=True, everywhere=False):
 def as_phone(monkeypatch):
     """Requests in the test client come from 127.0.0.1: pretend they come from a phone instead."""
     monkeypatch.setattr(lanmod, "is_loopback", lambda remote: False)
-    import multicam.server as srv
-    monkeypatch.setattr(srv, "is_loopback", lambda remote: False)
 
 
 async def test_phone_needs_the_pin(aiohttp_client, tmp_path, as_phone):
@@ -55,12 +53,87 @@ async def test_phone_needs_the_pin(aiohttp_client, tmp_path, as_phone):
     assert r.status == 200 and COOKIE in r.cookies
     assert (await client.get("/api/state")).status == 200
     assert (await client.get("/")).status == 200
-    # The PIN and the phone settings are for the computer's own screen only
-    assert (await client.get("/api/lan")).status == 403
-    assert (await client.post("/api/lan", json={"enabled": False})).status == 403
     # A new PIN signs phones out
     lan.new_pin()
     assert (await client.get("/api/state")).status == 401
+
+
+async def test_a_signed_in_phone_sees_and_changes_the_pin(aiohttp_client, tmp_path, as_phone):
+    """A Pi without a screen: nobody has to look at the computer itself (asked for 23 Dec 2026)."""
+    manager, lan = setup(tmp_path)
+    app = make_app(manager, lan=lan)
+    client = await aiohttp_client(app)
+    for r in (await client.get("/api/lan"), await client.post("/api/lan", json={"pin": "1234", "again": "1234"}),
+              await client.get("/api/lan/qr.svg?url=http://10.0.0.1:8080/")):
+        assert r.status == 401 and lan.pin not in await r.text()
+    before = lan.pin
+    await client.post("/api/login", json={"pin": before})
+    r = await client.get("/api/lan")
+    data = await r.json()
+    assert data["pin"] == before and data["own_screen"] is False and data["firewall"] is None
+    assert r.headers["Cache-Control"] == "no-store"
+    for bad in ({"pin": "123", "again": "123"}, {"pin": "123456789", "again": "123456789"}, {"pin": "12a4", "again": "12a4"},
+                {"pin": "\u0661\u0662\u0663\u0664", "again": "\u0661\u0662\u0663\u0664"}, {"pin": "2468", "again": "2469"}, {"pin": "2468"}):
+        r = await client.post("/api/lan", json=bad)
+        assert r.status == 400 and lan.pin == before, bad
+    old = lan.let_in("another phone")
+    r = await client.post("/api/lan", json={"pin": "246810", "again": "246810"})
+    assert (await r.json())["pin"] == "246810" and '"lan_pin": "246810"' in (tmp_path / "config.json").read_text()
+    assert (await client.get("/api/state")).status == 200          # the one that changed it stays in
+    client.session.cookie_jar.clear()
+    assert (await client.get("/api/state", headers={"Cookie": f"{COOKIE}={old}"})).status == 401    # the others don't
+    await client.post("/api/login", json={"pin": "246810"})
+    assert (await client.post("/api/lan", json={"enabled": False})).status == 403 and lan.enabled
+
+
+async def test_a_program_here_asking_for_someone_elsewhere_is_not_this_computer(aiohttp_client, tmp_path):
+    manager, lan = setup(tmp_path)
+    client = await aiohttp_client(make_app(manager, lan=lan))
+    assert (await client.get("/api/lan")).status == 200
+    assert (await client.get("/stream/s1")).status == 200
+    assert (await client.post("/api/cameras/s1/enabled", json={"on": True})).status == 200
+    await (await client.ws_connect("/ws")).close()
+    ways = [("GET", p) for p in ("/ws", "/stream/s1", "/frames/s1", "/snapshot/s1.jpg", "/api/state", "/api/lan")] + [
+        ("POST", p) for p in ("/api/cameras/s1/enabled", "/api/record_all", "/api/lan", "/api/window/show")]
+    for h in ("X-Forwarded-For", "Forwarded", "X-Real-IP", "X-Forwarded-Host", "x-forwarded-for"):
+        for value in ("203.0.113.9", "127.0.0.1", ""):
+            for method, path in ways:
+                r = await client.request(method, path, headers={h: value}, json={"on": False} if method == "POST" else None)
+                assert r.status == 401 and lan.pin not in await r.text(), (h, value, path)
+            r = await client.get("/", headers={h: value}, allow_redirects=False)
+            assert r.status == 302 and r.headers["Location"] == "/login"
+    assert manager.get("s1").enabled
+    # With the PIN it is let in, like any phone
+    through = {"X-Forwarded-For": "203.0.113.9"}
+    assert (await client.post("/api/login", json={"pin": lan.pin}, headers=through)).status == 200
+    assert (await client.get("/api/state", headers=through)).status == 200
+    assert (await client.get("/stream/s1", headers=through)).status == 200
+    ws = await client.ws_connect("/ws", headers=through)
+    await ws.close()
+    assert (await client.post("/api/window/show", headers=through)).status == 403      # still not this computer
+
+
+async def test_pin_command(tmp_path, monkeypatch, unused_tcp_port, capsys):
+    from multicam.__main__ import pin_command
+    manager, lan = setup(tmp_path)
+    runner = web.AppRunner(make_app(manager, lan=lan))
+    await runner.setup()
+    await web.TCPSite(runner, "127.0.0.1", unused_tcp_port).start()
+    run = lambda *a: asyncio.to_thread(pin_command, ["--port", str(unused_tcp_port), *a])  # noqa: E731
+    before = lan.pin
+    try:
+        assert await run() == 0 and f"PIN: {before}" in capsys.readouterr().out
+        monkeypatch.setattr(lanmod, "new_pin", lambda: "0077")
+        assert await run("--reset") == 0 and lan.pin == "0077" and "PIN: 0077" in capsys.readouterr().out
+        await lan.set_enabled(False)
+        assert await run() == 1 and "turned off" in capsys.readouterr().out
+        assert await run("--on") == 0 and lan.enabled and "PIN: 0077" in capsys.readouterr().out
+    finally:
+        await runner.cleanup()
+    manager.config["lan_access"] = True
+    manager.save()
+    assert await run("--config", str(tmp_path / "config.json")) == 0 and "isn't running" in capsys.readouterr().out
+    assert await run("--reset") == 1 and lan.pin == "0077"
 
 
 async def test_static_files_are_behind_the_pin_too(aiohttp_client, tmp_path, as_phone):
@@ -82,16 +155,87 @@ async def test_too_many_wrong_pins(aiohttp_client, tmp_path, as_phone):
 async def test_off_means_no_phones(aiohttp_client, tmp_path, as_phone):
     manager, lan = setup(tmp_path, enabled=False)
     client = await aiohttp_client(make_app(manager, lan=lan))
-    assert (await client.get("/api/state")).status == 401
-    r = await client.post("/api/login", json={"pin": lan.pin})
-    assert r.status == 403 and "turned off" in (await r.json())["error"]
+    await everything_refused(client, lan)
 
 
-async def test_started_on_the_whole_network_on_purpose(aiohttp_client, tmp_path, as_phone):
-    """--host 0.0.0.0 (as before v0.8) still works without a PIN while phone access is off."""
+async def everything_refused(client, lan):
+    """Phone access is off: another device gets nothing, whatever it sends."""
+    for headers in ({}, {"Cookie": f"{COOKIE}={lan.let_in("")}"}):
+        for method, path in [("GET", p) for p in ("/", "/login", "/static/app.js", "/?grant=x", "/api/state", "/api/ping", "/api/lan",
+                                                  "/ws", "/stream/s1", "/frames/s1", "/snapshot/s1.jpg")] + [
+                ("POST", p) for p in ("/api/record_all", "/api/cameras/s1/enabled", "/api/login", "/api/lan",
+                                      "/api/auth/grant", "/api/auth/exchange", "/api/window/show")]:
+            r = await client.request(method, path, headers=headers, allow_redirects=False,
+                                     json={"pin": lan.pin, "enabled": True, "on": False} if method == "POST" else None)
+            text = await r.text()
+            assert r.status == 403 and "turned off" in text and (lan.signins.pin() or "none yet") not in text, (path, r.status)
+    assert not lan.enabled
+
+
+@pytest.mark.parametrize("host", ["0.0.0.0", "127.0.0.1"])
+async def test_off_is_off_on_a_real_network_address(tmp_path, host):
+    """Really started with --host, really asked at this computer's network address (as another device would)."""
+    import json as j
+    import subprocess
+    import sys
+    from aiohttp import ClientConnectionError, ClientSession, ClientTimeout
+    address = next(iter(lanmod.lan_addresses()), None)
+    if not address:
+        pytest.skip("not on a network")
+    import socket
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    config = tmp_path / "config.json"
+    config.write_text(j.dumps({"cameras": [], "lan_access": False}))
+    proc = subprocess.Popen([sys.executable, "-m", "multicam", "--config", str(config), "--host", host, "--port", str(port)],
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        async with ClientSession(timeout=ClientTimeout(total=3)) as http:
+            for _ in range(100):
+                try:
+                    here = await http.get(f"http://127.0.0.1:{port}/api/state")
+                    break
+                except ClientConnectionError:
+                    await asyncio.sleep(0.2)
+            assert here.status == 200
+            if host == "127.0.0.1":        # how the Windows app starts: not listening there at all
+                with pytest.raises((ClientConnectionError, asyncio.TimeoutError)):
+                    await http.get(f"http://{address}:{port}/api/state")
+                return
+            for path in ("/", "/api/state", "/stream/x", "/ws"):
+                assert (await http.get(f"http://{address}:{port}{path}")).status == 403, path
+            assert (await http.post(f"http://127.0.0.1:{port}/api/lan", json={"enabled": True})).status == 200
+            for path, status in (("/api/state", 401), ("/ws", 401), ("/login", 200)):
+                assert (await http.get(f"http://{address}:{port}{path}")).status == status, path
+    finally:
+        proc.terminate()
+        proc.wait(10)
+
+
+async def test_off_is_off_when_started_on_the_whole_network(aiohttp_client, tmp_path, as_phone):
+    """--host 0.0.0.0, as on the Pi. Until v0.15.2 turning phone access off left it open to everyone, without a PIN."""
     manager, lan = setup(tmp_path, enabled=False, everywhere=True)
     client = await aiohttp_client(make_app(manager, lan=lan))
+    await everything_refused(client, lan)
+    await lan.set_enabled(True)
+    assert (await client.get("/api/state")).status == 401
+    await client.post("/api/login", json={"pin": lan.pin})
     assert (await client.get("/api/state")).status == 200
+
+
+async def test_turning_it_off_ends_what_is_open(aiohttp_client, tmp_path, as_phone, monkeypatch):
+    monkeypatch.setattr(lanmod, "CUT_AFTER", 0.05)
+    manager, lan = setup(tmp_path, everywhere=True)
+    client = await aiohttp_client(make_app(manager, lan=lan))
+    await client.post("/api/login", json={"pin": lan.pin})
+    ws = await client.ws_connect("/ws")
+    await lan.set_enabled(False)
+
+    async def closed():
+        while not ws.closed:
+            await ws.receive()
+    await asyncio.wait_for(closed(), 5)
 
 
 async def test_this_computer_needs_no_pin(aiohttp_client, tmp_path, monkeypatch):
@@ -101,7 +245,7 @@ async def test_this_computer_needs_no_pin(aiohttp_client, tmp_path, monkeypatch)
     assert (await client.get("/api/state")).status == 200
     r = await client.post("/api/lan", json={"enabled": True})
     data = await r.json()
-    assert data["enabled"] and re.fullmatch(r"\d{4}", data["pin"]) and data["urls"] == ["http://10.9.8.7:8080/"]
+    assert data["enabled"] and re.fullmatch(r"\d{6}", data["pin"]) and data["urls"] == ["http://10.9.8.7:8080/"]
     assert '"lan_access": true' in (tmp_path / "config.json").read_text()
     r = await client.get("/api/lan/qr.svg", params={"url": "http://10.9.8.7:8080/"})
     assert r.status == 200 and (await r.text()).startswith("<svg")

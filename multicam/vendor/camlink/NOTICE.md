@@ -51,17 +51,12 @@ endorsed by or sponsored by DJI.
 
 ## Dependencies
 
-Installed with pip from `requirements.txt` the first time the app runs; none of them are included in
-this repository.
+Multicam uses the parts of Osmo Client in this folder. They need these packages, which are not in this folder:
 
 | package | license |
 |---|---|
 | [bleak](https://github.com/hbldh/bleak) | MIT |
-| [PyAV](https://github.com/PyAV-Org/PyAV) | BSD-3-Clause; its wheels include FFmpeg libraries under their own (L)GPL licenses |
+| [PyAV](https://github.com/PyAV-Org/PyAV) | BSD-3-Clause; it uses the FFmpeg libraries, which have their own licenses |
 | [Pillow](https://github.com/python-pillow/Pillow) | MIT-CMU |
-| [pyvirtualcam](https://github.com/letmaik/pyvirtualcam) | GPL-2.0; optional, not in `requirements.txt`: only for `--vcam` on Windows and macOS, installed separately by the user |
 
-Osmo Client's own code is MIT. With `--vcam` on Windows and macOS it uses pyvirtualcam (GPL-2.0) as a
-separately installed library to reach the OBS Virtual Camera; if you build a single bundled executable that
-includes pyvirtualcam, that bundle as a whole must be distributed under the terms of the GPL-2.0. On Linux
-`--vcam` writes to a v4l2loopback device (GPL-2.0, installed separately by the user) without any library.
+Osmo Client's own code is MIT. Its virtual camera option, and the GPL library that needs, are not part of Multicam.

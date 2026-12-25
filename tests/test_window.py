@@ -195,3 +195,48 @@ def test_running_file_is_ours_only():
     window.write_running(8123)
     window.clear_running()
     assert window.read_running() is None
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="there the app has its own window")
+def test_a_second_start_opens_the_browser_window_afresh(monkeypatch, tmp_path):
+    """Tried with Chrome and Edge: asked for again, a browser adds a window, and --start-fullscreen isn't listened to."""
+    from aiohttp import web
+
+    program = tmp_path / "browser"
+    program.write_text(f'#!/bin/sh\necho "$@" >> {tmp_path}/log\nwhile :; do sleep 0.05; done\n')
+    program.chmod(0o755)
+    monkeypatch.setattr(window, "find_browser", lambda: str(program))
+    monkeypatch.setattr(window, "profile_in_use", lambda *a: False)
+    monkeypatch.setattr(window, "PROFILE_GRACE", 0)
+
+    def opened():
+        log = tmp_path / "log"
+        return ["--start-fullscreen" in line for line in log.read_text().splitlines()] if log.exists() else []
+
+    async def until(count):
+        for _ in range(100):
+            if len(opened()) == count:
+                return
+            await asyncio.sleep(0.05)
+
+    async def run():
+        app = web.Application()
+        app["desktop"], app["quit"] = {}, asyncio.Event()
+        task = asyncio.create_task(window.browser_window(app, "http://x/"))
+        await until(1)
+        for n, want in enumerate((True, None, False), start=2):     # None: not said, so as it was
+            assert await app["desktop"]["reopen"](want)
+            await until(n)
+        assert not task.done()
+        app["quit"].set()
+        await asyncio.wait_for(task, 5)
+        assert "reopen" not in app["desktop"]
+    asyncio.run(run())
+    assert opened() == [False, True, True, False]
+
+
+def test_on_a_mac_the_page_says_when_it_is_closed():
+    gone = window.PageGone()
+    assert not gone(0, 0) and not gone(0, 100)      # it has not opened yet
+    assert not gone(1, 101) and not gone(0, 102) and not gone(1, 112)       # a break
+    assert not gone(0, 200) and gone(0, 200 + window.MAC_GONE)

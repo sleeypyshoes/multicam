@@ -86,6 +86,8 @@ class SimulatedCamera(Camera):
 
     def __init__(self, cam_id, name, options=None):
         super().__init__(cam_id, name, options)
+        self._films, self._films_since = False, 0.0   # what the pretend camera does, also while it is out of touch
+        self.away_until = 0.0
         self.width = int(self.options.get("width", 960))
         self.height = int(self.options.get("height", 540))
         self.fps_target = float(self.options.get("fps", 15))
@@ -187,9 +189,14 @@ class SimulatedCamera(Camera):
         await asyncio.sleep(0.3 + 0.2 * self.index)  # pretend to connect
         if self.options.get("fail"):
             raise CameraError("Simulated connection failure")
+        if time.monotonic() < self.away_until:
+            raise CameraError("Simulated camera out of reach")
         self.state.connected = True
         self.state.connecting = False
-        self.state.model = "Simulated"
+        self.state.model = self.options.get("model") or "Simulated"
+        self.rolling.known = not self.options.get("blind")
+        if self.rolling.known:
+            self.rolling.said(self._films)
         self.state.width, self.state.height = self.width, self.height
         self.state.battery = 100 - self.index * 17
         # A card per camera that shows each warning level: plenty, plenty, low (amber), nearly full (red)
@@ -201,13 +208,21 @@ class SimulatedCamera(Camera):
         start = time.monotonic()
         last_notify = 0.0
         drop_after = float(self.options.get("drop_after", 0))  # pretend to lose the link (for testing)
+        stop_after = float(self.options.get("stop_after", 0))  # pretend to stop recording by itself
         loop = asyncio.get_running_loop()
         while True:
             t = time.monotonic() - start
             if drop_after and t > drop_after:
                 await asyncio.sleep(float(self.options.get("drop_for", 0)))
+                self.away_until = time.monotonic() + float(self.options.get("away_for", 0))
+                raise CameraError("Simulated dropout")
+            if time.monotonic() < self.away_until:      # the practice makes it drop out (practice.py)
                 raise CameraError("Simulated dropout")
             interval = 1.0 / max(1.0, self.preview.fps_limit(self.fps_target))
+            if self._films and stop_after and time.monotonic() - self._films_since > stop_after:   # as at a time limit
+                self._films = False
+                if self.rolling.known and self.rolling.said(False):
+                    self.notify()
             jpeg = await loop.run_in_executor(None, self._render_frame, t)
             await self.push_frame(jpeg)
             if t - last_notify > 10:  # slow battery drain + fps refresh
@@ -326,5 +341,8 @@ class SimulatedCamera(Camera):
             raise CameraError("Camera not connected")
         await asyncio.sleep(0.1)
         self._update_card()
-        self.state.recording = recording
+        if recording and not self._films:
+            self._films_since = time.monotonic()
+        self._films = recording
+        self.rolling.told(recording)
         self.notify()

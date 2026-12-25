@@ -39,6 +39,9 @@ MOVIE_NAMES = ("movie", "movierecord")
 # Movie recording setting, for the bitrate the card time is worked out at (not offered by the A7 III)
 MOVIE_FORMAT_NAMES = ("moviequality", "movieformat", "videoformat", "recordingformat", "moviesetting")
 SHOTS_NAMES = ("availableshots",)
+# Sony's "Movie Recording State": 0 no, 1 recording, 2 recording failed (libgphoto2's ptp.h names it). "movie" always reads 2.
+RECORDING_STATE = "d21d"
+STATE_LAG = 8.0      # seconds the camera may take to report a start or a stop
 # Sony properties libgphoto2 has no name for. Logged when they change, to learn what they hold.
 SONY_PROBE = ("d22e", "d22f", "d230", "d232", "d21d")
 # Touch to focus on the A7 III: where its Flexible Spot is, as x << 16 | y on a 640 x 360 grid. The camera
@@ -213,6 +216,9 @@ class GPhoto2Camera(Camera):
         self._movie_name: str | None = None
         self._bitrate: float | None = None   # Mbit/s of the movie setting, if the camera says
         self._shots: int | None = None
+        # Its recording state is believed once it has said "recording", so a camera that always says 0 fools nobody
+        self.rolling.known = False
+        self._pressed = False                # the movie button was pressed and not let go since
         self._probe: dict[str, str] = {}
         self._extra: dict[str, dict[str, Any]] = {}  # our key -> {"name", "labels", "raw", "type"}
         self._area_before: str | None = None         # focus area before a tap switched it to a spot
@@ -433,10 +439,21 @@ class GPhoto2Camera(Camera):
             self._shots = cfg["shots"]
         probe = cfg.get("probe") or {}
         self._refresh_touch(probe.get(SPOT_POSITION))
+        self._refresh_recording(probe.get(RECORDING_STATE))
         if probe and probe != self._probe:
             log.info("camera %s unnamed Sony values: %s", self.id,
                      ", ".join(f"{k}={v}" for k, v in sorted(probe.items())))
             self._probe = probe
+
+    def _refresh_recording(self, value: str | None) -> None:
+        if value == "1":
+            if not self.rolling.known:
+                log.info("camera %s reports its recording state", self.id)
+            self.rolling.known = True
+            if self.rolling.since_asked(False) > STATE_LAG:
+                self.rolling.said(True)
+        elif value is not None and self.rolling.known and self.rolling.since_asked(True) > STATE_LAG:
+            self.rolling.said(False)
 
     def _refresh_touch(self, spot: Any) -> None:
         """What a tap on the picture can do now. None on cameras without a spot this driver knows how to move."""
@@ -649,8 +666,12 @@ class GPhoto2Camera(Camera):
         if not self._movie_name:
             raise CameraError("This camera can't start recording over USB")
         try:
+            if recording and self._pressed and not self.state.recording and self.rolling.known:
+                await self._call(self._set, self._movie_name, 0)      # it stopped by itself: let go of the button first
+                await asyncio.sleep(0.3)
             await self._call(self._set, self._movie_name, 1 if recording else 0)
+            self._pressed = recording
         except Exception as exc:  # noqa: BLE001
             raise CameraError(f"Record command failed: {exc}") from exc
-        self.state.recording = recording
+        self.rolling.told(recording)
         self.notify()

@@ -1,0 +1,210 @@
+"""Multicam as one app of the GORILLAGEAR Studio suite: what it can do, and how the others find it.
+
+``suite-app.json`` says what multicam is and offers (the same file is in the repo's top folder). Two
+small files in a folder the suite shares say that it is installed and that it is running. Neither proves
+anything: a program that finds one asks GET /api/ping first. See docs/suite.md.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+import re
+import signal
+import sys
+import time
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+import aiohttp
+
+from . import API_VERSION, __version__
+
+log = logging.getLogger(__name__)
+
+APP = "multicam"
+MANIFEST = Path(__file__).with_name("suite-app.json")
+
+
+def shared_folder() -> Path:
+    """The folder every app of the suite uses on this computer, for this user."""
+    if chosen := os.environ.get("GORILLAGEAR_STUDIO_DIR"):     # tests, and a second copy beside the real one
+        return Path(chosen)
+    if sys.platform == "win32":
+        base = os.environ.get("LOCALAPPDATA")
+        return (Path(base) if base else Path.home() / "AppData/Local") / "GorillaGear" / "Studio"
+    if sys.platform == "darwin":
+        return Path.home() / "Library/Application Support/GorillaGear/Studio"
+    return Path.home() / ".local/share/gorillagear/studio"
+
+
+def machine() -> str:
+    """windows, mac or pi (linux: any other Linux computer)."""
+    if sys.platform in ("win32", "darwin"):
+        return "windows" if sys.platform == "win32" else "mac"
+    try:
+        model = Path("/proc/device-tree/model").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        model = ""
+    return "pi" if "raspberry pi" in model.lower() else "linux"
+
+
+def manifest() -> dict[str, Any]:
+    """The manifest as it holds on this computer."""
+    out = json.loads(MANIFEST.read_text(encoding="utf-8"))
+    out.update(api=API_VERSION, version=__version__)
+    # On a Pi the PiPrompter's release brings the multicam it was tested with
+    if machine() == "pi" and (shared_folder() / "apps" / "piprompter.json").is_file():
+        out["updates"] = "piprompter"
+    return out
+
+
+def ping_fields(busy: list[str], unsure: list[str]) -> dict[str, Any]:
+    m = manifest()
+    return {"id": m["id"], "kind": m["kind"], "suite": m["suite"], "machine": machine(), "busy": busy,
+            "unsure": unsure, "ts": round(time.time() * 1000)}
+
+
+async def asks_at() -> dict[str, Any]:
+    """{port, path} of the PiPrompter's page where a device can ask to come in, or {} if none here has one."""
+    port = _read(shared_folder() / "running" / "piprompter.json").get("port")
+    if not isinstance(port, int) or not 0 < port < 65536:
+        return {}
+    try:
+        async with (aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=2)) as http,
+                    http.get(f"http://127.0.0.1:{port}/api/ping", allow_redirects=False) as r):
+            said = await r.json(content_type=None)
+    except (aiohttp.ClientError, asyncio.TimeoutError, OSError, ValueError):
+        return {}
+    path = said.get("let_in") if isinstance(said, dict) and said.get("app") == "piprompter" else None
+    return {"port": port, "path": path} if isinstance(path, str) and re.fullmatch(r"/[a-z-]{1,40}", path) else {}
+
+
+WINDOWS = os.name == "nt"
+LOCK_WAIT = 3.0      # seconds; the others hold it for a moment only
+
+
+@contextmanager
+def locked(path: Path, wait: float | None = None) -> Iterator[None]:
+    """Hold the suite's lock for one shared file while reading, changing or removing it. Every app does it the
+    same way, or it does nothing: on ``<file>.lock``, with flock (not lockf, which doesn't see the others), and on
+    Windows on the first byte. The lock ends with the program, and the .lock file stays: removing it would let
+    two apps in at once. TimeoutError if another app keeps it."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    end = time.monotonic() + (LOCK_WAIT if wait is None else wait)
+    with open(path.with_name(path.name + ".lock"), "a+b") as f:
+        while True:
+            try:
+                if WINDOWS:
+                    import msvcrt
+                    f.seek(0)
+                    msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                if time.monotonic() >= end:
+                    raise TimeoutError(f"another app keeps {path.name} locked") from None
+                time.sleep(0.02)
+        try:
+            yield
+        finally:
+            if WINDOWS:
+                f.seek(0)
+                msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                fcntl.flock(f.fileno(), fcntl.LOCK_UN)
+
+
+def _read(path: Path) -> dict[str, Any]:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _write(path: Path, data: dict[str, Any]) -> None:
+    """Under the file's lock. In one step too, so nobody reads half a file."""
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    try:
+        tmp.write_text(json.dumps(data, indent=1), encoding="utf-8")
+        tmp.replace(path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def _change(path: Path, change: Callable[[], None]) -> None:
+    """Make a change to one of the two files below under its lock. Being found by other apps is never worth failing over."""
+    try:
+        with locked(path):
+            change()
+    except OSError as exc:       # TimeoutError is one
+        log.warning("couldn't change %s: %s", path, exc)
+
+
+class Presence:
+    """The two files of this copy of multicam. ``launch``: the program and arguments that open it, an
+    empty list for a service that is always running, None for a copy that isn't installed (run from source)."""
+
+    def __init__(self, launch: list[str] | None):
+        self.launch = launch
+        self.installed_file = shared_folder() / "apps" / f"{APP}.json"
+        self.running_file = shared_folder() / "running" / f"{APP}.json"
+
+    def installed(self) -> None:
+        if self.launch is None:
+            return
+
+        def change():
+            old = _read(self.installed_file)
+            same = old.get("version") == __version__ and old.get("launch") == self.launch
+            when = old.get("installed_at") if same else None
+            _write(self.installed_file, {**manifest(), "launch": self.launch,
+                                         "installed_at": when or datetime.now().astimezone().isoformat(timespec="seconds")})
+        _change(self.installed_file, change)
+
+    def running(self, port: int) -> None:
+        self.installed()
+        _change(self.running_file, lambda: _write(self.running_file, {"port": port, "pid": os.getpid()}))
+
+    def closed(self) -> None:
+        def change():
+            if _read(self.running_file).get("pid") == os.getpid():
+                self.running_file.unlink(missing_ok=True)
+        _change(self.running_file, change)
+
+    def uninstalled(self) -> None:
+        """This copy is being removed. Another copy's entry stays."""
+        def change():
+            if _read(self.installed_file).get("launch") == self.launch:
+                self.installed_file.unlink(missing_ok=True)
+        _change(self.installed_file, change)
+
+    def close_on_stop(self) -> None:
+        """A service is stopped with SIGTERM, which ends Python at once: remove the file first."""
+        if sys.platform == "win32":
+            return
+
+        def stop(number, _frame):
+            self.closed()
+            signal.signal(number, signal.SIG_DFL)
+            os.kill(os.getpid(), number)
+        signal.signal(signal.SIGTERM, stop)
+
+
+def this_copy() -> Presence | None:
+    """None for a second copy beside the real one (MULTICAM_INSTANCE), unless it has a folder of its own."""
+    if os.environ.get("MULTICAM_INSTANCE") and not os.environ.get("GORILLAGEAR_STUDIO_DIR"):
+        return None
+    if getattr(sys, "frozen", False):
+        return Presence([sys.executable])
+    if sys.platform.startswith("linux") and os.environ.get("INVOCATION_ID"):    # started by systemd
+        return Presence([])
+    return Presence(None)

@@ -29,18 +29,46 @@
     font-family: inherit;
     font-size: 18px; font-weight: 700; }
   button:disabled { opacity: .5; }
+  a { min-height: 44px; display: grid; place-items: center; color: var(--gg-text); }
+  a:focus-visible { outline: 3px solid var(--gg-focus); outline-offset: 2px; }
+  [hidden] { display: none; }
   .err { color: var(--gg-error-text); min-height: 1.4em; }
 </style>
 </head>
 <body>
 <form id="f">
   <h1 class="gg-lockup centre"><b>Multicam</b><span>by <i class="gg-wordmark" role="img" aria-label="GorillaGear"></i></span></h1>
-  <p>Enter the PIN shown on the computer, under Cameras &gt; Phones and tablets.</p>
+  <p>Enter the PIN, once on each device. It's under Cameras &gt; Phones and tablets, on the computer or on a phone that is already in.</p>
   <input id="pin" inputmode="numeric" pattern="[0-9]*" autocomplete="one-time-code" maxlength="8" required autofocus>
   <button id="go">Open</button>
+  <a id="ask" hidden>Ask to come in instead</a>
   <div class="err" id="err" role="alert"></div>
 </form>
 <script>
+function enter() {
+  const view = new URLSearchParams(location.search).get("view");
+  location.replace(/^(glass|remote)$/.test(view) ? `/?view=${view}` : "/");
+}
+// In the PiPrompter's frame: it may sign this device in with a code instead of the PIN (docs/prompter.md)
+if (window.parent !== window) {
+  addEventListener("message", async (e) => {
+    if (e.source !== window.parent || e.data?.type !== "multicam-grant" || typeof e.data.code !== "string") return;
+    try { if (new URL(e.origin).hostname !== location.hostname) return; } catch { return; }
+    const r = await fetch("/api/auth/exchange", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code: e.data.code }) }).catch(() => null);
+    if (r?.ok) return enter();
+    window.parent.postMessage({ type: "multicam-grant-refused" }, e.origin);
+  });
+  window.parent.postMessage({ type: "multicam-needs-grant" }, "*");   // nothing secret in it
+} else {
+  // The PiPrompter on the same computer lets a device in when somebody presses Allow. It then sends it back here
+  fetch("/api/ask").then((r) => r.json()).then((d) => {
+    if (!d.path) return;
+    const a = document.getElementById("ask");
+    a.href = `http://${location.hostname}:${d.port}${d.path}`;
+    a.hidden = false;
+  }).catch(() => {});
+}
 document.getElementById("f").onsubmit = async (e) => {
   e.preventDefault();
   const go = document.getElementById("go"), err = document.getElementById("err");
@@ -49,8 +77,7 @@ document.getElementById("f").onsubmit = async (e) => {
     const r = await fetch("/api/login", { method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ pin: document.getElementById("pin").value }) });
     const d = await r.json().catch(() => ({}));
-    if (r.ok && d.ok) { const view = new URLSearchParams(location.search).get("view");
-      location.replace(/^(glass|remote)$/.test(view) ? `/?view=${view}` : "/");  return; }
+    if (r.ok && d.ok) return enter();
     err.textContent = d.error || `Error ${r.status}`;
   } catch { err.textContent = "Can't reach the computer. Is it on the same Wi-Fi?"; }
   go.disabled = false;

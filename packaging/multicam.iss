@@ -56,6 +56,10 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; AppUserModelID: "
 ; /NOLAUNCH=1 (the build's install test) leaves it closed.
 Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall; Check: ShouldLaunch
 
+[UninstallRun]
+; Takes this copy out of the list the suite's other apps look in (multicam/suite.py)
+Filename: "{app}\{#AppExe}"; Parameters: "--uninstalled"; Flags: runhidden; RunOnceId: "Uninstalled"
+
 [Code]
 const
   AppMutex = 'MulticamViewerRunning';

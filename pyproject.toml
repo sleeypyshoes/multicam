@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "multicam-viewer"
-version = "0.15.1"
+version = "0.21.0"
 description = "Free and open-source multicam live viewer for Sony cameras, built for a Raspberry Pi touchscreen."
 readme = "README.md"
 license = { text = "MIT" }
@@ -27,7 +27,7 @@ multicam = "multicam.__main__:main"
 include = ["multicam*"]
 
 [tool.setuptools.package-data]
-multicam = ["web/*", "vendor/camlink/LICENSE", "vendor/camlink/*.md"]
+multicam = ["suite-app.json", "web/*", "vendor/camlink/LICENSE", "vendor/camlink/*.md"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

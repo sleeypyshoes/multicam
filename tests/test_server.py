@@ -33,6 +33,8 @@ async def test_api_flow(aiohttp_client, tmp_path):
 
     r = await client.get(f"/snapshot/{cam_id}.jpg")
     assert r.status == 200 and (await r.read())[:2] == b"\xff\xd8"
+    assert r.headers["X-Frame-Live"] == "1" and 0 <= int(r.headers["X-Frame-Age-Ms"]) <= 2500
+    assert r.headers["Access-Control-Expose-Headers"] == "X-Frame-Age-Ms, X-Frame-Live"
 
     async with client.ws_connect("/ws") as ws:
         msg = await ws.receive_json()
@@ -109,3 +111,32 @@ async def test_desktop_ping_and_show(aiohttp_client, tmp_path):
     app["desktop"]["show"] = show
     r = await client.post("/api/window/show")
     assert (await r.json()) == {"shown": True} and shown
+
+
+async def test_snapshot_says_how_old_it_is(aiohttp_client, tmp_path):
+    """The prompter's Cameras page shows a still per camera: it has to know a frozen one from a live one."""
+    mgr = CameraManager(tmp_path / "config.json")
+    mgr.load()
+    client = await aiohttp_client(make_app(mgr))
+    r = await client.post("/api/cameras", json={"driver": "simulated", "name": "Wide", "enabled": False})
+    cam = mgr.get((await r.json())["camera"]["id"])
+    await cam.stop()
+    cam.frames.clear()
+    url = f"/snapshot/{cam.id}.jpg"
+    assert (await client.get(url)).status == 404 and cam.frames.age() is None
+
+    async def look():
+        r = await client.get(url)
+        return r.headers["X-Frame-Live"], int(r.headers["X-Frame-Age-Ms"])
+
+    await cam.frames.put(b"\xff\xd8 picture")
+    cam.state.connected = True
+    live, age = await look()
+    assert live == "1" and age < 1000
+    cam.frames._recent[-1] -= 10          # connected, but nothing new for 10 s
+    live, age = await look()
+    assert live == "0" and 10_000 <= age < 12_000
+    await cam.frames.put(b"\xff\xd8 picture")
+    cam.state.connected = False           # just dropped off: the last picture is new, and still not live
+    live, age = await look()
+    assert live == "0" and age < 1000

@@ -79,6 +79,9 @@ records as normal. The choice is saved in `~/.config/multicam-relay/settings.jso
 The monitor shows each box's version under the camera's name, in amber if it
 differs from the monitor's own version (update the box to match).
 
+From 0.17.0 the box asks the A7 III whether it is really recording, so the monitor sees a stop at the 29-minute limit or on the camera's own
+button. A box with an older version can't say: past 29 minutes its camera then shows "REC?".
+
 ## Box power
 
 The box reports its own power on its camera's tile and in its page:

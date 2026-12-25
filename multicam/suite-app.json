@@ -1,0 +1,17 @@
+{
+  "suite": 1,
+  "id": "multicam",
+  "kind": "app",
+  "name": "Multicam Viewer",
+  "api": 7,
+  "serves": {"port": 8080, "page": "/"},
+  "provides": {
+    "record.all": 1,
+    "switch.live": 1,
+    "take.log": 1,
+    "view.frame": 1
+  },
+  "uses": {},
+  "updates": "self",
+  "runs_on": ["pi", "windows"]
+}

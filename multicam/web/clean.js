@@ -6,10 +6,11 @@ const CLEAN_SHOWS_MS = 5000;
 const CLEAN_KEY = "multicam.clean";
 function cleanAtFirst() {
   try { const saved = localStorage.getItem(CLEAN_KEY); if (saved) return saved === "1"; } catch { /* private window */ }
+  if (PRACTICE) return false;
   return VIEW === "remote" || (VIEW !== "glass" && Math.min(innerWidth, innerHeight) < 500);   // phones start clean
 }
 const clean = { on: cleanAtFirst(), cam: null, timer: null };
-const tellClean = () => { if (IN_FRAME) for (const [type, on] of [["multicam-controls", !clean.on], ["multicam-clean", clean.on]])
+const tellClean = () => { if (PROMPTER_FILMS) for (const [type, on] of [["multicam-controls", !clean.on], ["multicam-clean", clean.on]])
   window.parent.postMessage({ type, on }, "*"); };
 const cleanHides = (id) => clean.on && clean.cam !== id;   // this camera shows its picture only
 
@@ -57,7 +58,7 @@ function keepControls() {
   clearTimeout(clean.timer);
   if (!clean.cam) return;
   clean.timer = setTimeout(() => {
-    if (state.quick || focusBar.on || state.recArm || state.focusId) keepControls(); else hideControls();
+    if (state.quick || focusBar.on || aim.on || state.recArm || state.focusId) keepControls(); else hideControls();
   }, CLEAN_SHOWS_MS);
 }
 // ---- where there is little room (a phone either way up, the PiPrompter's remote, its small screen): the controls lie
@@ -149,10 +150,10 @@ function renderRecFloat() {
   b.classList.toggle("hidden", !show);
   if (show !== recFloat.on) {
     recFloat.on = show;
-    if (IN_FRAME) window.parent.postMessage({ type: "multicam-record-in-clean", on: show }, "*");
+    if (PROMPTER_FILMS) window.parent.postMessage({ type: "multicam-record-in-clean", on: show }, "*");
   }
   if (!show) { recFloat.x = null; return; }
-  const rolls = row.classList.contains("recording"), starting = !rolls && IN_FRAME && shoot.starting;
+  const rolls = row.classList.contains("recording"), starting = !rolls && PROMPTER_FILMS && shoot.starting;
   b.classList.toggle("recording", rolls);
   b.classList.toggle("starting", starting);
   b.disabled = row.disabled;
@@ -163,7 +164,7 @@ function renderRecFloat() {
 }
 // At the bottom, in the middle, above the strip a camera's controls come up in, so it needn't move when they do. It goes
 // elsewhere only when something to read or press would be under it, and then stays put as long as that place is free.
-const REC_AVOID = ".tile.ctl > .bottom, .tile .badge, .tile .frozen, .tile .focus-reset, .focus-bar, .card-strip, .switch-card, .switch-pane .btn, .off-tile, .captions, #cleanFloat, .offline b, .offline span, .turn-off";
+const REC_AVOID = ".tile.ctl > .bottom, .tile .badge, .tile .frozen, .tile .focus-reset, .focus-bar, .aim-hint, .card-strip, .switch-card, .switch-pane .btn, .off-tile, .captions, #cleanFloat, .offline b, .offline span, .turn-off";
 const REC_STRIPS = ".tile > .bottom, .tile > .bottom .quick-actions, .tile > .bottom .readouts";   // hidden until a tap
 function placeRecFloat() {
   const b = $("#recFloat"), app = $("#app").getBoundingClientRect();
@@ -198,7 +199,7 @@ function placeRecFloat() {
 }
 // The page around the frame may own the button: {type: "multicam-host", clean: true}, then {type: "multicam-set-clean", on}
 addEventListener("message", (e) => {
-  if (!IN_FRAME || e.source !== window.parent || !e.data) return;
+  if (!PROMPTER_FILMS || e.source !== window.parent || !e.data) return;
   if (e.data.type === "multicam-host" && (e.data.clean === true || e.data.cleanToggle === true)) {
     document.documentElement.classList.add("host-clean");
     fittedFor = "";

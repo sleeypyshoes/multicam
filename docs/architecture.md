@@ -57,7 +57,7 @@
 ## Later: phone / browser viewers
 
 The UI is already a web page talking to an HTTP API, so remote viewers mostly
-need: listening on the network (`--host 0.0.0.0`), a login/role check in
+need: a role check beside the PIN in
 `server.py` (e.g. "viewer" can watch, "operator" can change settings), and
 probably a lower-bandwidth stream option. Nothing in the camera drivers needs
 to change.
