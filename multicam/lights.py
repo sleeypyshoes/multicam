@@ -32,6 +32,8 @@ AFTER_ON = 0.6         # an RC 120B leaves out a command that comes right after 
 TRUST = 30.0           # seconds our idea of whether a light is on holds: someone may have pressed its button
 
 ASKING = 2.0           # seconds a light gets to answer
+BATTERY_EVERY = 120.0  # seconds between two looks at a light's battery
+LOW_PERCENT, LOW_MINUTES = 15, 15      # as for a camera's battery
 
 NEEDS = "Lights need two extra parts (bleak and cryptography). For a copy run with Python: pip install bleak cryptography"
 NO_BLUETOOTH = "Bluetooth isn't answering. Check that this computer has Bluetooth and that it is turned on"
@@ -79,6 +81,12 @@ def checked(state: dict[str, Any], change: Any, kind: str) -> dict[str, Any]:
     return out
 
 
+def battery(percent: int, hours: float, charge: str) -> dict[str, Any]:
+    minutes, charging = round(hours * 60), charge != "discharged"
+    return {"percent": percent, "minutes": None if charging else minutes, "charging": charging,
+            "low": not charging and (percent <= LOW_PERCENT or 0 < minutes <= LOW_MINUTES)}      # 0 minutes: it may not know yet
+
+
 class Pretend:
     """Lights that aren't there."""
 
@@ -115,6 +123,11 @@ class Pretend:
 
     async def kind(self, address: str) -> str | None:
         return None
+
+    async def battery(self, address: str) -> dict[str, Any] | None:
+        if address in self.away:
+            return None
+        return battery(64, 1.5, "discharged") if address == "pretend-colour" else {}
 
     async def close(self) -> None:
         pass
@@ -242,6 +255,15 @@ class MeshLights:
         found = re.match(r"(?:\d+:)?\d+([BC])(?:_|$)", model)
         return {"B": "white", "C": "colour"}[found[1]] if found else None
 
+    async def battery(self, address: str) -> dict[str, Any] | None:
+        """{percent, minutes, charging, low}; {} for a light that has none, or can't tell (an RC 100B on a V-lock); None if it doesn't say."""
+        try:
+            said = await self.client.read_capacity(address, timeout_s=ASKING, close_on_timeout=False)
+        except Exception as exc:
+            log.info("light %s doesn't say how its battery is: %s", address, exc)
+            return None
+        return {} if said["battery"] is None else battery(said["battery"], said["autonomy_hours"], said["charge_state"])
+
     async def close(self) -> None:
         await self.client.stop()
 
@@ -260,6 +282,8 @@ class Lights:
         self._want: set[str] = set()
         self._sent: dict[str, tuple[bool, float]] = {}      # light id -> (on?, when) of the last command that went out
         self._said: dict[str, tuple[str, str]] = {}         # light id -> (how it is: "" ok away unsure, in words)
+        self._battery: dict[str, dict[str, Any]] = {}       # light id -> what its battery said last
+        self._watch: asyncio.Task | None = None
         self._saving = asyncio.Lock()
         self._load()
 
@@ -317,7 +341,8 @@ class Lights:
         for light in self.lights:
             how, words = self._said.get(light["id"], ("", ""))
             low, high = KELVIN[light["kind"]]
-            out.append({**{k: light[k] for k in ("id", "name", "kind", "state")}, "status": how, "problem": words, "kelvin_range": [low, high]})
+            out.append({**{k: light[k] for k in ("id", "name", "kind", "state")}, "status": how, "problem": words, "kelvin_range": [low, high],
+                        "battery": self._battery.get(light["id"]) or None})
         return {"lights": out, "looks": self.looks, "doing": self.doing, "pretend": self.file is None}
 
     def changed(self) -> None:
@@ -401,6 +426,7 @@ class Lights:
             look["lights"].pop(light_id, None)
         self.looks = [x for x in self.looks if x["lights"]]
         self._said.pop(light_id, None)
+        self._battery.pop(light_id, None)
         self._sent.pop(light_id, None)
         await self.save()
         self.changed()
@@ -447,12 +473,31 @@ class Lights:
                 try:
                     said = await self.driver().read(light["address"])
                     self._say(light, *(("unsure", NO_ANSWER) if said is None else ("ok",)))
+                    if said is not None and light_id not in self._battery and light_id not in self._want:
+                        await self._ask_battery(light)
                 except LightError as exc:
                     self._say(light, "away", str(exc))
         try:
             await self.save()
         except LightError:
             pass       # already in the log; the light itself is as asked
+
+    async def _ask_battery(self, light: dict[str, Any]) -> None:
+        said = await self.driver().battery(light["address"])
+        if said is None or light not in self.lights:       # now and then one answer is lost: the last one stands
+            return
+        if self._battery.get(light["id"]) != said:
+            self._battery[light["id"]] = said
+            self.changed()
+        if said and self._watch is None:
+            self._watch = asyncio.get_running_loop().create_task(self._batteries(), name="light-batteries")
+
+    async def _batteries(self) -> None:
+        """Lights on a battery are asked again and again, so that a low one is noticed with the page closed."""
+        while True:
+            await asyncio.sleep(BATTERY_EVERY)
+            for light in [x for x in self.lights if self._battery.get(x["id"])]:
+                await self._ask_battery(light)
 
     async def check(self) -> None:
         """Ask every light how it is set: someone may have used its knobs, or it is unplugged."""
@@ -472,6 +517,7 @@ class Lights:
                     log.warning("light %s says %r: %s", light["name"], said, exc)
             self._said[light["id"]] = ("unsure", "The light doesn't answer") if said is None and before["on"] else ("ok", "")
             self.changed()
+            await self._ask_battery(light)
 
     # ----- looks ----------------------------------------------------------------
     def look(self, look_id: str) -> dict[str, Any]:
@@ -512,9 +558,11 @@ class Lights:
 
     async def close(self) -> None:
         """The lights stay as they are."""
-        for task in self._work.values():
+        tasks = [*self._work.values(), *([self._watch] if self._watch else [])]
+        self._watch = None
+        for task in tasks:
             task.cancel()
-        await asyncio.gather(*self._work.values(), return_exceptions=True)
+        await asyncio.gather(*tasks, return_exceptions=True)
         if self._driver:
             try:
                 await asyncio.wait_for(self._driver.close(), 5)

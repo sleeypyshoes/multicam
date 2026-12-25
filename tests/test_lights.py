@@ -188,6 +188,27 @@ def test_the_answers_of_a_real_rc_100b_and_100c():
     assert lq.decode_version(b"2:100C_M01_L01_V01_00_000") == {"type": "100C_M01_L01", "firmware_version": "01_00_000"}
 
 
+async def test_a_lights_battery(tmp_path, monkeypatch):
+    """The answers of a real RC 100C and 100B, both on a V-lock: the 100B can't tell. A lost answer changes nothing; a low one is seen with the page closed."""
+    assert lq.decode_capacity(bytes.fromhex("313affffffffffffff31"))["battery"] is None
+    monkeypatch.setattr(L, "BATTERY_EVERY", 0.02)
+    lights, a, b, c, w = await two(tmp_path)
+    a.capacity, b.capacity = b"1:08502001", bytes.fromhex("313affffffffffffff31")
+    battery = lambda light_id: next(x["battery"] for x in lights.to_dict()["lights"] if x["id"] == light_id)  # noqa: E731
+    await lights.check()
+    assert battery(c) == {"percent": 85, "minutes": 120, "charging": False, "low": False} and battery(w) is None
+    a.silent = True
+    await lights._ask_battery(lights.get(c))
+    assert battery(c)["percent"] == 85
+    a.silent, a.capacity = False, b"1:01200201"
+    await until(lambda: battery(c)["low"], "the low battery")
+    a.capacity = b"1:01200211"
+    await until(lambda: battery(c)["charging"], "the charger")
+    assert battery(c)["low"] is False and battery(c)["minutes"] is None
+    await lights.close()
+    assert lights._watch is None
+
+
 async def test_a_light_says_itself_what_it_can_do(tmp_path):
     """Added as the wrong kind, each is put right by its own model name; one that doesn't say keeps what was chosen."""
     b, c, quiet = FakeLamp(), FakeLamp(), FakeLamp()

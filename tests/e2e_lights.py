@@ -55,6 +55,16 @@ with sync_playwright() as p:
     check("two lights, and only the colour one has colour", cards.count() == 2 and cards.nth(0).locator(".light-mode").count() == 1
           and cards.nth(1).locator(".light-mode").count() == 0)
 
+    pc.wait_for_function("studio.lights[0].battery")
+    check("a battery's level and time left", "Battery 64%, about 1h 30m left" in cards.nth(0).inner_text() and "Battery" not in cards.nth(1).inner_text(),
+          cards.nth(0).inner_text())
+    pc.evaluate("""() => { const was = studio.lights[0].battery, tell = (battery) => takeLights({ ...studio, lights: studio.lights.map((l, i) => i ? l : { ...l, battery }) });
+      window.toasts = 0; const real = toast; toast = (...a) => { window.toasts++; real(...a); };
+      const low = { percent: 12, minutes: 10, charging: false, low: true }; tell(low); tell({ ...low, percent: 11 }); toast = real; window.wasBattery = was; }""")
+    check("a low battery is said once, and shown", pc.evaluate("window.toasts") == 1 and "Battery low, 11%, about 10m left" in cards.nth(0).inner_text(),
+          cards.nth(0).inner_text())
+    shot(pc, "lights-low")
+
     asked = []
     pc.on("request", lambda r: asked.append(r.url) if r.url.endswith("/state") else None)
     slider = cards.nth(0).locator("[data-key=brightness]")

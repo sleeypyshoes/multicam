@@ -1,7 +1,8 @@
 # Studio lights
 
 **Lights** in the top bar turns SmallRig lights on and off, and sets their brightness, warmth and (on colour lights) colour. **Save this look**
-keeps how every light is set, for one project or for any, and brings it back with one tap. Every screen shows the same.
+keeps how every light is set, for one project or for any, and brings it back with one tap. Every screen shows the same. A light on a battery shows its level and
+about how long is left, if it tells (an RC 100C does, an RC 100B doesn't), and every page says so when it gets low.
 
 It is for SmallRig lights that work with the SmallGoGo app over Bluetooth. The computer that runs Multicam needs Bluetooth and must be near them.
 
@@ -33,7 +34,7 @@ SmallRig doesn't document this. The protocol was worked out by others: see `mult
 
 | | |
 |---|---|
-| `GET /api/lights` | `{lights, looks, doing, pretend}`, also in the `/ws` snapshot and sent as `{type: "lights"}` when it changes |
+| `GET /api/lights` | `{lights, looks, doing, pretend}`; a light's `battery` is `{percent, minutes, charging, low}` or null, also in the `/ws` snapshot and sent as `{type: "lights"}` when it changes |
 | `POST /api/lights/find` | `{found: [{key, name, signal, free}]}` |
 | `POST /api/lights` | `{key, name, kind: "white" or "colour"}` |
 | `POST /api/lights/{id}/state` | any of `{on, mode, brightness, kelvin, hue, saturation}` |
