@@ -93,7 +93,7 @@ button, input, select { font: inherit; color: inherit; }
 .fit-2 .word { display: none; }
 .fit-2 .top-actions .btn:not(.rec-all) { width: var(--bar-btn); padding: 0; }
 .fit-3 #moreBtn { display: inline-flex; }
-.fit-3 #fullBtn, .fit-3 #layoutBtn, .fit-3 #toolsBtn, .fit-3 #showMeBtn, .fit-3 #camerasBtn { display: none; }
+.fit-3 #homeBtn, .fit-3 #fullBtn, .fit-3 #layoutBtn, .fit-3 #toolsBtn, .fit-3 #showMeBtn, .fit-3 #camerasBtn { display: none; }
 .fit-4 .rec-all { width: 8em; }
 .fit-4 .rec-time { display: none; }
 .more-menu { position: absolute; top: var(--top); right: 8px; z-index: 14; min-width: 220px; display: flex; flex-direction: column;

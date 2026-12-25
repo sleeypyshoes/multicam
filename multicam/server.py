@@ -700,7 +700,10 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
 
     async def lan_answer(here: bool) -> web.Response:
         firewall = await asyncio.to_thread(lan.firewall_status) if lan.enabled and here else None
-        return web.json_response({"ok": True, **lan.state(), "own_screen": here, "firewall": firewall},
+        found = await suite.studio() if lan.enabled else {}
+        # Where Studio is open to other devices too, a phone starts there and opens Multicam from it
+        doors = [f"http://{URL(u).host}:{found['port']}/" for u in lan.urls()] if found.get("open") else []
+        return web.json_response({"ok": True, **lan.state(), "studio_urls": doors, "own_screen": here, "firewall": firewall},
                                  headers={"Cache-Control": "no-store"})
 
     @routes.get("/login")
@@ -723,6 +726,16 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
         resp = web.json_response({"ok": True})
         # Asked by a program here (an older PiPrompter, for a device it lets in itself): there is no device to remember
         return resp if on_this_computer(request) else sign_in(request, resp)
+
+    @routes.get("/api/studio")
+    @routes.post("/api/studio")
+    async def studio_home(request: web.Request):
+        """The Home button. GET: {port} of the Studio this device can go back to, 0 if there is none. POST: go there. On the
+        computer itself Studio brings its own window forward (``shown``); anywhere else the page goes to its address."""
+        here = on_this_computer(request)
+        found = await suite.studio(show=here and request.method == "POST")
+        port = found.get("port", 0) if here or found.get("open") else 0
+        return web.json_response({"port": port, "shown": found.get("shown") is True}, headers={"Cache-Control": "no-store"})
 
     @routes.get("/api/ask")
     async def ask_instead(_request):
