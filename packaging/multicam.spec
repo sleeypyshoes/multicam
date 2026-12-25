@@ -1,15 +1,17 @@
-# PyInstaller recipe for the Windows app. Built by scripts/build-windows.py, which first makes
-# build/multicam.ico and the release zip this bundles (for updating relay boxes from the app).
+# PyInstaller recipe for the Windows and Mac apps. Built by scripts/build-windows.py or build-mac.py, which first makes
+# build/multicam.ico (or .icns) and the release zip this bundles (for updating relay boxes from the app).
 # onedir + windowed: dist/Multicam Viewer/Multicam Viewer.exe with its files in _internal/.
 # Nothing from Sony's SDK goes in: the app finds the Sony helper in %USERPROFILE%\.multicam\bridge.
 import os
+import sys
 from pathlib import Path
 
 from PyInstaller.utils.hooks import collect_all, collect_submodules
 
 ROOT = Path(SPECPATH).parent
 RELEASE_ZIP = os.environ["MULTICAM_RELEASE_ZIP"]
-ICON = str(ROOT / "build" / "multicam.ico")
+MAC = sys.platform == "darwin"
+ICON = str(ROOT / "build" / ("multicam.icns" if MAC else "multicam.ico"))
 
 datas = [
     (str(ROOT / "multicam" / "web"), "multicam/web"),
@@ -21,7 +23,7 @@ datas = [
 ]
 binaries = []
 hiddenimports = collect_submodules("multicam")
-for pkg in ("bleak", "av", "winrt", "webview", "clr_loader", "pythonnet"):
+for pkg in ("bleak", "av", "objc", "CoreBluetooth", "Foundation", "libdispatch") if MAC else ("bleak", "av", "winrt", "webview", "clr_loader", "pythonnet"):
     d, b, h = collect_all(pkg)
     datas += [x for x in d if "pyinstaller" not in x[0].lower()]
     binaries += b
@@ -36,7 +38,7 @@ a = Analysis(
     excludes=["tkinter", "pytest", "gphoto2", "PyQt5", "PyQt6", "PySide2", "PySide6", "gi", "cefpython3",
               # PyInstaller's own code is GPL (only the starter it adds to the exe is free to use in any app). These
               # packages bring recipes for it, which would pull it in
-              "PyInstaller", "webview.__pyinstaller", "pythonnet._pyinstaller"],
+              "PyInstaller", "webview.__pyinstaller", "pythonnet._pyinstaller", *(["readline"] if MAC else [])],
     noarchive=False,
 )
 pyz = PYZ(a.pure)
@@ -51,3 +53,10 @@ exe = EXE(
     upx=False,
 )
 coll = COLLECT(exe, a.binaries, a.datas, name="Multicam Viewer", upx=False)
+if MAC:
+    app = BUNDLE(coll, name="Multicam Viewer.app", icon=ICON, bundle_identifier="uk.gorillagear.multicam",
+                 version=os.environ["MULTICAM_VERSION"], info_plist={
+                     "CFBundleDisplayName": "Multicam Viewer", "LSMinimumSystemVersion": "11.0", "NSHighResolutionCapable": True,
+                     "LSUIElement": True,       # its window is a browser's, with a place of its own in the Dock
+                     "NSBluetoothAlwaysUsageDescription": "Multicam finds and controls your cameras over Bluetooth.",
+                     "NSLocalNetworkUsageDescription": "Multicam talks to your cameras, and to your phone or tablet, on your network."})

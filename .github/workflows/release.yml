@@ -114,3 +114,57 @@ jobs:
           if (Test-Path $whatsNew) { $notes = (Get-Content $whatsNew -Raw) + "`n" + $notes }
           $files = Get-ChildItem dist -File | Where-Object { $_.Name -match '\.(zip|exe|sha256)$' } | ForEach-Object { $_.FullName }
           gh release create "v$v" $files --target "${{ github.sha }}" --title "Multicam Viewer $v" --notes $notes
+
+  mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15-intel]     # an Apple chip, and Intel
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install packages
+        run: |
+          brew install nasm pkg-config
+          python -m pip install --upgrade pip
+          python -m pip install "aiohttp>=3.9" "Pillow>=10" "bleak>=1.0" pyinstaller delocate pytest pytest-asyncio pytest-aiohttp
+
+      - name: Video library without GPL code (FFmpeg and PyAV from source)
+        run: |
+          python scripts/build-video.py
+          python -m pip install --no-deps dist/video/av-*.whl
+
+      - name: Tests
+        run: python -m pytest -q -p no:warnings
+
+      - name: Build and test the app and its disk image
+        run: python scripts/build-mac.py
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: multicam-${{ matrix.os }}
+          path: dist/*.dmg*
+          if-no-files-found: error
+
+  mac-release:
+    needs: [windows, mac]
+    if: startsWith(github.ref, 'refs/tags/') || inputs.publish
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: multicam-macos-*
+          merge-multiple: true
+          path: mac
+      - name: Add the Mac files to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' multicam/__init__.py)
+          gh release upload "v$v" mac/*
