@@ -77,4 +77,5 @@ app, its portable zip and installer come from `python scripts/build-windows.py` 
 PyInstaller and Inno Setup 6). Normally neither is run by hand: bump the version in
 `multicam/__init__.py` and `pyproject.toml`, commit, and push a tag `vX.Y.Z`. The
 Release workflow runs the tests, builds everything on Windows, self-tests the exe and
-publishes the release with all files and their `.sha256`.
+publishes the release with all files and their `.sha256`. Instead of pushing a tag, the
+workflow can be run by hand on `main` with **Publish a release** ticked: it makes the tag itself.
