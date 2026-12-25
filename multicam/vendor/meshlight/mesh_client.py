@@ -449,7 +449,10 @@ class MeshClient:
         last_mismatch = None
         while time.monotonic() < deadline:
             remaining = max(0.001, deadline - time.monotonic())
-            message = await session.receive_from(source, remaining)
+            try:
+                message = await session.receive_from(source, remaining)
+            except MeshTimeout:      # Changed for Multicam: say below what did arrive, rather than only that time ran out
+                break
             if message["key_type"] != expected_key_type:
                 last_mismatch = f"type de clé {message['key_type']}"
                 continue
@@ -461,6 +464,8 @@ class MeshClient:
                     key=key, key_type=message["key_type"], aszmic=message["szmic"], seq=message["seq"], src=source,
                     dst=destination, iv_index=self._get_state()["ivIndex"],
                     enc_access_payload=message["upper_transport_pdu"])
+                if expected_key_type == "app":      # Changed for Multicam: how a new kind of light answers
+                    log.debug("0x%04x answers %s", source, access_payload.hex(" "))
                 matched = match(access_payload)
                 if matched is not None and matched is not False:
                     return matched

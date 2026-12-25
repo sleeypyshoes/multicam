@@ -13,6 +13,7 @@ The Python files in this folder are part of **klixa-lan-devices** (`devices/mesh
 
 - Only the parts that talk to a light were taken: not Klixa's own connection, settings, commands or tests.
 - `lq_protocol.py`: `decode_status` also reads the longer answer that newer lights give (marked in the file).
+- `mesh_client.py`: a light's answer is written to the detailed log, and a wait that ends says what did arrive (marked in the file).
 - `__init__.py` is ours.
 
 Its comments and log messages are in French, as its authors wrote them. `multicam/lights.py` turns what can go wrong into plain English.
