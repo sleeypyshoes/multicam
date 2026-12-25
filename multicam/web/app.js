@@ -257,6 +257,7 @@ function connectWs() {
       state.take = msg.take || null;
       state.holdRec = !!msg.hold_rec;
       setSwitcher(msg.switcher);
+      takeLights(msg.lights);
       state.cameras.forEach(trackRec);
       state.cameras.forEach((c) => { setFocusBoxes(c.id, c.state.focus_boxes); setRotation(c.id, c.rotation); takeGuides(c); });
       renderAll();
@@ -266,6 +267,8 @@ function connectWs() {
       toast(msg.take_id ? "Marked" : "Marked (nothing is recording)", msg.take_id ? "ok" : "warning");
     } else if (msg.type === "camera_alert") {
       toast(msg.text, msg.level);
+    } else if (msg.type === "lights") {
+      takeLights(msg);
     } else if (msg.type === "take") {
       state.take = msg.take?.recording ? msg.take : null;
       if (!$("#logSheet").classList.contains("hidden")) loadLog();
@@ -819,7 +822,7 @@ let fittedFor = "";
 function fitTopbar() {
   const bar = $(".topbar"), brand = $(".brand"), hidden = (id) => $(id).classList.contains("hidden");
   const what = [bar.clientWidth, getComputedStyle(bar).height, hidden("#fullBtn"), hidden("#layoutBtn"), hidden("#recAllBtn"),
-    hidden("#showMeBtn"), hidden("#updateBtn"), $("#updateBtn").textContent, state.version].join("|");
+    hidden("#lightsBtn"), hidden("#showMeBtn"), hidden("#updateBtn"), $("#updateBtn").textContent, state.version].join("|");
   if (what === fittedFor || !bar.clientWidth) return;
   fittedFor = what;
   const summary = $("#summary");
@@ -834,7 +837,7 @@ function fitTopbar() {
 }
 
 const MORE = [["#layoutBtn", () => `Layout: ${$("#layoutLabel").textContent}`], ["#toolsBtn", () => "Tools"],
-  ["#showMeBtn", () => "Show me how"], ["#camerasBtn", () => "Cameras"], ["#fullBtn", () => $("#fullBtn").title || "Full screen"]];
+  ["#lightsBtn", () => "Lights"], ["#showMeBtn", () => "Show me how"], ["#camerasBtn", () => "Cameras"], ["#fullBtn", () => $("#fullBtn").title || "Full screen"]];
 function openMore() {
   $("#moreMenu").replaceChildren(...MORE.filter(([id]) => !$(id).classList.contains("hidden")).map(([id, label]) => {
     const text = el("span", {}, label());
@@ -2655,7 +2658,7 @@ async function init() {
       if (moreOpen()) { closeMore(); return; }
       if (state.quick) { e.preventDefault(); closeQuick(true); return; }
       if (focusBar.on && !document.querySelector(".sheet-backdrop:not(.hidden), #focus:not(.hidden)")) { e.preventDefault(); closeFocusBar(true); return; }
-      const open = [["#guideSheet", closeGuides], ["#copySheet", closeCopy], ["#logSheet", closeLog], ["#toolSheet", closeTools],
+      const open = [["#guideSheet", closeGuides], ["#copySheet", closeCopy], ["#logSheet", closeLog], ["#lightSheet", closeLights], ["#toolSheet", closeTools],
         ["#manager", closeManager], ["#picker", closePicker]].find(([id]) => !$(id).classList.contains("hidden"));
       if (open) open[1](); else if (state.focusId) closeFocus(); else if (clean.cam) hideControls();
       else if (ownWindow.on && e.isTrusted) ownWindowFull({ on: false });   // the key itself, not a controller's B
@@ -2683,6 +2686,7 @@ async function init() {
   resized.observe($("#grid"));   // the live bar and captions change its size, not the window's
   $("#legend").append(...FALSE_BANDS.filter(([, , name]) => name).map(([, c, name]) => el("span", {},
     el("i", { style: `background:rgb(${c.map((v) => Math.round(v * 255)).join(",")})` }), name)));
+  initLights();
   initShowMe();
   connectWs();
 }

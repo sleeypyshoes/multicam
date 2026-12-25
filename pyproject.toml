@@ -16,9 +16,10 @@ dependencies = [
 
 [project.optional-dependencies]
 dji = ["bleak>=1.0", "av>=14"]
+lights = ["bleak>=1.0", "cryptography>=42"]
 relay = ["gphoto2>=2.5", "smbus2>=0.4"]
 window = ["pywebview>=6; sys_platform == 'win32'"]
-dev = ["pytest>=8", "pytest-asyncio>=0.23", "pytest-aiohttp>=1.0", "bleak>=1.0", "av>=14"]   # the last two: the DJI tests
+dev = ["pytest>=8", "pytest-asyncio>=0.23", "pytest-aiohttp>=1.0", "bleak>=1.0", "av>=14", "cryptography>=42"]   # the last three: the DJI and light tests
 
 [project.scripts]
 multicam = "multicam.__main__:main"
@@ -27,7 +28,7 @@ multicam = "multicam.__main__:main"
 include = ["multicam*"]
 
 [tool.setuptools.package-data]
-multicam = ["suite-app.json", "web/*", "vendor/camlink/LICENSE", "vendor/camlink/*.md"]
+multicam = ["suite-app.json", "web/*", "vendor/camlink/LICENSE", "vendor/camlink/*.md", "vendor/meshlight/LICENSE", "vendor/meshlight/*.md"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

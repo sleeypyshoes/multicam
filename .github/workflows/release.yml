@@ -42,7 +42,7 @@ jobs:
       - name: Install Python packages
         run: |
           python -m pip install --upgrade pip
-          python -m pip install "aiohttp>=3.9" "Pillow>=10" "bleak>=1.0" "av>=14" "pywebview>=6" pyinstaller pytest pytest-asyncio pytest-aiohttp
+          python -m pip install "aiohttp>=3.9" "Pillow>=10" "bleak>=1.0" "av>=14" "cryptography>=42" "pywebview>=6" pyinstaller pytest pytest-asyncio pytest-aiohttp
 
       - name: Tests
         run: python -m pytest -q -p no:warnings
@@ -134,7 +134,7 @@ jobs:
         run: |
           brew install nasm pkg-config
           python -m pip install --upgrade pip
-          python -m pip install "aiohttp>=3.9" "Pillow>=10" "bleak>=1.0" "av>=14" pyinstaller delocate pytest pytest-asyncio pytest-aiohttp
+          python -m pip install "aiohttp>=3.9" "Pillow>=10" "bleak>=1.0" "av>=14" "cryptography>=42" pyinstaller delocate pytest pytest-asyncio pytest-aiohttp
 
       - name: Tests
         run: |

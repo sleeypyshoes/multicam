@@ -40,6 +40,7 @@
   <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/></symbol>
   <symbol id="i-eye-off" viewBox="0 0 24 24"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/><path d="M4 20L20 4"/></symbol>
   <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 4v8M7.5 7a7 7 0 1 0 9 0"/></symbol>
+  <symbol id="i-light" viewBox="0 0 24 24"><path d="M9 18h6M10 21h4M8.5 14.5a6 6 0 1 1 7 0c-.6.5-.8 1-.8 1.8H9.3c0-.8-.2-1.3-.8-1.8z"/></symbol>
   <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.4 9.3a2.7 2.7 0 1 1 3.9 2.5c-.9.4-1.3 1-1.3 1.9M12 16.9h.01"/></symbol>
   <symbol id="i-more" viewBox="0 0 24 24"><path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="4"/></symbol>
   <symbol id="i-full-exit" viewBox="0 0 24 24"><path d="M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5"/></symbol>
@@ -57,6 +58,7 @@
       <button class="btn quiet" id="layoutBtn" title="Change layout"><svg class="icon"><use href="#i-grid"/></svg><span class="word" id="layoutLabel">Auto</span></button>
       <button class="btn quiet live-btn" id="liveBtn" title="Live switching: pick the live camera as you record" aria-pressed="false"><svg class="icon"><use href="#i-live"/></svg><span class="word">Live</span></button>
       <button class="btn quiet" id="toolsBtn" title="Monitoring tools"><svg class="icon"><use href="#i-tools"/></svg><span class="word">Tools</span></button>
+      <button class="btn quiet" id="lightsBtn" title="Studio lights"><svg class="icon"><use href="#i-light"/></svg><span class="word">Lights</span></button>
       <button class="btn quiet" id="showMeBtn" title="Show me how: practise on pretend cameras" aria-label="Show me how"><svg class="icon"><use href="#i-help"/></svg><span class="word">Show me how</span></button>
       <button class="btn quiet" id="camerasBtn" title="Manage cameras"><svg class="icon"><use href="#i-camera"/></svg><span class="word">Cameras</span></button>
       <button class="btn quiet square" id="moreBtn" aria-label="More" title="More" aria-haspopup="menu" aria-expanded="false"><svg class="icon"><use href="#i-more"/></svg></button>
@@ -143,6 +145,19 @@
         <div class="tool-rows monitor-rows" id="toolRows"></div>
       </div>
       <input type="file" id="lutFile" accept=".cube" class="hidden">
+    </div>
+  </div>
+
+  <!-- Studio lights (lights.js) -->
+  <div id="lightSheet" class="sheet-backdrop hidden">
+    <div class="sheet wide lights">
+      <div class="sheet-head"><span>Lights</span><button class="btn quiet" id="lightClose">Done</button></div>
+      <div class="sheet-body light-body">
+        <div id="lightTop"></div>
+        <div class="light-cards" id="lightCards"></div>
+        <div class="light-looks" id="lightLooks"></div>
+        <div id="lightAdd"></div>
+      </div>
     </div>
   </div>
 
@@ -260,6 +275,7 @@
 <script src="/static/picture.js"></script>
 <script src="/static/guides.js"></script>
 <script src="/static/wheel.js"></script>
+<script src="/static/lights.js"></script>
 <script src="/static/app.js"></script>
 <script src="/static/focuspoint.js"></script>
 <script src="/static/clean.js"></script>

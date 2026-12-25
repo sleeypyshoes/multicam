@@ -191,6 +191,11 @@ def selftest(out: Path) -> int:
         return BleakScanner.__name__
     check("bleak backend", bleak_backend)
 
+    def lights():      # its keys are made with a compiled part, which a build can leave out
+        from .vendor.meshlight import crypto, mesh_client  # noqa: F401
+        return crypto.s1(b"test").hex()[:8]
+    check("lights", lights)
+
     def drivers():
         from .cameras import DRIVERS
         return sorted(DRIVERS)

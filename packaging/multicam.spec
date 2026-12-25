@@ -17,6 +17,8 @@ datas = [
     (str(ROOT / "multicam" / "web"), "multicam/web"),
     (str(ROOT / "multicam" / "vendor" / "camlink" / "LICENSE"), "multicam/vendor/camlink"),
     (str(ROOT / "multicam" / "vendor" / "camlink" / "NOTICE.md"), "multicam/vendor/camlink"),
+    (str(ROOT / "multicam" / "vendor" / "meshlight" / "LICENSE"), "multicam/vendor/meshlight"),
+    (str(ROOT / "multicam" / "vendor" / "meshlight" / "NOTICE.md"), "multicam/vendor/meshlight"),
     (str(ROOT / "multicam" / "suite-app.json"), "multicam"),
     (str(ROOT / "LICENSE"), "."),
     (RELEASE_ZIP, "release"),
@@ -58,5 +60,5 @@ if MAC:
                  version=os.environ["MULTICAM_VERSION"], info_plist={
                      "CFBundleDisplayName": "Multicam Viewer", "LSMinimumSystemVersion": "11.0", "NSHighResolutionCapable": True,
                      "LSUIElement": True,       # its window is a browser's, with a place of its own in the Dock
-                     "NSBluetoothAlwaysUsageDescription": "Multicam finds and controls your cameras over Bluetooth.",
+                     "NSBluetoothAlwaysUsageDescription": "Multicam finds and controls your cameras and lights over Bluetooth.",
                      "NSLocalNetworkUsageDescription": "Multicam talks to your cameras, and to your phone or tablet, on your network."})

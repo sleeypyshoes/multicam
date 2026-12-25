@@ -1,0 +1,202 @@
+// Studio lights: the Lights sheet. Every light with its controls, looks to bring back, and adding a light.
+// The computer that runs Multicam talks to the lights (lights.py); this only shows and asks.
+"use strict";
+
+const studio = { lights: [], looks: [], doing: "", pretend: false, found: null, adding: null, naming: false, setup: false, dragging: "" };
+const lightsOpen = () => !$("#lightSheet").classList.contains("hidden");
+
+function openLights() {
+  $("#lightSheet").classList.remove("hidden");
+  renderLights();
+  if (studio.lights.length) api("POST", "/api/lights/check").catch((e) => toast(e.message, "error"));
+}
+function closeLights() {
+  $("#lightSheet").classList.add("hidden");
+  Object.assign(studio, { found: null, adding: null, naming: false, setup: false, dragging: "" });
+}
+function takeLights(msg) {
+  Object.assign(studio, { lights: msg.lights, looks: msg.looks, doing: msg.doing, pretend: msg.pretend });
+  if (lightsOpen()) renderLights();
+}
+async function lightsApi(method, path, body) {
+  try { return await api(method, path, body); } catch (e) { toast(e.message, "error"); return null; }
+}
+
+// What a slider's track looks like: the light it gives, so these are colours of light, not of the app
+const warmth = (k) => {   // Tanner Helland's fit of the colour of a black body
+  const t = k / 100, c = (v) => Math.round(Math.min(255, Math.max(0, v)));
+  return `rgb(${t <= 66 ? 255 : c(329.7 * (t - 60) ** -0.1332)},${c(t <= 66 ? 99.47 * Math.log(t) - 161.1 : 288.1 * (t - 60) ** -0.0755)},${
+    t >= 66 ? 255 : c(138.5 * Math.log(t - 10) - 305)})`;
+};
+const TRACKS = {
+  kelvin: (light) => { const [a, b] = light.kelvin_range; return [0, 1, 2, 3, 4].map((i) => warmth(a + (b - a) * i / 4)); },
+  hue: () => [0, 60, 120, 180, 240, 300, 360].map((h) => `hsl(${h} 100% 50%)`),
+  saturation: (light) => ["hsl(0 0% 100%)", `hsl(${light.state.hue} 100% 50%)`],
+};
+
+// While a slider moves, one message at a time, always with the newest value
+const sending = new Map();
+async function sendLight(id, change) {
+  const waiting = sending.get(id);
+  if (waiting) { Object.assign(waiting, change); return; }
+  const next = {};
+  sending.set(id, next);
+  await lightsApi("POST", `/api/lights/${id}/state`, change);
+  sending.delete(id);
+  if (Object.keys(next).length) sendLight(id, next);
+}
+
+function lightSlider(light, key, label, low, high, step, unit) {
+  const value = el("output", {}), input = el("input", { type: "range", min: low, max: high, step, "aria-label": `${light.name}: ${label}`, "data-key": key });
+  const show = () => setText(value, `${input.value}${unit}`);
+  input.value = light.state[key];
+  show();
+  if (TRACKS[key]) { input.classList.add("coloured"); input.style.setProperty("--track", `linear-gradient(to right, ${TRACKS[key](light).join(", ")})`); }
+  input.oninput = () => { studio.dragging = light.id; show(); sendLight(light.id, { [key]: Number(input.value) }); };
+  input.onchange = () => { studio.dragging = ""; };
+  return el("label", { class: "light-slider" }, el("span", {}, label), input, value);
+}
+
+const LIGHT_SAYS = { ok: "", "": "Not checked yet" };
+function lightCard(light) {
+  const s = light.state, set = (change) => () => sendLight(light.id, change);
+  const says = light.problem || LIGHT_SAYS[light.status] || "";
+  const card = el("section", { class: `light-card${s.on ? "" : " off"}`, "data-light": light.id },
+    el("div", { class: "light-head" }, el("div", {}, el("b", {}, light.name), says ? el("span", { class: light.problem ? "light-problem" : "hint" }, says) : null),
+      el("button", { class: `btn toggle${s.on ? " on" : ""}`, "aria-pressed": String(s.on), "aria-label": `${light.name}: ${s.on ? "on" : "off"}`,
+        onclick: set({ on: !s.on }) }, icon("power"), s.on ? "On" : "Off")));
+  if (studio.setup) {
+    card.append(el("div", { class: "choices" }, el("button", { class: "btn", onclick: () => renameLight(light) }, "Rename"),
+      el("button", { class: "btn", onclick: () => removeLight(light) }, "Remove")));
+    return card;
+  }
+  if (light.kind === "colour") card.append(el("div", { class: "choices light-mode" }, [["White", "white"], ["Colour", "colour"]].map(([name, mode]) =>
+    el("button", { class: `btn toggle${s.mode === mode ? " on" : ""}`, "aria-pressed": String(s.mode === mode), onclick: set({ mode, on: true }) }, name))));
+  card.append(lightSlider(light, "brightness", "Brightness", 0, 100, 1, "%"));
+  if (s.mode === "colour") card.append(lightSlider(light, "hue", "Colour", 0, 360, 1, "°"), lightSlider(light, "saturation", "Strength", 0, 100, 1, "%"));
+  else card.append(lightSlider(light, "kelvin", "Warm to cool", ...light.kelvin_range, 100, "K"));
+  return card;
+}
+
+function lookRows() {
+  const projects = [...new Set(studio.looks.map((l) => l.project))].sort((a, b) => a.localeCompare(b));
+  return projects.map((project) => el("div", { class: "look-group" }, el("span", { class: "hint" }, project || (projects.length > 1 ? "For any project" : "")),
+    el("div", { class: "choices" }, studio.looks.filter((l) => l.project === project).map((look) => studio.setup
+      ? el("button", { class: "btn", "aria-label": `Delete the look ${look.name}`, onclick: () => removeLook(look) }, look.name, icon("close"))
+      : el("button", { class: "btn", onclick: () => lightsApi("POST", `/api/looks/${look.id}/use`) }, look.name)))));
+}
+
+async function saveLook(form, replace = false) {
+  const name = form.elements.look.value, project = form.elements.project.value;
+  try {
+    await api("POST", "/api/looks", { name, project, replace });
+  } catch (e) {
+    if (e.data?.exists && await ask(`${e.message}. Replace it with how the lights are now?`, "Replace")) return saveLook(form, true);
+    if (!e.data?.exists) toast(e.message, "error");
+    return;
+  }
+  studio.naming = false;
+  toast("Look saved", "ok");
+  renderLights();
+}
+async function removeLook(look) {
+  if (await ask(`Delete the look ${look.name}?`, "Delete")) lightsApi("DELETE", `/api/looks/${look.id}`);
+}
+function lookForm() {
+  return el("form", { class: "light-form cam-form", autocomplete: "off", onsubmit: (e) => { e.preventDefault(); saveLook(e.target); } },
+    el("label", {}, "Name of this look", el("input", { name: "look", maxlength: 40, required: "", placeholder: "e.g. Interview, Product" })),
+    el("label", {}, "Project, if it is for one", el("input", { name: "project", maxlength: 40, list: "lookProjects" })),
+    el("datalist", { id: "lookProjects" }, [...new Set(studio.looks.map((l) => l.project))].filter(Boolean).map((p) => el("option", { value: p }))),
+    el("div", { class: "form-actions" }, el("button", { class: "btn quiet", type: "button", onclick: () => { studio.naming = false; renderLights(); } }, "Cancel"),
+      el("button", { class: "btn primary", type: "submit" }, "Save look")));
+}
+
+async function findLights() {
+  studio.found = null;
+  const answer = await lightsApi("POST", "/api/lights/find");
+  if (!answer) return;
+  studio.found = answer.found;
+  renderLights();
+}
+async function addLight(form) {
+  const kind = form.elements.kind.value, name = form.elements.light.value;
+  const answer = await lightsApi("POST", "/api/lights", { key: studio.adding.key, name, kind });
+  if (!answer) return;
+  Object.assign(studio, { found: null, adding: null });
+  toast(`${name} is added`, "ok");
+  renderLights();
+}
+async function renameLight(light) {
+  studio.renaming = light.id;
+  renderLights();
+}
+function renameForm(light) {
+  const done = () => { studio.renaming = ""; renderLights(); };
+  return el("form", { class: "light-form cam-form", autocomplete: "off", onsubmit: async (e) => {
+    e.preventDefault();
+    if (await lightsApi("PATCH", `/api/lights/${light.id}`, { name: e.target.elements.light.value })) done();
+  } }, el("label", {}, "Name", el("input", { name: "light", maxlength: 40, required: "", value: light.name })),
+  el("div", { class: "form-actions" }, el("button", { class: "btn quiet", type: "button", onclick: done }, "Cancel"),
+    el("button", { class: "btn primary", type: "submit" }, "Save name")));
+}
+async function removeLight(light) {
+  if (!await ask(`Remove ${light.name}? It leaves your looks, and can then be added to SmallGoGo.`, "Remove")) return;
+  try { await api("DELETE", `/api/lights/${light.id}`); } catch (e) {
+    if (await ask(`${light.name}: ${e.message} Remove it here anyway? You then have to reset the light's Bluetooth before anything else can use it.`, "Remove anyway")) {
+      await lightsApi("DELETE", `/api/lights/${light.id}?force=1`);
+    }
+  }
+}
+
+function addPart() {
+  if (studio.adding) return el("form", { class: "light-form cam-form", autocomplete: "off", onsubmit: (e) => { e.preventDefault(); addLight(e.target); } },
+    el("h3", {}, `Add ${studio.adding.name}`),
+    el("label", {}, "Name", el("input", { name: "light", maxlength: 40, required: "", placeholder: "e.g. Key, Back" })),
+    el("label", {}, "What it can do", el("select", { name: "kind" }, el("option", { value: "white" }, "White, warm to cool (RC 100B)"),
+      el("option", { value: "colour" }, "White and colour (RC 100C)"))),
+    el("div", { class: "form-actions" }, el("button", { class: "btn quiet", type: "button", onclick: () => { studio.adding = null; renderLights(); } }, "Cancel"),
+      el("button", { class: "btn primary", type: "submit", ...(studio.doing ? { disabled: "" } : {}) }, studio.doing === "adding" ? "Adding, up to a minute…" : "Add light")));
+  const rows = (studio.found || []).map((f) => el("div", { class: "cam-row" }, el("div", { class: "info" }, el("b", {}, f.name),
+    el("span", {}, f.free ? "Ready to add" : "Belongs to SmallGoGo or another app. Remove it there first")),
+  f.free ? el("button", { class: "btn", onclick: () => { studio.adding = f; renderLights(); } }, "Add") : null));
+  return el("div", { class: "light-add" },
+    el("button", { class: "btn wide", ...(studio.doing ? { disabled: "" } : {}), onclick: findLights }, icon("plus"), studio.doing === "finding" ? "Looking…" : "Add a light"),
+    studio.found && !rows.length ? el("p", { class: "empty-note" }, "No lights found. Switch the light on, bring it close, and close SmallGoGo on your phone") : null,
+    el("div", { class: "found" }, rows),
+    studio.lights.length && !studio.found ? null : el("p", { class: "hint" },
+      "For SmallRig lights that work with the SmallGoGo app. A light works with one app at a time, so remove it from SmallGoGo before you add it here. "
+      + "You can go back at any time: remove it here first."));
+}
+
+function renderLights() {
+  // Nothing is rebuilt under a finger or while someone types; the next message after it catches up
+  const focus = document.activeElement, typing = focus?.closest?.("#lightSheet") && /^(INPUT|SELECT)$/.test(focus.tagName) && focus.type !== "range";
+  if (studio.dragging) return;
+  const form = [studio.naming, studio.adding?.key, studio.renaming, studio.doing, studio.setup].join();
+  if (typing && form === studio.form) return;
+  studio.form = form;
+  const key = focus?.closest?.("[data-light]") && [focus.closest("[data-light]").dataset.light, focus.dataset.key || focus.textContent];
+  const any = studio.lights.length > 0;
+  fill($("#lightTop"), [any, studio.setup, studio.pretend, studio.naming], () => any ? [
+    el("div", { class: "choices" }, el("button", { class: "btn", onclick: () => lightsApi("POST", "/api/lights/all", { on: true }) }, "All on"),
+      el("button", { class: "btn", onclick: () => lightsApi("POST", "/api/lights/all", { on: false }) }, "All off"),
+      el("button", { class: `btn toggle${studio.setup ? " on" : ""}`, "aria-pressed": String(studio.setup),
+        onclick: () => { studio.setup = !studio.setup; studio.naming = false; studio.renaming = ""; renderLights(); } }, "Set up"),
+      studio.pretend ? el("span", { class: "hint" }, "Pretend lights, to try it") : null)] : []);
+  fill($("#lightCards"), [studio.lights, studio.setup, studio.renaming], () => studio.lights.map((l) => studio.setup && studio.renaming === l.id ? renameForm(l) : lightCard(l)));
+  fill($("#lightLooks"), [any, studio.looks, studio.naming, studio.setup], () => any ? [el("h3", {}, "Looks"),
+    studio.looks.length || studio.naming ? null : el("p", { class: "hint" }, "Set the lights how you like them, then save that as a look to bring back with one tap."),
+    ...lookRows(), studio.naming ? lookForm()
+      : el("button", { class: "btn wide", onclick: () => { studio.naming = true; renderLights(); $("#lightLooks input").focus(); } }, icon("plus"), "Save this look")] : []);
+  fill($("#lightAdd"), [any, studio.setup, studio.found, studio.adding, studio.doing], () => !any || studio.setup ? [addPart()] : []);
+  if (key && !focus.isConnected) {
+    [...document.querySelectorAll(`[data-light="${key[0]}"] :is(input, button)`)].find((x) => (x.dataset.key || x.textContent) === key[1])?.focus({ preventScroll: true });
+  }
+}
+
+function initLights() {
+  $("#lightsBtn").classList.toggle("hidden", PRACTICE);
+  $("#lightsBtn").onclick = openLights;
+  $("#lightClose").onclick = closeLights;
+  $("#lightSheet").onclick = (e) => { if (e.target.id === "lightSheet") closeLights(); };
+}

@@ -27,6 +27,8 @@ for a slim Raspberry Pi touchscreen monitor (Pi 5 / CM5 with a ~7" screen).
   For viewing only: the recording isn't changed
 - **Preview fps** on each picture: how smoothly it reaches this screen (not the recording's frame rate)
 - **Hold** a camera (the padlock): its settings and focus can't be changed from any screen
+- **Lights**: SmallRig Bluetooth lights on and off, brightness, warmth and colour, with looks to bring back. New, and not yet
+  tried on a real light: see [docs/lights.md](docs/lights.md)
 - Add, edit, reorder and remove cameras on the device; settings are saved
 - A simulated camera so you can try everything without a camera
 

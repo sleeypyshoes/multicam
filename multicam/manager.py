@@ -18,6 +18,7 @@ from . import __version__
 from .cameras import DRIVERS, Camera, CameraError
 from .cameras import preview as pv
 from .guides import saved as saved_guides
+from .lights import Lights
 from .switcher import Switcher
 from .proxies import TakePictures
 from .takes import TakeLog, now_iso, stamp, summary
@@ -95,6 +96,7 @@ class CameraManager:
         self.config_damaged = ""        # where a config.json that couldn't be read was put aside ("" = it was fine)
         self._commands: list[tuple[bool, str]] = []   # record commands being carried out: (start?, source)
         self.switcher = Switcher(self)
+        self.lights = Lights(config_path.parent if config_path else None, self._emit)
 
     # ----- config ---------------------------------------------------------
     def load(self) -> None:
@@ -246,6 +248,7 @@ class CameraManager:
                 task.cancel()
         self._ticker = self._roll_ticker = None
         await self.pictures.close()
+        await self.lights.close()
         await asyncio.gather(*(c.stop() for c in self.cameras), return_exceptions=True)
 
     # ----- camera list editing ----------------------------------------------
@@ -547,6 +550,7 @@ class CameraManager:
             "hold_rec": bool(self.config.get("hold_rec")),
             "take": summary(self.takes.current, recording=True) if self.takes.current else None,
             "switcher": self.switcher.to_dict(),
+            "lights": self.lights.to_dict(),
             "cameras": [c.to_dict() for c in self.cameras],
         }
 
