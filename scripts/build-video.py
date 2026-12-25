@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Build the Windows app's video library: FFmpeg with only its H.264 and H.265 decoders, under the LGPL,
+"""Build the desktop apps' video library: FFmpeg with only its H.264 and H.265 decoders, under the LGPL,
 and PyAV on top of it. PyAV's ready-made wheel brings x264 and x265, which are under the GPL.
 
     python scripts/build-video.py
 
 The release workflow runs this on a GitHub Windows runner. It needs Visual Studio's C++ tools and MSYS2 in
-C:/msys64 with make, nasm, diffutils and gnupg. It leaves in dist/:
-    video/av-*.whl                 PyAV with the FFmpeg DLLs in it (scripts/build-windows.py bundles it)
+C:/msys64 with make, nasm, diffutils and gnupg. On a Mac it needs Apple's command line tools, pkg-config, delocate and, on an
+Intel Mac, nasm. It leaves in dist/:
+    video/av-*.whl                 PyAV with FFmpeg's libraries in it (build-windows.py and build-mac.py bundle it)
     multicam-ffmpeg-source.zip     FFmpeg's source as it came, its signature, PyAV's source and this script
 """
 
@@ -14,9 +15,11 @@ from __future__ import annotations
 
 import hashlib
 import os
+import platform
 import shutil
 import subprocess
 import sys
+import tempfile
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -31,9 +34,11 @@ FFMPEG_KEY_URL = "https://ffmpeg.org/ffmpeg-devel.asc"
 FFMPEG_KEY = "FCF986EA15E6E293A5644F10B4322F04D67658D8"      # FFmpeg's release signing key
 PYAV = "19.1.0"
 PYAV_SHA256 = "ad3b5d28670c1fe1ea8d4754f723ed9a05748fc882ff1af41455c9c76e6262b8"
-CONFIGURE = """--toolchain=msvc --arch=x86_64 --target-os=win64 --enable-shared --disable-static
+ONLY = """--enable-shared --disable-static
  --disable-programs --disable-doc --disable-debug --disable-autodetect --disable-network --disable-everything
  --enable-decoder=h264,hevc --enable-parser=h264,hevc""".replace("\n", "")
+CONFIGURE = f"--toolchain=msvc --arch=x86_64 --target-os=win64 {ONLY}"
+OLDEST_MAC = "11.0"
 
 
 def fetch(url: str, dest: Path, sha256: str | None = None) -> Path:
@@ -63,9 +68,37 @@ def bash(script: str, env: dict[str, str]) -> None:
                    env={**env, "MSYS2_PATH_TYPE": "inherit", "MSYSTEM": "MSYS", "CHERE_INVOKING": "1"}, cwd=WORK)
 
 
+def on_a_mac(work: Path, wheels: Path) -> None:
+    """The same sources and the same two decoders. The signature is checked in the Windows build; the checksum is the same."""
+    tar = fetch(FFMPEG_URL, work / f"ffmpeg-{FFMPEG}.tar.xz", FFMPEG_SHA256)
+    # Not with pip, which wants FFmpeg in place before it will download it
+    sdist = fetch(f"https://files.pythonhosted.org/packages/source/a/av/av-{PYAV}.tar.gz", work / f"av-{PYAV}.tar.gz", PYAV_SHA256)
+    subprocess.run(["tar", "xf", tar.name], cwd=work, check=True)
+    source, ff = work / f"ffmpeg-{FFMPEG}", work / "ffmpeg"
+    env = {**os.environ, "MACOSX_DEPLOYMENT_TARGET": OLDEST_MAC}
+    print("== FFmpeg", flush=True)
+    subprocess.run(["./configure", f"--prefix={ff}", f"--install-name-dir={ff / 'lib'}", *ONLY.split()], cwd=source, env=env, check=True)
+    subprocess.run(["make", f"-j{os.cpu_count() or 2}"], cwd=source, env=env, check=True)
+    subprocess.run(["make", "install"], cwd=source, env=env, check=True)
+    print("== PyAV", flush=True)
+    subprocess.run([sys.executable, "-m", "pip", "wheel", str(sdist), "--no-deps", "-w", str(work / "raw")], check=True,
+                   env={**env, "PKG_CONFIG_PATH": str(ff / "lib/pkgconfig"), "ARCHFLAGS": f"-arch {platform.machine()}",
+                        "_PYTHON_HOST_PLATFORM": f"macosx-{OLDEST_MAC}-{platform.machine()}"})     # not "universal2", which it isn't
+    raw = next((work / "raw").glob("av-*.whl"))
+    subprocess.run(["delocate-wheel", "-v", "-w", str(wheels), str(raw)], check=True)
+    print("built", *(p.name for p in wheels.iterdir()))
+
+
 def main() -> None:
+    if sys.platform == "darwin":
+        wheels = ROOT / "dist/video"
+        shutil.rmtree(wheels, ignore_errors=True)
+        wheels.mkdir(parents=True)
+        with tempfile.TemporaryDirectory() as tmp:
+            on_a_mac(Path(tmp).resolve(), wheels)
+        return
     if sys.platform != "win32":
-        sys.exit("Build this on Windows")
+        sys.exit("Build this on Windows or a Mac")
     if WORK.exists():
         sys.exit(f"{WORK} exists already: move it away first")
     WORK.mkdir()

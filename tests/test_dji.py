@@ -155,7 +155,7 @@ class FakeSession:
         self.recording = False
         battery = bytearray(21)
         battery[20] = 64
-        i = 0
+        i, due = 0, time.monotonic()
         while not self.stopped.is_set():
             if not FakeSession.silent:
                 self.last_video = time.monotonic()
@@ -163,7 +163,8 @@ class FakeSession:
                 i += 1
             self.status(self.recording)
             self.push(0x0D, 0x02, bytes(battery))
-            time.sleep(1 / 30)
+            due = max(due + 1 / 30, time.monotonic() - 0.2)       # 30 a second by the clock: a busy computer oversleeps, and catches up
+            time.sleep(max(0.0, due - time.monotonic()))
 
     def stop(self):
         self.stopped.set()
@@ -425,7 +426,7 @@ async def test_pi_hardware_path(fake_camera, monkeypatch):
         await wait_for(lambda: time.monotonic() - start > 1.5)   # (asyncio.sleep is shortened here)
         span = time.monotonic() - start
         rate_in, rate_out = (len(procs[0].got) - fed) / span, (cam.frames.seq - seq) / span
-        assert rate_in > 20 and 9 <= rate_out <= 16    # ~30 fps in, capped at Light's 15     # 30 fps in, capped at Light's 15
+        assert rate_in > 20 and 9 <= rate_out <= 16    # 30 fps in, capped at Light's 15
         await cam.set_preview("preview_quality", "Balanced")
         await wait_for(lambda: len(procs) == 2)
         assert "video/x-raw,width=320,height=180" in procs[1].command

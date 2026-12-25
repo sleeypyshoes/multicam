@@ -35,7 +35,7 @@ Ignore fields you don't know.
 Ask `GET /api/ping`. It answers without the PIN:
 
 ```json
-{"app": "multicam-viewer", "version": "0.21.0", "api": 7, "pid": 1062, "grants": true,
+{"app": "multicam-viewer", "version": "0.21.1", "api": 7, "pid": 1062, "grants": true,
  "id": "multicam", "kind": "app", "suite": 1, "machine": "pi", "busy": ["recording"], "unsure": [], "ts": 1798137889687}
 ```
 

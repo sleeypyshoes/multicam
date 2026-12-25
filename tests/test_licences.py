@@ -50,12 +50,19 @@ def test_a_library_without_a_notice_is_refused(tmp_path):
         tp.check_ffmpeg(fake_app(tmp_path, "_internal/av.libs/libdav1d-24.dll"), *LGPL)
 
 
+def test_a_macs_libraries_are_checked_too(tmp_path):
+    ours = fake_app(tmp_path / "ours", "_internal/av/.dylibs/libavcodec.63.1.103.dylib", "_internal/av/__dot__dylibs/libswresample.7.1.103.dylib")
+    tp.check_ffmpeg(ours, *LGPL)
+    with pytest.raises(tp.Refused, match="libdav1d"):
+        tp.check_ffmpeg(fake_app(tmp_path / "other", "_internal/av/.dylibs/libdav1d.7.dylib"), *LGPL)
+
+
 def test_notices_have_every_part():
     dists = tp.bundled({"aiohttp", "PIL", "av", "bleak", "yarl", "multidict"})
     assert {"aiohttp", "pillow", "av", "bleak", "yarl", "multidict"} <= {d.metadata["Name"].lower() for d in dists}
     text = tp.notices(dists, "libavcodec 63")
     for part in ("GNU LESSER GENERAL PUBLIC LICENSE", "multicam-ffmpeg-source.zip", "libavcodec 63", "OpenSSL", "Stefan Krah", "SIL OPEN FONT LICENSE",
-                 "Konrad Iturbe", "PYTHON SOFTWARE FOUNDATION", "Microsoft Corporation"):
+                 "Konrad Iturbe", "PYTHON SOFTWARE FOUNDATION", *(["Microsoft Corporation"] if sys.platform != "darwin" else [])):
         assert part.lower() in text.lower(), part
     assert "{BUILD}" not in text and "pyvirtualcam" not in text.lower()
 

@@ -84,6 +84,20 @@ To build the app and installer yourself: `pip install pyinstaller pywebview`, in
 [Inno Setup 6](https://jrsoftware.org/isinfo.php), then `python scripts/build-windows.py`.
 Pushing a `v*` tag builds and publishes a release on GitHub (`.github/workflows/release.yml`).
 
+## Run on a Mac
+
+Needs macOS 11 or newer, and Google Chrome or Microsoft Edge, which shows Multicam's window.
+
+1. Download **Multicam-X-mac-apple.dmg** (M1 and newer) or **Multicam-X-mac-intel.dmg** from the
+   [latest release](https://github.com/sleeypyshoes/multicam/releases/latest), open it, and drag
+   Multicam Viewer onto Applications.
+2. The app isn't signed by Apple, so the first time macOS says it can't check it. Press **Done**, then in
+   System Settings > Privacy & Security, near the bottom, press **Open Anyway**.
+3. Allow Bluetooth and the local network when macOS asks: that is how it reaches your cameras.
+
+Settings are in `~/.multicam`. The Mac app is new: it is tested on GitHub's Macs, but not with real cameras yet. It doesn't
+update itself: download the new version and replace the old one. To build it: `scripts/build-video.py`, then `scripts/build-mac.py`.
+
 ## Phones and tablets
 
 Cameras > **Phones and tablets on this Wi-Fi** (off by default) lets any phone

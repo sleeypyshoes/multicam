@@ -184,6 +184,9 @@ def selftest(out: Path) -> int:
         if sys.platform == "win32":
             import bleak.backends.winrt.scanner  # noqa: F401
             import bleak.backends.winrt.client  # noqa: F401
+        elif sys.platform == "darwin":
+            import bleak.backends.corebluetooth.client  # noqa: F401
+            import bleak.backends.corebluetooth.scanner  # noqa: F401
         from bleak import BleakScanner
         return BleakScanner.__name__
     check("bleak backend", bleak_backend)
@@ -347,7 +350,7 @@ def main() -> None:
 
     # Started without a console (pythonw on Windows): log to a file next to the config.
     log_file = None
-    if sys.stderr is None:
+    if sys.stderr is None or (FROZEN and sys.platform == "darwin"):      # a Mac app's goes nowhere, but is there
         args.config.parent.mkdir(parents=True, exist_ok=True)
         log_file = args.config.with_name("multicam.log")
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
