@@ -1052,6 +1052,7 @@ html:not(.clean) .badge.held { display: none; }   /* the strip shows it */
 .light-looks, .light-add, .look-group { display: flex; flex-direction: column; gap: 10px; }
 .look-group { gap: 6px; }
 .light-looks h3, .light-add p, .light-looks p { margin: 0; }
-#lightBatteries .cam-row { flex-wrap: wrap; }
+#lightBatteries .cam-row { flex-wrap: wrap; padding-right: 16px; }
+#lightBatteries .cam-row .info { flex: 1 1 120px; }
 .battery-level { font-size: 18px; font-variant-numeric: tabular-nums; }
 .light-form { max-width: 480px; }
