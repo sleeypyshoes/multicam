@@ -22,7 +22,7 @@ TEXTS = ROOT / "packaging" / "licences"
 NOTICES = "THIRD-PARTY-NOTICES.txt"
 # Libraries under the GPL, or that FFmpeg can't be passed on with, by file name
 GPL = re.compile(r"(x26[45]|xvid|postproc|vidstab|rubberband|frei0r|libcdio|davs2|xavs|fdk.?aac|libsmbclient|pyvirtualcam|libreadline)", re.I)
-FFMPEG_DLL = re.compile(r"(avcodec|avdevice|avfilter|avformat|avutil|swresample|swscale)[-.\w]*\.(dll|dylib)", re.I)
+FFMPEG_DLL = re.compile(r"(lib)?(avcodec|avdevice|avfilter|avformat|avutil|swresample|swscale)[-.\w]*\.(dll|dylib)", re.I)
 NOT_FREE = re.compile(r"--enable-(gpl|nonfree|libx26[45]|libxvid|libfdk[-_]aac|libvidstab|librubberband|frei0r)\S*")
 
 # Bundled, but not Python packages: (name, licence, file with the text)
