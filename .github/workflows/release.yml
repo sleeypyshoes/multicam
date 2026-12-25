@@ -82,8 +82,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $setup = Get-ChildItem dist -Filter "MulticamViewer-Setup-*.exe" | Select-Object -First 1
-          gh release download v0.15.1 --pattern "MulticamViewer-Setup-0.15.1.exe" --dir old
-          python scripts/test-installer.py $setup.FullName old/MulticamViewer-Setup-0.15.1.exe
+          gh release download v0.21.0 --pattern "MulticamViewer-Setup-0.21.0.exe" --dir old
+          python scripts/test-installer.py $setup.FullName old/MulticamViewer-Setup-0.21.0.exe
 
       - uses: actions/upload-artifact@v4
         with:
