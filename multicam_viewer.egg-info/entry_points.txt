@@ -1,2 +1,0 @@
-[console_scripts]
-multicam = multicam.__main__:main
