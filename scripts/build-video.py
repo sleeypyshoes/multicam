@@ -68,19 +68,11 @@ def bash(script: str, env: dict[str, str]) -> None:
                    env={**env, "MSYS2_PATH_TYPE": "inherit", "MSYSTEM": "MSYS", "CHERE_INVOKING": "1"}, cwd=WORK)
 
 
-def pyav_source(folder: Path) -> Path:
-    subprocess.run([sys.executable, "-m", "pip", "download", f"av=={PYAV}", "--no-binary", "av", "--no-deps",
-                    "-d", str(folder)], check=True)
-    sdist = folder / f"av-{PYAV}.tar.gz"
-    if hashlib.sha256(sdist.read_bytes()).hexdigest() != PYAV_SHA256:
-        sys.exit(f"{sdist.name} isn't the file this script was written for")
-    return sdist
-
-
 def on_a_mac(work: Path, wheels: Path) -> None:
     """The same sources and the same two decoders. The signature is checked in the Windows build; the checksum is the same."""
     tar = fetch(FFMPEG_URL, work / f"ffmpeg-{FFMPEG}.tar.xz", FFMPEG_SHA256)
-    sdist = pyav_source(work)
+    # Not with pip, which wants FFmpeg in place before it will download it
+    sdist = fetch(f"https://files.pythonhosted.org/packages/source/a/av/av-{PYAV}.tar.gz", work / f"av-{PYAV}.tar.gz", PYAV_SHA256)
     subprocess.run(["tar", "xf", tar.name], cwd=work, check=True)
     source, ff = work / f"ffmpeg-{FFMPEG}", work / "ffmpeg"
     env = {**os.environ, "MACOSX_DEPLOYMENT_TARGET": OLDEST_MAC}
@@ -123,7 +115,11 @@ def main() -> None:
              gpg --homedir gpg --batch -q --import key.asc
              gpg --homedir gpg --batch --status-fd 1 --verify {asc.name} {tar.name} | grep -E '^\\[GNUPG:\\] VALIDSIG .*{FFMPEG_KEY}'
              tar xf {tar.name}""", env)
-    sdist = pyav_source(WORK)
+    subprocess.run([sys.executable, "-m", "pip", "download", f"av=={PYAV}", "--no-binary", "av", "--no-deps",
+                    "-d", str(WORK)], check=True)
+    sdist = WORK / f"av-{PYAV}.tar.gz"
+    if hashlib.sha256(sdist.read_bytes()).hexdigest() != PYAV_SHA256:
+        sys.exit(f"{sdist.name} isn't the file this script was written for")
 
     print("== FFmpeg", flush=True)
     bash(f"""cd ffmpeg-{FFMPEG}
