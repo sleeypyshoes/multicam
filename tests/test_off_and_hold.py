@@ -184,3 +184,25 @@ async def test_recording_on_hold(aiohttp_client):
     r = await client.post("/api/hold", json={"on": False})
     assert (await r.json())["held"] == []
     assert (await client.post("/api/hold", json={"on": "yes"})).status == 400
+
+
+async def test_record_all_names_a_camera_that_is_not_there(quick_retries, aiohttp_client, tmp_path):
+    """A camera that is switched on but away can't be started: the answer and the event say so, by name."""
+    mgr = CameraManager(tmp_path / "config.json")
+    mgr.config["cameras"] = [{"id": "s", "name": "Wide", "driver": "simulated", "options": {"width": 320, "height": 180}},
+                             {"id": "x", "name": "Nano", "driver": "unreachable"},
+                             {"id": "o", "name": "Spare", "driver": "unreachable", "enabled": False}]
+    mgr.load()
+    client = await aiohttp_client(make_app(mgr))
+    await until(lambda: mgr.get("s").state.connected, "the camera that is there")
+    async with client.ws_connect("/ws") as ws:
+        r = await client.post("/api/record_all", json={"on": True})
+        said = await r.json()
+        assert said["ok"] is False and said["errors"] == {"s": None, "x": "Not connected, so it is not recording"}
+        event = await next_of(ws, "recording")
+        assert {c["id"]: c["ok"] for c in event["cameras"]} == {"s": True, "x": False}
+        assert mgr.get("s").state.recording
+        # A stop has nothing to say about a camera that was never recording
+        r = await client.post("/api/record_all", json={"on": False})
+        assert (await r.json()) == {"ok": True, "errors": {"s": None}}
+    await mgr.stop()
