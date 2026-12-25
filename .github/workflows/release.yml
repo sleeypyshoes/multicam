@@ -108,6 +108,8 @@ jobs:
 
           Coming from the batch-file version (0.8.x): press **Update available** in the app as before. After it restarts, press **Install as a Windows app**. Then you can delete the old folder.
 
+          **Mac:** open **Multicam-$v-mac-apple.dmg** (M1 and newer) or **Multicam-$v-mac-intel.dmg**, and drag Multicam Viewer onto Applications. It needs Google Chrome or Microsoft Edge. It isn't signed by Apple: the first time, press **Done**, then **Open Anyway** in System Settings > Privacy & Security.
+
           Other files: **MulticamViewer-portable-$v.zip** (the app without installing), **multicam-viewer-v$v.zip** (source, for the Raspberry Pi and relay boxes). Each has a ``.sha256``.
           "@
           $whatsNew = "docs/release-notes/v$v.md"
