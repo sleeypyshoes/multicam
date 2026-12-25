@@ -19,8 +19,8 @@ from test_freestyle import next_of, until
 
 @pytest.fixture(autouse=True)
 def quick(monkeypatch):
-    for name in ("GAP", "SETTLED", "AFTER_ON"):
-        monkeypatch.setattr(L, name, 0.01)
+    for name, seconds in (("GAP", 0.01), ("SETTLED", 0.01), ("AFTER_ON", 0.01), ("ASKING", 0.1)):
+        monkeypatch.setattr(L, name, seconds)
     wait = mesh_client.MeshClient.__init__
 
     def init(self, **kw):
@@ -54,7 +54,7 @@ async def two(tmp_path):
 
 async def test_two_real_lights_over_one_connection(tmp_path):
     lights, a, b, colour, white = await two(tmp_path)
-    assert a.received_lq[:2] == [lq.encode_lum_on(), lq.encode_cct(5600, 50)]
+    assert [f for f in a.received_lq if f != lq.encode_version_read()][:2] == [lq.encode_lum_on(), lq.encode_cct(5600, 50)]
     a.received_lq.clear(), b.received_lq.clear()
     lights.set(colour, {"mode": "colour", "hue": 210, "saturation": 80, "brightness": 30})
     lights.set(white, {"kelvin": 3200, "brightness": 12})
@@ -177,6 +177,31 @@ def test_the_longer_answer_of_an_rc_120b():
     assert (said["type"], said["kelvin"], said["intensity"]) == ("cct", 3000, 18)
     with pytest.raises(ValueError):
         lq.decode_status(bytes.fromhex("433a3404a20bb8120030"))
+
+
+def test_the_answers_of_a_real_rc_100b_and_100c():
+    """Read from Bluetooth, 25 December 2026. The 100B's has no green-magenta value."""
+    for answer, kelvin, brightness in (("433a3403f410cc2834", 4300, 40), ("433a3403c810cc1434", 4300, 20), ("433a3404fe10cc280a30", 4300, 40)):
+        said = lq.decode_status(bytes.fromhex(answer))
+        assert (said["type"], said["kelvin"], said["intensity"]) == ("cct", kelvin, brightness)
+    assert lq.decode_version(b"2:100B_M01_L01_V01_00_03\0") == {"type": "100B_M01_L01", "firmware_version": "01_00_03"}
+    assert lq.decode_version(b"2:100C_M01_L01_V01_00_000") == {"type": "100C_M01_L01", "firmware_version": "01_00_000"}
+
+
+async def test_a_light_says_itself_what_it_can_do(tmp_path):
+    """Added as the wrong kind, each is put right by its own model name; one that doesn't say keeps what was chosen."""
+    b, c, quiet = FakeLamp(), FakeLamp(), FakeLamp()
+    b.version, c.version = b"2:100B_M01_L01_V01_00_03\0", b"2:100C_M01_L01_V01_00_000"
+    b.status_frame = bytes.fromhex("433a3403f410cc2834")
+    lights = real(tmp_path, b, c, quiet)
+    key = {f["key"]: f["key"] for f in await lights.find()}
+    assert (await lights.add(key[b.address], "Key", "colour"))["kind"] == "white"
+    assert (await lights.add(key[c.address], "Back", "white"))["kind"] == "colour"
+    assert (await lights.add(key[quiet.address], "Side", "colour"))["kind"] == "colour"
+    await idle(lights)
+    await lights.check()
+    assert lights.lights[0]["state"]["brightness"] == 40 and lights._said[lights.lights[0]["id"]][0] == "ok"
+    await lights.close()
 
 
 @pytest.mark.parametrize("bad", [None, [], {}, {"on": 1}, {"brightness": 101}, {"brightness": True}, {"brightness": "5"}, {"hue": -1},

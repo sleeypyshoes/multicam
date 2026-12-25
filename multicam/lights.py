@@ -14,6 +14,7 @@ import asyncio
 import json
 import logging
 import math
+import re
 import time
 import uuid
 from pathlib import Path
@@ -29,6 +30,8 @@ GAP = 0.08             # seconds between two commands to one light while a slide
 SETTLED = 0.5          # ... without a change before the light is asked how it is set
 AFTER_ON = 0.6         # an RC 120B leaves out a command that comes right after "on"
 TRUST = 30.0           # seconds our idea of whether a light is on holds: someone may have pressed its button
+
+ASKING = 2.0           # seconds a light gets to answer
 
 NEEDS = "Lights need two extra parts (bleak and cryptography). For a copy run with Python: pip install bleak cryptography"
 NO_BLUETOOTH = "Bluetooth isn't answering. Check that this computer has Bluetooth and that it is turned on"
@@ -109,6 +112,9 @@ class Pretend:
             raise LightError(NOT_REACHED)
         state = self.lights.get(address)
         return {k: state[k] for k in ("mode", "brightness", "kelvin", "hue", "saturation")} if state else None
+
+    async def kind(self, address: str) -> str | None:
+        return None
 
     async def close(self) -> None:
         pass
@@ -215,7 +221,7 @@ class MeshLights:
             log.warning("light %s: %s", address, exc)
             raise LightError(NOT_REACHED) from exc
         try:
-            said = await self.client.read_status(address, timeout_s=2.0, close_on_timeout=False)
+            said = await self.client.read_status(address, timeout_s=ASKING, close_on_timeout=False)
         except Exception as exc:
             log.info("light %s doesn't say how it is set: %s", address, exc)
             return None
@@ -224,6 +230,17 @@ class MeshLights:
         if said["type"] == "cct":
             return {"mode": "white", "kelvin": said["kelvin"], "brightness": said["intensity"]}
         return {}      # an effect, or set in a way we don't know: it answered
+
+    async def kind(self, address: str) -> str | None:
+        """What it can do, by the model it says it is ("2:100B_M01_L01"); None if it doesn't say."""
+        try:
+            model = (await self.client.read_version(address, timeout_s=ASKING, close_on_timeout=False))["type"]
+        except Exception as exc:
+            log.info("light %s doesn't say what it is: %s", address, exc)
+            return None
+        log.info("light %s says it is %s", address, model)
+        found = re.match(r"(?:\d+:)?\d+([BC])(?:_|$)", model)
+        return {"B": "white", "C": "colour"}[found[1]] if found else None
 
     async def close(self) -> None:
         await self.client.stop()
@@ -345,6 +362,7 @@ class Lights:
         self._begin("adding")
         try:
             address = await driver.join(str(key), name)
+            kind = await driver.kind(address) or kind
             # One that was reset and is added again takes its old place, so the looks still know it
             light = next((x for x in self.lights if x["address"] == address), None)
             if light:

@@ -94,7 +94,8 @@ def strip_at_prefix(data):
 def decode_status(raw):
     """LqCStatus (0x43) : [mode][len][xor][v1..v4], vérification XOR obligatoire."""
     data = strip_at_prefix(raw)
-    # Changed for Multicam: newer lights (seen on an RC 120B) answer 43 3a, the last command sent to them, then one byte more
+    # Changed for Multicam: newer lights (seen on an RC 100B, 100C and 120B) answer 43 3a, the last command sent to them, then one
+    # byte more. The 100B leaves out the green-magenta value
     if len(data) >= 6 and data[0] == OP_STATUS and data[1] == 0x3A and len(data) >= 5 + data[3]:
         data = bytes([{OP_HSI: 3, OP_CCT: 4, OP_FX: 5, OP_RGBW: 6}.get(data[2], data[2])]) + data[3:5 + data[3]]
     if len(data) < 3:
@@ -106,6 +107,8 @@ def decode_status(raw):
     if _xor_all(values) != data[2]:
         raise ValueError("Trame de statut : XOR invalide")
     required = {3: 4, 4: 4, 5: 3, 6: 4}
+    if mode == 4 and length == 3:
+        return {"type": "cct", "kelvin": (values[0] << 8) + values[1], "intensity": values[2], "gm": 0}
     if mode in required and length != required[mode]:
         raise ValueError(f"Trame de statut : longueur invalide pour le mode {mode}")
     if mode == 3:
@@ -137,7 +140,10 @@ def decode_capacity(raw):
 
 
 def decode_version(raw):
-    text = strip_at_prefix(raw).decode("latin1")
+    data = strip_at_prefix(raw)
+    if data[:2] == bytes([OP_VERSION, 0x3A]):      # Changed for Multicam: how an RC 100B and 100C begin it, and the 0 one ends with
+        data = data[2:].rstrip(b"\0")
+    text = data.decode("latin1")
     sep = text.find("_V")
     if sep == -1:
         return {"type": text.strip(), "firmware_version": ""}

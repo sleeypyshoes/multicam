@@ -67,6 +67,7 @@ class FakeLamp:
         self.reset_count = 0
         self.status_frame = lq.encode_control_frame(3, [0, 200, 80, 55])  # HSI 200°/80/55
         self.capacity = b"08500611"
+        self.version = None    # what it says it is
         self.fail_composition = fail_composition
         self.mates, self.away, self.silent = [], False, False
         self._segments = {}
@@ -200,6 +201,8 @@ class FakeLamp:
             return
         if frame == lq.encode_status_read():
             self._reply(conn, src, "app", bytes([lq.VENDOR_SUBOPCODE_DATA]) + self.status_frame)
+        elif frame == lq.encode_version_read() and self.version:
+            self._reply(conn, src, "app", bytes([lq.VENDOR_SUBOPCODE_DATA]) + self.version)
         elif frame == lq.encode_capacity_read():
             self._reply(conn, src, "app", bytes([lq.VENDOR_SUBOPCODE_DATA]) + self.capacity)
 
