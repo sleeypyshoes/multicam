@@ -16,12 +16,14 @@ import json
 import logging
 import os
 import shutil
+import signal
 import socket
 import subprocess
 import sys
 import threading
 import time
 import webbrowser
+from collections.abc import Callable
 from pathlib import Path
 
 from aiohttp import web
@@ -120,6 +122,11 @@ def find_browser() -> str | None:
         for rel in ("Microsoft/Edge/Application/msedge.exe", "Google/Chrome/Application/chrome.exe"):
             if (Path(root) / rel).exists():
                 return str(Path(root) / rel)
+    if sys.platform == "darwin":
+        for name in ("Google Chrome", "Microsoft Edge", "Chromium"):
+            for apps in (Path("/Applications"), Path.home() / "Applications"):
+                if (found := apps / f"{name}.app/Contents/MacOS/{name}").is_file():
+                    return str(found)
     for name in ("chromium", "chromium-browser", "google-chrome", "microsoft-edge"):
         if found := shutil.which(name):
             return found
@@ -145,6 +152,9 @@ async def start_site(app: web.Application, host: str, port: int, window: bool = 
         await runner.cleanup()
         raise
     port = runner.addresses[0][1]
+    here = app.get("presence")
+    if here:   # so the suite's other apps can find this one (suite.py)
+        await asyncio.to_thread(here.running, port)
     lan = app.get("lan")
     if lan:   # phones and tablets on the Wi-Fi, if turned on (see lan.py)
         lan.runner, lan.port = runner, port
@@ -157,6 +167,8 @@ async def _serve(app: web.Application, host: str, port: int, window: bool = True
     runner, port = await start_site(app, host, port, window)
     try:
         if not window:
+            if app.get("presence"):
+                app["presence"].close_on_stop()
             await (app.get("quit") or asyncio.Event()).wait()
             return
         write_running(port)
@@ -166,6 +178,8 @@ async def _serve(app: web.Application, host: str, port: int, window: bool = True
         await browser_window(app, url)
     finally:
         clear_running()
+        if app.get("presence"):
+            app["presence"].closed()
         await runner.cleanup()
 
 
@@ -178,38 +192,105 @@ async def browser_window(app: web.Application, url: str) -> None:
         print(f"Viewer running at {url} - press Ctrl+C to quit")
         await quit_event.wait()
         return
-    args = [browser, f"--app={url}", f"--user-data-dir={PROFILE_DIR}", "--no-first-run",
-            "--no-default-browser-check", "--disable-background-mode",
-            f"--window-size={DEFAULT_SIZE[0]},{DEFAULT_SIZE[1]}"]
-    proc = await asyncio.create_subprocess_exec(*args)
+    again: asyncio.Queue = asyncio.Queue()
+    full = bool(app.get("start_fullscreen"))
 
-    async def show_again():
-        # a second start of the app: open (or bring up) the window in the same browser
-        await asyncio.create_subprocess_exec(*args)
+    async def show_again(want=None):
+        # A second start of the app. A browser that has a window ignores how the next one is asked for (tried with Chrome
+        # and Edge), so that one closes and opens afresh, in front
+        await again.put(want)
         return True
-    app["desktop"]["show"] = show_again
-    # The app can ask to quit too (e.g. to restart into an update): then close the window
-    closed = asyncio.ensure_future(proc.wait())
-    asked = asyncio.ensure_future(quit_event.wait())
+    app["desktop"]["reopen"] = show_again
+    asked = asyncio.ensure_future(quit_event.wait())     # the app can ask to quit too (to restart into an update)
+    proc = None
     try:
-        await asyncio.wait({closed, asked}, return_when=asyncio.FIRST_COMPLETED)
-        if not asked.done():
-            # The process we started can exit while the window lives on in another one,
-            # e.g. when an earlier window still holds the profile, or the browser restarts
-            # itself (after an update or an unclean exit). In that hand-over the profile can
-            # be free for a moment: give the new process time to take it before deciding the
-            # window is gone, or the window is left showing "can't reach this page".
-            grace = time.monotonic() + PROFILE_GRACE
-            while not quit_event.is_set():
-                if profile_in_use():
-                    grace = 0
-                elif time.monotonic() >= grace:
-                    break
-                await asyncio.wait({asked}, timeout=0.25 if grace else 1)
+        while True:
+            proc = await asyncio.create_subprocess_exec(*browser_command(browser, url, full))
+            other = asyncio.ensure_future(again.get())
+            try:
+                await _until_closed(proc, asked, other, lambda: app["desktop"].get("pages", 0))
+                if asked.done() or not other.done():
+                    return
+                full = full if other.result() is None else other.result()
+                await close_window(proc)
+            finally:
+                other.cancel()
     finally:
-        app["desktop"].pop("show", None)
+        app["desktop"].pop("reopen", None)
         asked.cancel()
-        await close_window(proc)
+        if proc is not None:
+            await close_window(proc)
+
+
+def browser_command(browser: str, url: str, full: bool) -> list[str]:
+    return [browser, f"--app={url}", f"--user-data-dir={PROFILE_DIR}", "--no-first-run",
+            "--no-default-browser-check", "--disable-background-mode",
+            f"--window-size={DEFAULT_SIZE[0]},{DEFAULT_SIZE[1]}", *(["--start-fullscreen"] if full else [])]
+
+
+async def _until_closed(proc, asked: asyncio.Future, other: asyncio.Future, pages: Callable[[], int]) -> None:
+    """Until the window is closed, the app asks to quit, or it is started a second time."""
+    closed = asyncio.ensure_future(proc.wait())
+    ends: set[asyncio.Future] = {asked, other}
+    try:
+        gone = PageGone()
+        while not closed.done() and not any(f.done() for f in ends):
+            await asyncio.wait({closed, *ends}, timeout=1 if sys.platform == "darwin" else None,
+                               return_when=asyncio.FIRST_COMPLETED)
+            if sys.platform == "darwin" and gone(pages(), time.monotonic()):
+                return
+        # The process we started can exit while the window lives on in another one,
+        # e.g. when an earlier window still holds the profile, or the browser restarts
+        # itself (after an update or an unclean exit). In that hand-over the profile can
+        # be free for a moment: give the new process time to take it before deciding the
+        # window is gone, or the window is left showing "can't reach this page".
+        grace = time.monotonic() + PROFILE_GRACE
+        while not any(f.done() for f in ends):
+            if profile_in_use():
+                grace = 0
+            elif time.monotonic() >= grace:
+                return
+            await asyncio.wait(ends, timeout=0.25 if grace else 1, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        closed.cancel()
+
+
+def show_service(url: str, full: bool) -> bool:
+    """A window of a Multicam that runs as a service (a Pi with a desktop): this program only opens it, and it lives on by itself."""
+    browser = find_browser()
+    if not browser:
+        return webbrowser.open(url)
+    pid = _profile_pid(PROFILE_DIR)
+    if pid and sys.platform != "win32":
+        command = subprocess.run(["ps", "-ww", "-o", "command=", "-p", str(pid)], capture_output=True, text=True).stdout
+        if f"--user-data-dir={PROFILE_DIR}" in command:      # the window from last time makes way
+            os.kill(pid, signal.SIGTERM)
+            for _ in range(40):
+                if not profile_in_use():
+                    break
+                time.sleep(0.2)
+    subprocess.Popen(browser_command(browser, url, full), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL, start_new_session=True)
+    return True
+
+
+MAC_GONE = 15.0
+
+
+class PageGone:
+    """A Mac's browser runs on when its last window is closed, so its process says nothing. The page does: it holds a line
+    to the server, put away in the Dock too, and takes it up again in seconds after a break. ``lines`` counts them."""
+
+    def __init__(self):
+        self.seen = False
+        self.since: float | None = None
+
+    def __call__(self, lines: int, now: float) -> bool:
+        if lines:
+            self.seen, self.since = True, None
+        elif self.seen and self.since is None:
+            self.since = now
+        return self.since is not None and now - self.since >= MAC_GONE
 
 
 PROFILE_GRACE = 3.0
@@ -226,13 +307,21 @@ def profile_in_use(profile: Path | None = None) -> bool:
             return True
         except OSError:
             return False
-    # elsewhere it's a link named "host-pid", which a crashed browser leaves behind
+    pid = _profile_pid(profile)
     try:
-        pid = int(os.readlink(profile / "SingletonLock").rsplit("-", 1)[1])
-        os.kill(pid, 0)
-        return True
-    except (OSError, ValueError, IndexError):
+        if pid is not None:
+            os.kill(pid, 0)
+        return pid is not None
+    except OSError:
         return False
+
+
+def _profile_pid(profile: Path) -> int | None:
+    """Not on Windows, it's a link named "host-pid", which a crashed browser leaves behind."""
+    try:
+        return int(os.readlink(profile / "SingletonLock").rsplit("-", 1)[1])
+    except (OSError, ValueError, IndexError):
+        return None
 
 
 def _profile_browser_pids(profile: Path) -> list[int]:
@@ -417,19 +506,69 @@ def _native_placement(window) -> dict | None:
 
 def _bring_to_front(window) -> None:
     try:
-        window.restore()
-        window.show()
         form = window.native
         import ctypes
 
         hwnd = form.Handle.ToInt32()
-        ctypes.windll.user32.ShowWindow(hwnd, 9)        # SW_RESTORE
+        # Only when minimized: it would also shrink a maximized or full screen window
+        if ctypes.windll.user32.IsIconic(hwnd):
+            ctypes.windll.user32.ShowWindow(hwnd, 9)        # SW_RESTORE
         ctypes.windll.user32.SetForegroundWindow(hwnd)
     except Exception as exc:
         log.debug("bring to front: %s", exc)
 
 
-def _hook_fullscreen(window) -> None:
+class FullScreen:
+    """The window full screen, and back to exactly how it was. pywebview's own way back makes a maximized
+    window a normal one of that size, and forgets where the normal one was."""
+
+    def __init__(self, window):
+        self.window = window
+        self.before: dict | None = None       # the window's place as save_placement wants it
+        self._bounds = None
+        self._maximized = False
+        self._lock = threading.Lock()
+
+    @property
+    def on(self) -> bool:
+        return bool(getattr(self.window.native, "is_fullscreen", False))
+
+    def set(self, on: bool | None) -> bool:
+        """Change it (None: leave it), and say how it is now. Not from the window's own thread."""
+        with self._lock:
+            try:
+                if on is None or on == self.on:
+                    return self.on
+                from System import Action  # .NET, via pythonnet
+
+                form = self.window.native
+                if on:
+                    self.before = _native_placement(self.window)
+
+                    def enter():      # read on the window's own thread: a window still changing size answers wrongly elsewhere
+                        self._maximized = str(form.WindowState) == "Maximized"
+                        self._bounds = form.RestoreBounds if str(form.WindowState) != "Normal" else form.Bounds
+                    form.Invoke(Action(enter))
+                    self.window.toggle_fullscreen()
+                else:
+                    self.window.toggle_fullscreen()
+
+                    def leave():
+                        if self._bounds is not None:
+                            form.Bounds = self._bounds
+                        if self._maximized:
+                            form.WindowState = type(form.WindowState).Maximized
+                    form.Invoke(Action(leave))
+            except Exception as exc:  # noqa: BLE001 - never worth losing the window over
+                log.warning("window: full screen: %s", exc)
+            return self.on
+
+    def placement(self) -> dict | None:
+        """Where the window is, or was before it went full screen."""
+        return self.before if self.on else _native_placement(self.window)
+
+
+def _hook_fullscreen(window, full: FullScreen) -> None:
     """The viewer's Full screen button: make the whole window full screen, as a browser does."""
     try:
         from System import Action  # .NET, via pythonnet (pywebview's WinForms window)
@@ -438,8 +577,8 @@ def _hook_fullscreen(window) -> None:
 
         def changed(sender, _args):
             want = bool(sender.ContainsFullScreenElement)
-            if want != bool(form.is_fullscreen):
-                threading.Thread(target=window.toggle_fullscreen, daemon=True).start()
+            if want != full.on:
+                threading.Thread(target=full.set, args=(want,), daemon=True).start()
 
         def hook():   # WebView2 may only be touched on the window's own thread
             form.browser.webview.CoreWebView2.ContainsFullScreenElementChanged += changed
@@ -460,6 +599,7 @@ def run_webview(webview, app: web.Application, host: str, port: int) -> None:
         min_size=(480, 360), text_select=True, zoomable=True,
     )
     last_place = {"value": None}
+    full = FullScreen(window)
 
     def server_thread():
         async def main():
@@ -474,11 +614,17 @@ def run_webview(webview, app: web.Application, host: str, port: int) -> None:
                 await asyncio.to_thread(_bring_to_front, window)
                 return True
             app["desktop"]["show"] = show_window
+
+            async def fullscreen(on):
+                return False if state.get("closed") else await asyncio.to_thread(full.set, on)
+            app["desktop"]["fullscreen"] = fullscreen
             ready.set()
             try:
                 await app["quit"].wait()
             finally:
                 clear_running()
+                if app.get("presence"):
+                    app["presence"].closed()
                 await runner.cleanup()
         try:
             asyncio.run(main())
@@ -499,7 +645,7 @@ def run_webview(webview, app: web.Application, host: str, port: int) -> None:
             loop.call_soon_threadsafe(app["quit"].set)
 
     def on_closing():
-        last_place["value"] = _native_placement(window)
+        last_place["value"] = full.placement()
 
     def on_closed():
         state["closed"] = True
@@ -509,6 +655,8 @@ def run_webview(webview, app: web.Application, host: str, port: int) -> None:
 
     def go_to_viewer():
         # runs once the window is up: wait for the server, then show the viewer
+        if app.get("start_fullscreen") and window.events.shown.wait(20):
+            full.set(True)
         if not ready.wait(READY_TIMEOUT) or "port" not in state:
             log.error("the server didn't start: %s", state.get("error"))
             window.load_html(FAILED_HTML)
@@ -525,7 +673,7 @@ def run_webview(webview, app: web.Application, host: str, port: int) -> None:
     def on_loaded():
         if not state.get("fs_hooked"):   # WebView2 is ready by the first page load
             state["fs_hooked"] = True
-            _hook_fullscreen(window)
+            _hook_fullscreen(window, full)
 
     window.events.loaded += on_loaded
     window.events.closing += on_closing

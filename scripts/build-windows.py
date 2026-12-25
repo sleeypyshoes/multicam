@@ -7,6 +7,8 @@
 1. dist/multicam-viewer-vX.zip (+ .sha256): the source release, via make-release.py
 2. build/multicam.ico from multicam/web/icon-512.png
 3. dist/Multicam Viewer/Multicam Viewer.exe: PyInstaller (packaging/multicam.spec)
+   Refused if it holds anything of Sony's or any GPL code; the licences of everything else go in
+   THIRD-PARTY-NOTICES.txt (scripts/third_party.py)
 4. a self-test of that exe (it has no console, so it writes its result to a file)
 5. dist/MulticamViewer-portable-X.zip (+ .sha256): that folder zipped
 6. dist/MulticamViewer-Setup-X.exe (+ .sha256): Inno Setup (packaging/multicam.iss)
@@ -28,6 +30,8 @@ import sys
 import tempfile
 import zipfile
 from pathlib import Path
+
+import third_party
 
 ROOT = Path(__file__).resolve().parents[1]
 DIST = ROOT / "dist"
@@ -76,6 +80,10 @@ def find_iscc() -> str | None:
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--no-setup", action="store_true", help="don't build the installer")
+    ap.add_argument("--source-zip-made", action="store_true",
+                    help="scripts/make-release.py has been run already (where there is no git beside this Python)")
+    ap.add_argument("--under-wine", action="store_true",
+                    help="there is no .NET here, so the app's own window can't be tested: test it on real Windows")
     args = ap.parse_args()
     if sys.platform != "win32":
         sys.exit("Build the Windows app on Windows")
@@ -83,8 +91,11 @@ def main() -> None:
     DIST.mkdir(exist_ok=True)
 
     print("== source release zip")
-    subprocess.run([sys.executable, str(ROOT / "scripts" / "make-release.py")], cwd=ROOT, check=True)
     release_zip = DIST / f"multicam-viewer-v{v}.zip"
+    if not args.source_zip_made:
+        subprocess.run([sys.executable, str(ROOT / "scripts" / "make-release.py")], cwd=ROOT, check=True)
+    elif not release_zip.is_file():
+        sys.exit(f"Not there: {release_zip}")
 
     print("== icon")
     make_icon()
@@ -104,6 +115,12 @@ def main() -> None:
     sony = [str(p.relative_to(app_dir)) for p in app_dir.rglob("*") if SONY.search(p.name)]
     if sony:
         sys.exit(f"Refusing: Sony SDK files in the build: {sony}")
+    try:
+        toc = BUILD / "pyinstaller" / "multicam" / "PYZ-00.toc"
+        third_party.check(app_dir, toc)
+        print("== licences:", third_party.write(app_dir, toc))
+    except third_party.Refused as exc:
+        sys.exit(f"Refusing: {exc}")
 
     print("== self-test")
     out = BUILD / "selftest.json"
@@ -111,6 +128,10 @@ def main() -> None:
     rc = subprocess.run([str(exe), "--selftest", str(out)], timeout=120).returncode
     result = json.loads(out.read_text(encoding="utf-8")) if out.is_file() else {"ok": False, "checks": "no output"}
     print(json.dumps(result, indent=2))
+    failed = [n for n, said in result["checks"].items() if str(said).startswith("FAILED")] if out.is_file() else ["all"]
+    if args.under_wine and failed == ["window"]:
+        print("NOT TESTED: the app's own window, which needs real Windows")
+        rc, result["ok"] = 0, True
     if rc != 0 or not result.get("ok") or result.get("version") != v:
         sys.exit("The packaged app failed its self-test")
 
@@ -129,7 +150,7 @@ def main() -> None:
     iscc = find_iscc()
     if not iscc:
         sys.exit("Inno Setup 6 (ISCC.exe) not found; install it or use --no-setup")
-    subprocess.run([iscc, f"/DAppVersion={v}", str(ROOT / "packaging" / "multicam.iss")], cwd=ROOT, check=True)
+    subprocess.run([iscc, "/Q", f"/DAppVersion={v}", str(ROOT / "packaging" / "multicam.iss")], cwd=ROOT, check=True)
     setup = DIST / f"MulticamViewer-Setup-{v}.exe"
     write_sha(setup)
     print(setup, f"{setup.stat().st_size:,} bytes")

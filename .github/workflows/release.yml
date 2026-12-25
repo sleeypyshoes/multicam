@@ -43,14 +43,29 @@ jobs:
           $v = (Select-String -Path multicam/__init__.py -Pattern '__version__ = "(.+)"').Matches[0].Groups[1].Value
           if ("v$v" -ne "${{ github.ref_name }}") { throw "Tag ${{ github.ref_name }} doesn't match version $v" }
 
+      - name: Video library without GPL code (FFmpeg and PyAV from source)
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true; $ErrorActionPreference = "Stop"
+          C:\msys64\usr\bin\bash.exe -lc "pacman -Sy --noconfirm --needed make nasm diffutils gnupg tar xz"
+          python -m pip install delvewheel
+          python scripts/build-video.py
+          python -m pip install --force-reinstall --no-deps (Get-ChildItem dist/video/av-*.whl).FullName
+
       - name: Build app, portable zip and installer
         run: python scripts/build-windows.py
 
-      - name: Test the installer (fresh install, update over a running app, uninstall)
+      - name: No GPL code in the app
+        run: python scripts/third_party.py "dist/Multicam Viewer"
+
+      - name: Test the installer (fresh install, update over a running app and from an older version, uninstall)
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           $setup = Get-ChildItem dist -Filter "MulticamViewer-Setup-*.exe" | Select-Object -First 1
-          python scripts/test-installer.py $setup.FullName
+          gh release download v0.15.1 --pattern "MulticamViewer-Setup-0.15.1.exe" --dir old
+          python scripts/test-installer.py $setup.FullName old/MulticamViewer-Setup-0.15.1.exe
 
       - uses: actions/upload-artifact@v4
         with:

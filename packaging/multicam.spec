@@ -15,6 +15,7 @@ datas = [
     (str(ROOT / "multicam" / "web"), "multicam/web"),
     (str(ROOT / "multicam" / "vendor" / "camlink" / "LICENSE"), "multicam/vendor/camlink"),
     (str(ROOT / "multicam" / "vendor" / "camlink" / "NOTICE.md"), "multicam/vendor/camlink"),
+    (str(ROOT / "multicam" / "suite-app.json"), "multicam"),
     (str(ROOT / "LICENSE"), "."),
     (RELEASE_ZIP, "release"),
 ]
@@ -22,9 +23,9 @@ binaries = []
 hiddenimports = collect_submodules("multicam")
 for pkg in ("bleak", "av", "winrt", "webview", "clr_loader", "pythonnet"):
     d, b, h = collect_all(pkg)
-    datas += d
+    datas += [x for x in d if "pyinstaller" not in x[0].lower()]
     binaries += b
-    hiddenimports += h
+    hiddenimports += [x for x in h if "pyinstaller" not in x.lower()]
 
 a = Analysis(
     [str(ROOT / "packaging" / "launcher.py")],
@@ -32,7 +33,10 @@ a = Analysis(
     binaries=binaries,
     datas=datas,
     hiddenimports=hiddenimports,
-    excludes=["tkinter", "pytest", "gphoto2", "PyQt5", "PyQt6", "PySide2", "PySide6", "gi", "cefpython3"],
+    excludes=["tkinter", "pytest", "gphoto2", "PyQt5", "PyQt6", "PySide2", "PySide6", "gi", "cefpython3",
+              # PyInstaller's own code is GPL (only the starter it adds to the exe is free to use in any app). These
+              # packages bring recipes for it, which would pull it in
+              "PyInstaller", "webview.__pyinstaller", "pythonnet._pyinstaller"],
     noarchive=False,
 )
 pyz = PYZ(a.pure)

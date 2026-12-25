@@ -17,24 +17,28 @@ import re
 import signal
 import sys
 import time
+from html import escape as html_escape
 from pathlib import Path
 
 from aiohttp import WSMsgType, web
+from yarl import URL
 
-from . import API_VERSION, __version__, guides, selfupdate
+from . import API_VERSION, __version__, guides, practice, selfupdate, suite
 from .cameras.base import CameraHeld
 from .cameras import DRIVER_FIELDS, DRIVERS, SETTING_LABELS, CameraError
 from .cameras.dji_osmo import discover as dji_discover
 from .cameras.preview import LightFeed
-from .lan import COOKIE, COOKIE_AGE, is_loopback
+from .lan import LOCAL_NAMES, give, on_this_computer, own_host
 from .qr import qr_svg
 from .cameras.sony_remote_api import discover as sony_discover
 from .wifi_list import networks as wifi_networks
 from .copy_settings import COPY_KEYS, copy_settings
+from .grants import KEY_HEADER
 from .manager import ROTATIONS, CameraManager
-from .takes import to_csv
+from .takes import NEWER, is_newer, to_csv
 
 log = logging.getLogger(__name__)
+FROZEN_AFTER = 2.5   # seconds without a new picture before it counts as frozen, as on the screens (markFrozen in app.js)
 
 WEB_DIR = Path(__file__).parent / "web"
 
@@ -55,6 +59,15 @@ COMMON_FIELDS = [
     {"key": "record_offset_ms", "label": "Record start offset in ms (optional: more if this camera starts late)",
      "placeholder": "0"},
 ]
+
+
+LICENCES_PAGE = """<!DOCTYPE html><html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light dark">
+<title>Licences - Multicam</title><style>body { font: 16px/1.5 system-ui, sans-serif; max-width: 52em; margin: 2em auto; padding: 0 20px }
+pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px }</style>
+<body><p><a href="/">Back to Multicam</a></p><h1>Licences</h1>
+<p>Multicam's own code is under the MIT License. It is made with the work of others, under their own licences.</p>
+PARTS<p><a href="/">Back to Multicam</a></p></body></html>"""
 
 
 def json_error(msg: str | Exception, status: int = 400) -> web.Response:
@@ -84,12 +97,45 @@ def frame_gap(fps: str | None) -> float:
     return 1.0 / min(value, 1000.0) if value >= 0.1 else 0.0
 
 
-def make_app(manager: CameraManager, box: dict | None = None, lan=None) -> web.Application:
-    """``box``: set on a relay box ({"app_dir": ...}), which may then be updated by a monitor.
+def from_another_website(request: web.Request) -> bool:
+    """Sent by a page that isn't ours. Browsers name the page's address in Origin; programs send none.
+    Another port of the same computer is ours: the PiPrompter's page."""
+    origin = request.headers.get("Origin")
+    if origin is None:
+        return False
+    try:
+        theirs = URL(origin).host
+        # a proxy in front may say which address was asked for; a page can't set that header itself
+        ours = {URL(f"http://{name}").host for name in (request.host, request.headers.get("X-Forwarded-Host")) if name}
+    except ValueError:
+        return True
+    return not theirs or not (theirs in ours or (theirs in LOCAL_NAMES and ours & LOCAL_NAMES))
+
+
+@web.middleware
+async def own_pages_only(request: web.Request, handler):
+    """A website open in a browser here must not start a recording, or watch: refuse a name that isn't this
+    computer's, and commands and sockets from another website's page."""
+    if not own_host(request.headers.get("Host"), request.app["manager"].config.get("allowed_hosts")):
+        log.warning("refused %s %s for the name %s", request.method, request.path, request.host[:100])
+        return json_error("Multicam doesn't know this name for its computer. Use the computer's IP address, or add the name to "
+                          "allowed_hosts in Multicam's config.json", 421)
+    changes = request.method not in ("GET", "HEAD", "OPTIONS")
+    if (changes or request.headers.get("Upgrade", "").lower() == "websocket") and from_another_website(request):
+        log.warning("refused %s %s from the page %s", request.method, request.path, request.headers["Origin"][:100])
+        return json_error("Refused: sent by another website", 403)
+    return await handler(request)
+
+
+def make_app(manager: CameraManager, box: dict | None = None, lan=None, practises: bool = False) -> web.Application:
+    """``practises``: this is the practice inside another app (see practice.py), which has checked who is asking.
+    ``box``: set on a relay box ({"app_dir": ...}), which may then be updated by a monitor.
     ``lan``: a multicam.lan.LanAccess (phones on the Wi-Fi, with a PIN) on the monitor app."""
-    app = web.Application(client_max_size=MAX_UPLOAD, middlewares=[lan.middleware()] if lan else [])
+    app = web.Application(client_max_size=MAX_UPLOAD, middlewares=[
+        practice.practice_only] if practises else [own_pages_only, *([lan.middleware()] if lan else [])])
     app["manager"] = manager
     app["lan"] = lan
+    app["lan_watch"] = []
     light_feeds: dict[str, LightFeed] = {}
     app["desktop"] = {}             # the desktop window's hooks (see window.py)
     app["quit"] = asyncio.Event()   # set to close the desktop window and quit (see window.py)
@@ -109,6 +155,19 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None) -> web.A
         html = re.sub(r"/static/([\w.-]+)",
                       lambda m: f"{m[0]}?v={int((WEB_DIR / m[1]).stat().st_mtime)}", html)
         return web.Response(text=html, content_type="text/html", headers={"Cache-Control": "no-cache"})
+
+    @routes.get("/licences")
+    async def licences(_request):
+        """Whose software this is made with. The Windows app has one file with everything it contains; elsewhere
+        pip installed the packages, each with its own licence, and only these are in our own files."""
+        root = WEB_DIR.parents[1]
+        found = [("Everything in this app", root / "THIRD-PARTY-NOTICES.txt")]
+        if not found[0][1].is_file():
+            camlink = WEB_DIR.parent / "vendor" / "camlink"
+            found = [("Multicam", root / "LICENSE"), ("camlink (Osmo Client)", camlink / "LICENSE"), ("camlink: notices", camlink / "NOTICE.md"),
+                     ("Inter font", WEB_DIR / "gg-LICENSE-Inter.txt"), ("Jost font", WEB_DIR / "gg-LICENSE-Jost.txt")]
+        parts = [f"<h2>{name}</h2><pre>{html_escape(p.read_text(encoding='utf-8'))}</pre>" for name, p in found if p.is_file()]
+        return web.Response(text=LICENCES_PAGE.replace("PARTS", "".join(parts)), content_type="text/html")
 
     # ----- live view -----------------------------------------------------------
     def frame_source(cam, request: web.Request):
@@ -210,22 +269,53 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None) -> web.A
         frame = cam.frames.latest
         if frame is None:
             raise web.HTTPNotFound(text="No frame yet")
-        return web.Response(body=frame, content_type="image/jpeg", headers={"Cache-Control": "no-cache"})
+        age = cam.frames.age() or 0.0
+        live = cam.state.connected and age <= FROZEN_AFTER
+        return web.Response(body=frame, content_type="image/jpeg", headers={
+            "Cache-Control": "no-cache", "X-Frame-Age-Ms": str(round(age * 1000)), "X-Frame-Live": "1" if live else "0",
+            "Access-Control-Expose-Headers": "X-Frame-Age-Ms, X-Frame-Live"})
 
     # ----- the desktop app ------------------------------------------------------
     @routes.get("/api/ping")
-    async def ping(_request):
-        """Lets the window (and a second start of the app) know this server is up and ours."""
-        return web.json_response({"app": "multicam-viewer", "version": __version__, "api": API_VERSION,
-                                  "pid": os.getpid()})
+    async def ping(request):
+        """Lets the window, a second start of the app and the suite's other apps know this server is up and
+        ours. Answered without the PIN (but not while phone access is off), then without the process id."""
+        inside = {"pid": os.getpid()} if lan is None or lan.allowed(request) else {}
+        return web.json_response({"app": "multicam-viewer", "version": __version__, "api": API_VERSION, **inside,
+                                  "grants": bool(lan and lan.grants.key), **suite.ping_fields(manager.busy(), manager.unsure())},
+                                 headers={"Cache-Control": "no-store"})
+
+    @routes.get("/api/suite")
+    async def suite_manifest(_request):
+        return web.json_response(await asyncio.to_thread(suite.manifest))
 
     @routes.post("/api/window/show")
     async def window_show(request: web.Request):
         """A second start of the app on this PC: bring this one's window up instead."""
-        if not is_loopback(request.remote):
+        if not on_this_computer(request):
             raise web.HTTPForbidden(text="Only from this computer")
-        show = request.app.get("desktop", {}).get("show")
-        return web.json_response({"shown": bool(show and await show())})
+        desktop, data = request.app.get("desktop", {}), await body(request)
+        show, full = desktop.get("show"), desktop.get("fullscreen")
+        want = data.get("fullscreen") if isinstance(data, dict) and isinstance(data.get("fullscreen"), bool) else None
+        if desktop.get("reopen"):        # a browser's window, not the app's own
+            return web.json_response({"shown": await desktop["reopen"](want)})
+        shown = bool(show and await show())
+        if shown and full and want is not None:
+            await full(want)
+        return web.json_response({"shown": shown})
+
+    @routes.get("/api/window/fullscreen")
+    @routes.post("/api/window/fullscreen")
+    async def window_fullscreen(request: web.Request):
+        """The app's own window: is it full screen, or {on: bool} to change it."""
+        if not (lan.is_host(request) if lan else on_this_computer(request)):
+            raise web.HTTPForbidden(text="Only from this computer")
+        full = request.app.get("desktop", {}).get("fullscreen")
+        if not full:
+            return web.json_response({"ok": True, "window": False, "on": False})
+        data = await body(request) if request.method == "POST" else {}
+        on = data.get("on") if isinstance(data, dict) and isinstance(data.get("on"), bool) else None
+        return web.json_response({"ok": True, "window": True, "on": await full(on)})
 
     # ----- state ---------------------------------------------------------------
     @routes.get("/api/state")
@@ -262,6 +352,9 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None) -> web.A
                 pass
 
         manager.add_listener(listener)
+        desktop = request.app.get("desktop", {})
+        own = 1 if on_this_computer(request) else 0
+        desktop["pages"] = desktop.get("pages", 0) + own      # window.py: whether the window is there still, on a Mac
         await ws.send_json(manager.snapshot())
 
         async def pump():
@@ -279,6 +372,7 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None) -> web.A
         finally:
             pump_task.cancel()
             manager.remove_listener(listener)
+            desktop["pages"] -= own
         return ws
 
     # ----- control --------------------------------------------------------------
@@ -306,7 +400,17 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None) -> web.A
         cam = cam_or_404(request)
         data = await body(request)
         try:
-            await manager.record_one(cam, bool(data.get("on", not cam.state.recording)))
+            await manager.record_one(cam, bool(data.get("on", not (cam.state.recording or cam.state.recording_unsure))))
+        except CameraError as exc:
+            return json_error(exc)
+        return web.json_response({"ok": True, "camera": cam.to_dict()})
+
+    @routes.post("/api/cameras/{cam_id}/stopped")
+    async def stopped(request: web.Request):
+        """A person says that a camera nobody can be sure of (``recording_unsure``) has stopped."""
+        cam = cam_or_404(request)
+        try:
+            await manager.settle(cam)
         except CameraError as exc:
             return json_error(exc)
         return web.json_response({"ok": True, "camera": cam.to_dict()})
@@ -447,6 +551,8 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None) -> web.A
         take = manager.takes.load(take_id)
         if not take:
             raise web.HTTPNotFound(text="No such take")
+        if is_newer(take):
+            return json_error(NEWER, 409)
         name = f"multicam-take-{take_id}.{fmt}"
         headers = {"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-cache"}
         if fmt == "csv":
@@ -458,6 +564,8 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None) -> web.A
         take = manager.takes.load(request.match_info["take_id"])
         if not take:
             raise web.HTTPNotFound(text="No such take")
+        if is_newer(take):
+            raise web.HTTPConflict(text=NEWER)
         return take
 
     @routes.get(r"/api/takes/{take_id:[\w-]+}/cameras")
@@ -565,12 +673,30 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None) -> web.A
         return web.json_response({"ok": True, "errors": {k: v for k, v in errors.items() if v}})
 
     # ----- phones and tablets on the Wi-Fi --------------------------------------------------
-    def own_screen(request: web.Request):
-        """Phone access settings (and the PIN) are only for this computer's own screen."""
+    def may_see_pin(request: web.Request) -> bool:
+        """The PIN is for this computer's own screen and for devices that signed in with it. True for the first."""
         if not lan:
             raise web.HTTPNotFound(text="Phone access isn't available here")
-        if not is_loopback(request.remote):
-            raise web.HTTPForbidden(text="Change this on the computer itself")
+        here = lan.is_host(request)
+        if not here and not lan.signed_in(request):
+            raise web.HTTPForbidden(text="Only on the computer itself, or on a device that was let in")
+        device = None if here else lan.device(request)
+        if device and device["via"] == "internet":
+            raise web.HTTPForbidden(text="Not from the internet")
+        return here
+
+    def sign_in(request: web.Request, resp: web.Response) -> web.Response:
+        try:
+            give(resp, lan.let_in(request.headers.get("User-Agent", "")))
+        except OSError as exc:
+            log.warning("phones: %s couldn't be put on the list: %s", request.remote, exc)
+            return json_error("The PIN is right, but the list of devices can't be used. Set a new PIN on the computer itself", 503)
+        return resp
+
+    async def lan_answer(here: bool) -> web.Response:
+        firewall = await asyncio.to_thread(lan.firewall_status) if lan.enabled and here else None
+        return web.json_response({"ok": True, **lan.state(), "own_screen": here, "firewall": firewall},
+                                 headers={"Cache-Control": "no-store"})
 
     @routes.get("/login")
     async def login_page(_request):
@@ -581,35 +707,99 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None) -> web.A
         if not lan:
             raise web.HTTPNotFound()
         data = await body(request)
+        was_locked = lan.locked_for()
         why = lan.try_pin(request.remote or "?", str(data.get("pin", "")))
+        if lan.locked_for() and not was_locked:
+            manager.emit({"type": "pin_locked", "seconds": lan.locked_for()})    # said on every screen that is in
         if why:
             log.info("phones: wrong PIN from %s", request.remote)
             return json_error(why, 403)
         log.info("phones: %s signed in", request.remote)
         resp = web.json_response({"ok": True})
-        resp.set_cookie(COOKIE, lan.token(), max_age=COOKIE_AGE, httponly=True, samesite="Lax")
+        # Asked by a program here (an older PiPrompter, for a device it lets in itself): there is no device to remember
+        return resp if on_this_computer(request) else sign_in(request, resp)
+
+    @routes.get("/api/ask")
+    async def ask_instead(_request):
+        """Where a device can ask to come in instead of typing the PIN: the PiPrompter here, if it is running and says it can."""
+        url = await suite.asks_at()
+        return web.json_response(url, headers={"Cache-Control": "no-store"})
+
+    @routes.post("/api/auth/grant")
+    async def auth_grant(request: web.Request):
+        """For the PiPrompter on this same computer only: a code that signs one device in (grants.py)."""
+        if not lan or lan.grants.key is None:
+            raise web.HTTPNotFound()
+        if not on_this_computer(request):
+            log.warning("phones: a grant was asked for from %s, not from this computer", request.remote)
+            return json_error("Only from this computer", 403)
+        status, answer = lan.grants.ask(request.headers.get(KEY_HEADER, ""), await body(request))
+        if status == 200 and not lan.enabled and (await body(request)).get("via") != "kiosk":
+            status, answer = 409, {"error": "Phone access is turned off in multicam"}
+        return web.json_response({"ok": False, **answer}, status=status, headers={"Cache-Control": "no-store"})
+
+    @routes.post("/api/auth/exchange")
+    async def auth_exchange(request: web.Request):
+        if not lan:
+            raise web.HTTPNotFound()
+        data = await body(request)
+        cookie, why = lan.swap(request.remote or "?", str(data.get("code") or "") if isinstance(data, dict) else "",
+                              on_this_computer(request))
+        if not cookie:
+            return json_error(why, 403)
+        resp = web.json_response({"ok": True}, headers={"Cache-Control": "no-store"})
+        lan.give_code_cookie(resp, cookie)
         return resp
+
+    @routes.delete("/api/lan/devices/{device_id}")
+    async def lan_remove(request: web.Request):
+        here = may_see_pin(request)
+        try:
+            if not lan.remove_device(request.match_info["device_id"]):
+                return json_error("That device isn't in the list any more", 404)
+        except OSError as exc:
+            return json_error(f"It couldn't be removed: {exc}", 503)
+        return await lan_answer(here)
 
     @routes.get("/api/lan")
     async def lan_state(request: web.Request):
-        own_screen(request)
-        firewall = await asyncio.to_thread(lan.firewall_status) if lan.enabled else None
-        return web.json_response({"ok": True, **lan.state(), "firewall": firewall})
+        return await lan_answer(may_see_pin(request))
 
     @routes.post("/api/lan")
     async def lan_change(request: web.Request):
-        own_screen(request)
+        here = may_see_pin(request)
         data = await body(request)
-        if data.get("new_pin"):
-            lan.new_pin()
+        if "needed" in data:
+            if not isinstance(data["needed"], bool):
+                return json_error("needed is true or false")
+            try:
+                lan.need_pin(data["needed"])
+            except OSError as exc:
+                return json_error(f"That couldn't be saved: {exc}", 503)
+            log.info("phones: the PIN was turned %s from %s", "on" if data["needed"] else "off", "this computer" if here else request.remote)
+        if "enabled" in data and not here:
+            return json_error("Turn this on or off on the computer itself: a phone would shut itself out", 403)
+        device = None if here else lan.device(request)
+        keep = device["id"] if device else ""      # the one that changes it stays signed in
+        try:
+            if "pin" in data:
+                why = lan.set_pin(data["pin"], data.get("again", ""), keep)
+                if why:
+                    return json_error(why)
+            elif data.get("new_pin"):
+                lan.new_pin(keep)
+        except OSError as exc:
+            return json_error(f"The PIN couldn't be changed: {exc}", 503)
+        if "pin" in data or data.get("new_pin"):
+            log.info("phones: the PIN was changed from %s", "this computer" if here else request.remote)
         if "enabled" in data:
             await lan.set_enabled(bool(data["enabled"]))
-        firewall = await asyncio.to_thread(lan.firewall_status) if lan.enabled else None
-        return web.json_response({"ok": True, **lan.state(), "firewall": firewall})
+        resp = await lan_answer(here)
+        return resp if here or device or not lan.enabled else sign_in(request, resp)    # it had an older version's cookie
 
     @routes.get("/api/lan/qr.svg")
     async def lan_qr(request: web.Request):
-        own_screen(request)
+        may_see_pin(request)
         url = request.query.get("url", "")
         if not re.fullmatch(r"http://[\w.:\[\]-]+/?", url):
             raise web.HTTPBadRequest(text="Bad address")
@@ -754,6 +944,25 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None) -> web.A
     async def wifi(_request):
         return web.json_response({"ok": True, **await asyncio.to_thread(wifi_networks)})
 
+    # ----- show me how (practice.py) -----------------------------------------------
+    @routes.get("/api/show_me")
+    async def show_me(_request):
+        return web.json_response({"offer": not practises and practice.offer(
+            manager.config, len(manager.cameras), manager.config_path is not None and box is None)})
+
+    @routes.post("/api/show_me")
+    async def show_me_seen(_request):
+        manager.config["show_me_seen"] = True
+        manager.save()
+        return web.json_response({"ok": True})
+
+    if practises:
+        app.add_routes(practice.routes(manager))
+    elif box is None:
+        @routes.get(practice.PREFIX)
+        async def practice_page(request: web.Request):
+            raise web.HTTPFound(str(URL(practice.PREFIX + "/").with_query(request.query)))
+
     app.add_routes(routes)
     app.router.add_static("/static/", WEB_DIR, show_index=False)
 
@@ -761,12 +970,20 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None) -> web.A
         manager.start()
         if manager.updater:
             manager.updater.start()
+        if lan:
+            app["lan_watch"].append(asyncio.create_task(lan.watch()))
 
     async def on_cleanup(_app):
+        for task in app["lan_watch"]:
+            task.cancel()
         if manager.updater:
             await manager.updater.stop()
         await manager.stop()
 
     app.on_startup.append(on_startup)
     app.on_cleanup.append(on_cleanup)
+    if not practises and box is None:
+        room = make_app(practice.PracticeManager(), practises=True)
+        room["filming"] = lambda: "recording" in manager.busy()
+        app.add_subapp(practice.PREFIX, room)
     return app

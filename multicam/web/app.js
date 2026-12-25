@@ -149,24 +149,26 @@ const state = {
   take: null,     // the take (recording) in progress: { id, started, switches, marks }
   switcher: { on: false, camera_id: null, countdown: false, pending: null },   // shared by every viewer
   cutDue: 0,      // Date.now() when a counting-down cut happens (from the server's remaining_ms)
-  logOpen: null,  // the take whose events the switch log shows
+  logOpen: null,  // the take whose events the cut log shows
 };
 const IN_FRAME = window.parent !== window;   // shown inside the PiPrompter
+const PROMPTER_FILMS = IN_FRAME && !PRACTICE;   // its button records, and it logs the marks and cuts: never those of the practice
 document.documentElement.classList.toggle("in-frame", IN_FRAME);
 // How big things are. "glass": the prompter's own screen, read from metres away. "remote": any window or phone.
 // The page around the frame says which (/?view=remote); one that says nothing is an older prompter, so glass.
 const VIEW = new URLSearchParams(location.search).get("view");
+const LOGIN = VIEW === "glass" || VIEW === "remote" ? `/login?view=${VIEW}` : "/login";
 document.documentElement.classList.toggle("glass", VIEW === "glass" || (IN_FRAME && VIEW !== "remote"));
 
 // ---------------------------------------------------------------- API
 async function api(method, path, body) {
-  const res = await fetch(path, {
+  const res = await fetch(path.startsWith("/api/window/") ? path : BASE + path, {
     method,
     headers: body ? { "Content-Type": "application/json" } : {},
     body: body ? JSON.stringify(body) : undefined,
   });
   const data = await res.json().catch(() => ({}));
-  if (res.status === 401 && data.pin) location.href = "/login";   // a phone whose PIN was changed
+  if (res.status === 401 && data.pin) location.href = LOGIN;   // a phone whose PIN was changed
   if (!res.ok || data.ok === false) throw new Error(data.error || `HTTP ${res.status}`);
   return data;
 }
@@ -235,7 +237,7 @@ function hostMessage(e) {
 
 // ---------------------------------------------------------------- live updates
 function connectWs() {
-  const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`);
+  const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}${BASE}/ws`);
   state.ws = ws;
   ws.onmessage = (ev) => {
     const msg = JSON.parse(ev.data);
@@ -254,8 +256,12 @@ function connectWs() {
       state.cameras.forEach(trackRec);
       state.cameras.forEach((c) => { setFocusBoxes(c.id, c.state.focus_boxes); setRotation(c.id, c.rotation); takeGuides(c); });
       renderAll();
+    } else if (msg.type === "pin_locked") {
+      toast(`Many wrong PINs were tried. No new device can sign in with the PIN for ${Math.ceil(msg.seconds / 60)} minutes`, "error");
     } else if (msg.type === "freestyle_mark") {
       toast(msg.take_id ? "Marked" : "Marked (nothing is recording)", msg.take_id ? "ok" : "warning");
+    } else if (msg.type === "camera_alert") {
+      toast(msg.text, msg.level);
     } else if (msg.type === "take") {
       state.take = msg.take?.recording ? msg.take : null;
       if (!$("#logSheet").classList.contains("hidden")) loadLog();
@@ -264,7 +270,7 @@ function connectWs() {
       renderLive();
     } else if (msg.type === "switch") {
       // Tell the PiPrompter (when multicam is in its frame), whichever viewer made the cut
-      if (IN_FRAME) window.parent.postMessage({ type: "multicam-switch", camera_id: msg.camera_id,
+      if (PROMPTER_FILMS) window.parent.postMessage({ type: "multicam-switch", camera_id: msg.camera_id,
         camera_name: msg.camera_name, at: msg.at, ts: msg.ts, countdown: msg.countdown }, "*");
     } else if (msg.type === "update") {
       state.update = msg.update;
@@ -284,14 +290,33 @@ function connectWs() {
   };
   ws.onclose = () => {
     // A phone signed out (new PIN, or phone access turned off) goes back to the PIN page
-    if (!ON_THIS_COMPUTER) fetch("/api/state").then((r) => { if (r.status === 401) location.href = "/login"; }).catch(() => {});
+    fetch(`${BASE}/api/state`).then((r) => { if (r.status === 401 || r.status === 403) location.href = LOGIN; }).catch(() => {});
     setTimeout(connectWs, 1000);
   };
 }
 
 function trackRec(cam) {
-  if (cam.state.recording && !state.recStart[cam.id]) state.recStart[cam.id] = Date.now();
-  if (!cam.state.recording) delete state.recStart[cam.id];
+  const s = cam.state;
+  if (!s.recording) { delete state.recStart[cam.id]; return; }
+  const start = Date.now() - (s.recording_for ?? 0) * 1000;     // from the server, so a page opened later is right too
+  if (!state.recStart[cam.id] || (s.recording_for != null && Math.abs(state.recStart[cam.id] - start) > 2000)) state.recStart[cam.id] = start;
+}
+const unsureRec = (cam) => !!cam.state.recording_unsure;
+// What a camera's own timer says. One that stops by itself (the A7 III) counts down, if its start was seen
+function recText(cam) {
+  if (unsureRec(cam)) return "REC?";
+  const s = cam.state, ran = Date.now() - (state.recStart[cam.id] || Date.now());
+  return s.recording_limit && s.recording_for != null && ran < s.recording_limit * 1000
+    ? `${fmtTimer(s.recording_limit * 1000 - ran)} left` : fmtTimer(ran);
+}
+// Unsure: it dropped out while recording, or its time limit has passed. Only a person can look at the camera
+async function settleCamera(cam) {
+  if (cam.held && state.holdRec) return heldToast(cam);
+  const lost = cam.state.recording_unsure === "lost";
+  if (!await ask(`${cam.name} ${lost ? "dropped out while it was recording" : "has passed its time limit"}, so it may still be recording. Has it stopped?`,
+    "It has stopped")) return;
+  try { await api("POST", `/api/cameras/${cam.id}/stopped`); }
+  catch (e) { toast(`${cam.name}: ${e.message}`, "error"); }
 }
 
 function fmtTimer(ms) {
@@ -325,7 +350,7 @@ function ask(text, yes, red = false) {
 }
 
 async function turnCamera(cam, on) {
-  if (!on && cam.state.recording) {
+  if (!on && (cam.state.recording || unsureRec(cam))) {
     const reach = cam.state.connected;   // one that dropped out can't be stopped from here
     if (!await ask(reach ? `${cam.name} is recording. Stop it and turn it off?`
       : `${cam.name} was recording when it dropped out. Turning it off here doesn't stop it: it records on until you stop it on the camera. Turn it off here?`,
@@ -343,7 +368,7 @@ async function turnCamera(cam, on) {
 
 // True once the camera itself says it has stopped
 async function stopRecording(camId) {
-  const rolls = () => { const s = state.cameras.find((c) => c.id === camId)?.state; return !!s?.recording; };
+  const rolls = () => { const s = state.cameras.find((c) => c.id === camId)?.state; return !!(s?.recording || s?.recording_unsure); };
   try { if (rolls()) await api("POST", `/api/cameras/${camId}/record`, { on: false }); } catch { return false; }
   for (let i = 0; i < 40 && rolls(); i++) await new Promise((r) => setTimeout(r, 200));
   return !rolls();
@@ -545,7 +570,7 @@ function renderGrid() {
     + (/^uu+$/.test(gridShape) ? " all-upright" : n === 2 && /^(uw|wu)$/.test(gridShape) ? ` ${gridShape}` : "");
   grid.style.setProperty("--shown", shown.length);
   const old = new Map([...grid.querySelectorAll(".tile[data-id]")].map((t) => [t.dataset.id, t]));
-  fill(grid, [n, shown.map((c) => c.id), state.cameras.length < state.maxCameras, off.map((c) => [c.id, c.name, isOn(c)])], () =>
+  fill(grid, [n, shown.map((c) => c.id), state.cameras.length < state.maxCameras, off.map((c) => [c.id, c.name, isOn(c), unsureRec(c)])], () =>
     [...Array.from({ length: n }, (_, i) => {
       const cam = shown[i];
       if (cam) return old.get(cam.id) || buildTile(cam);
@@ -556,7 +581,8 @@ function renderGrid() {
     }),
     // The cameras that are off: one slim row under the pictures
     off.length ? el("div", { class: "off-row" }, off.map((c) => el("div", { class: "off-tile", "data-off": c.id },
-      icon("power"), el("b", {}, c.name), el("span", {}, isOn(c) ? "Not connected" : "Off"),
+      icon("power"), el("b", {}, c.name), el("span", { class: unsureRec(c) ? "unsure" : "", title: unsureRec(c) ? "It may still be recording" : null }, unsureRec(c) ? "REC?" : isOn(c) ? "Not connected" : "Off"),
+      unsureRec(c) ? el("button", { class: "btn", "data-key": "settle", onclick: () => settleCamera(c) }, "It has stopped") : null,
       el("button", { class: "btn", id: `turn-on-${c.id}`, onclick: () => turnCamera(c, !isOn(c)) }, isOn(c) ? "Turn off" : "Turn on")))) : null]);
   fitGrid(grid, shown, gridShape);
   for (const cam of shown) fillTile(grid.querySelector(`.tile[data-id="${cam.id}"]`), cam);
@@ -682,7 +708,7 @@ function buildTile(cam) {
 function fillTile(tile, cam) {
   const s = cam.state;
   const [cls, text] = statusOf(cam);
-  tile.classList.toggle("recording", s.recording);
+  tile.classList.toggle("recording", s.recording && !unsureRec(cam));
   tile.classList.toggle("upright", isUpright(cam));
   tile.classList.toggle("ctl", clean.cam === cam.id);
   fillTally(tile, cam);
@@ -719,7 +745,10 @@ function fillTile(tile, cam) {
   // The strip's REC button shows the timer; the badge is for a camera that dropped while recording,
   // for the thumbnails in live switching, which have no strip, and while the focus bar lies over the strip.
   const thumb = liveOn() && !tile.classList.contains("on-air");
-  tile.querySelector(".badge.rec").classList.toggle("hidden", !s.recording || (s.connected && !thumb && focusBar.on?.camId !== cam.id && !cleanHides(cam.id)));
+  const rec = tile.querySelector(".badge.rec");
+  rec.classList.toggle("unsure", unsureRec(cam));
+  setText(rec.querySelector(".timer"), recText(cam));
+  rec.classList.toggle("hidden", !(s.recording || unsureRec(cam)) || (s.connected && !thumb && focusBar.on?.camId !== cam.id && !cleanHides(cam.id)));
 }
 
 function updateCamera(cam) {
@@ -758,18 +787,18 @@ function renderTop() {
   setText($("#managerVersion"), state.version ? `Multicam v${state.version}` : "");
   renderUpdate();
   const live = state.cameras.filter((c) => c.state.connected).length;
-  const recording = state.cameras.filter((c) => c.state.recording && c.state.connected).length;
+  const recording = state.cameras.filter((c) => c.state.recording && c.state.connected).length, unsure = state.cameras.filter(unsureRec).length;
   const on = camsOn().length, off = state.cameras.length - on;
   $("#summary").textContent = state.cameras.length
-    ? `${live}/${on} live${recording ? ` · ${recording} recording` : ""}${off ? ` · ${off} off` : ""}`
+    ? `${live}/${on} live${recording ? ` · ${recording} recording` : ""}${unsure ? ` · ${unsure} may be recording` : ""}${off ? ` · ${off} off` : ""}`
     : "No cameras yet";
   // Inside the PiPrompter the button is its freestyle button: it shows what the prompter says
-  const btn = $("#recAllBtn"), rolls = IN_FRAME ? shoot.recording : recording > 0;
-  btn.classList.toggle("hidden", IN_FRAME && !shoot.known);
+  const btn = $("#recAllBtn"), rolls = PROMPTER_FILMS ? shoot.recording : recording > 0;
+  btn.classList.toggle("hidden", PROMPTER_FILMS && !shoot.known);
   btn.classList.toggle("recording", rolls);
-  setText($("#recAllLabel"), rolls ? "Stop all" : IN_FRAME && shoot.starting ? "Starting…" : "Record all");
-  btn.title = IN_FRAME ? shoot.label : "";
-  btn.disabled = !IN_FRAME && live === 0;
+  setText($("#recAllLabel"), rolls ? "Stop all" : PROMPTER_FILMS && shoot.starting ? "Starting…" : "Record all");
+  btn.title = PROMPTER_FILMS ? shoot.label : "";
+  btn.disabled = !PROMPTER_FILMS && live === 0;
   const rolling = state.cameras.some((c) => c.state.recording);
   const mark = $("#markBtn");
   mark.classList.toggle("off", !rolling);   // keeps its place, so nothing in the bar moves
@@ -786,14 +815,14 @@ let fittedFor = "";
 function fitTopbar() {
   const bar = $(".topbar"), brand = $(".brand"), hidden = (id) => $(id).classList.contains("hidden");
   const what = [bar.clientWidth, getComputedStyle(bar).height, hidden("#fullBtn"), hidden("#layoutBtn"), hidden("#recAllBtn"),
-    hidden("#updateBtn"), $("#updateBtn").textContent, state.version].join("|");
+    hidden("#showMeBtn"), hidden("#updateBtn"), $("#updateBtn").textContent, state.version].join("|");
   if (what === fittedFor || !bar.clientWidth) return;
   fittedFor = what;
   const summary = $("#summary");
   summary.classList.remove("hidden");
   const fits = () => bar.scrollWidth <= bar.clientWidth && brand.scrollWidth <= brand.clientWidth + 1;
-  for (let step = 0; step <= 4; step++) {
-    for (let i = 1; i <= 4; i++) bar.classList.toggle(`fit-${i}`, i <= step);
+  for (let step = 0; step <= 5; step++) {
+    for (let i = 0; i <= 4; i++) bar.classList.toggle(`fit-${i}`, i < step);
     if (fits()) break;
   }
   summary.classList.toggle("hidden", summary.clientWidth < 80);   // a few letters and dots say nothing
@@ -801,7 +830,7 @@ function fitTopbar() {
 }
 
 const MORE = [["#layoutBtn", () => `Layout: ${$("#layoutLabel").textContent}`], ["#toolsBtn", () => "Tools"],
-  ["#camerasBtn", () => "Cameras"], ["#fullBtn", () => $("#fullBtn").title || "Full screen"]];
+  ["#showMeBtn", () => "Show me how"], ["#camerasBtn", () => "Cameras"], ["#fullBtn", () => $("#fullBtn").title || "Full screen"]];
 function openMore() {
   $("#moreMenu").replaceChildren(...MORE.filter(([id]) => !$(id).classList.contains("hidden")).map(([id, label]) => {
     const text = el("span", {}, label());
@@ -821,19 +850,17 @@ const moreOpen = () => !$("#moreMenu").classList.contains("hidden");
 
 // How long the longest-running camera has been recording, for Stop all ("" when none is)
 function recAllTimer() {
-  if (IN_FRAME) return shoot.recording && shoot.started ? fmtTimer(Math.max(0, Date.now() - shoot.started)) : "";
+  if (PROMPTER_FILMS) return shoot.recording && shoot.started ? fmtTimer(Math.max(0, Date.now() - shoot.started)) : "";
   const starts = state.cameras.filter((c) => c.state.recording && state.recStart[c.id]).map((c) => state.recStart[c.id]);
   return starts.length ? fmtTimer(Date.now() - Math.min(...starts)) : "";
 }
 
 function tickTimers() {
-  const now = Date.now();
   setText($("#recAllTime"), recAllTimer());
   renderRecFloat();
   for (const cam of state.cameras) {
-    const start = state.recStart[cam.id];
-    if (!start) continue;
-    const t = fmtTimer(now - start);
+    if (!state.recStart[cam.id]) continue;
+    const t = recText(cam);
     document.querySelectorAll(`.tile[data-id="${cam.id}"] .timer`).forEach((e) => (e.textContent = t));
     if (state.focusId === cam.id) setText($("#focusRec .timer"), t);
   }
@@ -879,7 +906,9 @@ function renderFocus() {
   $("#focusOffline").classList.toggle("hidden", hasPicture(cam));
   fill($("#focusOffline"), [cam.name, text], () => [el("b", {}, cam.name), el("span", {}, text)]);
   setText($("#focusName"), cam.name);
-  $("#focusRec").classList.toggle("hidden", !s.recording);
+  $("#focusRec").classList.toggle("hidden", !s.recording && !unsureRec(cam));
+  $("#focusRec").classList.toggle("unsure", unsureRec(cam));
+  setText($("#focusRec .timer"), recText(cam));
   $("#focusLive").classList.toggle("hidden", !(liveOn() && state.switcher.camera_id === cam.id));
   const format = ["mode", "resolution", "frame_rate"].map((k) => s.settings[k]).filter(Boolean).join(" · ");
   $("#focusFormat").classList.toggle("hidden", !format || !s.connected);
@@ -911,9 +940,10 @@ function renderFocus() {
   });
 
   const recBtn = $("#focusRecBtn");
-  recBtn.classList.toggle("recording", s.recording);
-  setText(recBtn.querySelector(".label"), s.recording ? "Stop recording" : "Record");
-  recBtn.disabled = !s.connected || recLocked(cam);
+  const unsure = unsureRec(cam);
+  recBtn.classList.toggle("recording", s.recording && !unsure);
+  setText(recBtn.querySelector(".label"), unsure && !s.connected ? "It has stopped" : s.recording || unsure ? "Stop recording" : "Record");
+  recBtn.disabled = !(s.connected || unsure) || recLocked(cam);
   renderSwitches(cam);
 
   const recordingKeys = RECORDING_ORDER.filter((k) => s.settings[k] !== undefined);
@@ -998,7 +1028,7 @@ const SECTIONS = {
   Exposure: [[null, ["exposure_comp", "metering", "exposure_mode", "ae_lock"]],
     ["White balance", ["kelvin", "wb_lock", "wb_priority", "wb_shift_ab", "wb_shift_gm"]],
     ["Auto exposure", ["iso_auto_min", "iso_auto_max", "auto_slow_shutter", "face_metering"]]],
-  Focus: [["Tap to focus", ["touch_info", "touch_function", "remote_touch_function", "focus_reset"]],
+  Focus: [["Tap to focus", ["touch_info", "touch_function", "remote_touch_function", "focus_aim", "focus_reset"]],
     ["Focus", ["focus_mode", "focus_area", "autofocus", "af_hold", "tracking", "tracking_af_on"]],
     ["Faces and subjects", ["subject_recognition", "recognition_target", "eye_select", "face_eye_af", "registered_face_priority"]],
     ["How autofocus behaves", ["af_transition_speed", "af_subject_shift", "af_assist"]],
@@ -1051,7 +1081,7 @@ function renderExtra(box, cam, items) {
     const head = el("small", {}, e.label);
     const hint = e.hint ? el("em", { class: "hint" }, e.hint) : null;
     if (e.type === "button" && e.options.length === 1) {   // one button: the same size as a setting
-      return el("button", { class: cls + " one", onclick: () => applySetting(cam.id, e.key, e.options[0]), ...off },
+      return el("button", { class: cls + " one", onclick: () => (e.key === "focus_aim" ? openAim(cam.id, "focus") : applySetting(cam.id, e.key, e.options[0])), ...off },
         head, el("span", { class: "long" }, e.options[0]), hint);
     }
     if (e.type === "button") {
@@ -1097,7 +1127,7 @@ function renderSettings(box, cam, keys) {
       locked: !s.connected || cam.held || !(s.options[k] || []).length || (s.recording && RECORDING_ORDER.includes(k)) };
   });
   fill(box, [cam.id, rows], () => rows.map(({ k, value, pending, locked }) =>
-    el("button", { class: "setting" + (pending ? " pending" : ""), onclick: () => openPicker(cam.id, k),
+    el("button", { class: "setting" + (pending ? " pending" : ""), "data-setting": k, onclick: () => openPicker(cam.id, k),
       ...(locked ? { disabled: "" } : {}) },
     el("small", {}, SETTING_LABELS[k] || k), el("span", { class: value.length > 7 ? "long" : "" }, value))));
 }
@@ -1112,7 +1142,13 @@ async function focusAt(camId, canvas, clientX, clientY) {
   const r = canvas.getBoundingClientRect();
   const u = (clientX - r.left) / r.width, v = (clientY - r.top) / r.height;
   if (!(u >= 0 && u <= 1 && v >= 0 && v <= 1)) return;   // the black beside the picture
-  const [x, y] = toCamera(cam.rotation || 0, u, v);   // the camera's own frame, whichever way the picture is shown
+  return focusOn(camId, ...toCamera(cam.rotation || 0, u, v));   // the camera's own frame, whichever way the picture is shown
+}
+// x, y: 0..1 in the camera's own frame. A tap, and the cross of the controller (focuspoint.js)
+async function focusOn(camId, x, y) {
+  const cam = state.cameras.find((c) => c.id === camId), touch = cam?.state.touch;
+  if (!touch || !cam.state.connected) return;
+  if (cam.held) return heldToast(cam);
   if (!touch.available) { markTap(camId, x, y, "error"); toast(`${cam.name}: ${touch.reason}`, "warning"); return; }
   markTap(camId, x, y, "asking");
   const result = await applySetting(camId, "focus_point", `${x.toFixed(4)},${y.toFixed(4)}`);
@@ -1151,6 +1187,7 @@ function touchItems(cam) {
   if (!t.available || !extraOf(cam, "touch_function")) items.push({ key: "touch_info", label: "Tap to focus", type: "text",
     options: [], value: t.available ? "Tap the picture" : "Not now", hint: t.available ? null : t.reason });
   // always there, so nothing moves when you tap
+  if (aimShown()) items.push({ key: "focus_aim", label: "With the controller", type: "button", options: ["Focus point"], readonly: !t.available });
   items.push({ key: "focus_reset", label: "Let go", type: "button", options: [t.reset || "Nothing to cancel"], readonly: !t.reset });
   return items;
 }
@@ -1210,7 +1247,7 @@ function buildPane() {
     el("div", { class: "switch-cards", id: "switchCards" }),
     el("div", { class: "pane-section" }, el("small", {}, "Countdown before a cut"), el("div", { class: "count-row", id: "countRow" })),
     el("div", { class: "pane-section pane-recent" }, el("small", {}, "Last cuts"), el("ol", { class: "recent-cuts", id: "recentCuts" })),
-    el("div", { class: "pane-foot" }, el("button", { class: "btn quiet", id: "logBtn", onclick: openLog }, "Switch log")));
+    el("div", { class: "pane-foot" }, el("button", { class: "btn quiet", id: "logBtn", onclick: openLog }, "Cut log")));
 }
 
 function renderPane() {
@@ -1327,7 +1364,7 @@ async function setCountdown(seconds) {
   catch (e) { toast(e.message, "error"); renderPane(); }
 }
 
-// ---------------------------------------------------------------- switch log
+// ---------------------------------------------------------------- cut log
 function openLog() { $("#logSheet").classList.remove("hidden"); loadLog(); }
 function closeLog() { $("#logSheet").classList.add("hidden"); }
 
@@ -1364,6 +1401,7 @@ function renderLog(takes, events) {
   const rows = [];
   if (!takes.length) rows.push(el("p", { class: "hint" }, "Nothing yet. Each recording gets a log here: when it started, every cut and every mark."));
   for (const t of takes) {
+    if (t.newer) { rows.push(el("div", { class: "take" }, el("b", {}, t.id), el("p", { class: "hint" }, t.error))); continue; }
     const length = t.recording ? "recording now" : t.ended ? fmtTimer(t.ended.ts - t.started.ts) : "";
     const cuts = t.switches;
     const open = state.logOpen === t.id;
@@ -1373,8 +1411,8 @@ function renderLog(takes, events) {
       el("b", {}, `${day(t.started)} ${clock(t.started)}`),
       el("span", {}, [length, `${cuts} cut${cuts === 1 ? "" : "s"}`, `${t.marks} mark${t.marks === 1 ? "" : "s"}`].filter(Boolean).join(" · "))),
       el("span", { class: "take-files" },
-        el("a", { class: "btn quiet", href: `/api/takes/${t.id}.csv`, download: `multicam-take-${t.id}.csv` }, "CSV"),
-        el("a", { class: "btn quiet", href: `/api/takes/${t.id}.json`, download: `multicam-take-${t.id}.json` }, "JSON")),
+        el("a", { class: "btn quiet", href: `${BASE}/api/takes/${t.id}.csv`, download: `multicam-take-${t.id}.csv` }, "CSV"),
+        el("a", { class: "btn quiet", href: `${BASE}/api/takes/${t.id}.json`, download: `multicam-take-${t.id}.json` }, "JSON")),
       open && events ? el("ol", { class: "take-events" }, events.map((e) => el("li", {},
         el("span", { class: "t" }, fmtTimer(Math.max(0, e.ts - t.started.ts)) + `.${String(Math.floor(Math.max(0, e.ts - t.started.ts) % 1000 / 100))}`),
         e.kind === "mark" ? el("span", { class: "k mark" }, "Mark")
@@ -1453,14 +1491,14 @@ window.addEventListener("message", fullscreenMessage);
 // "That went wrong". Inside the PiPrompter the prompter is told directly (it logs the mark as it does
 // its own X button), and multicam logs it too, marked "framed" so the prompter can skip that copy.
 function doMark() {
-  if (IN_FRAME) window.parent.postMessage({ type: "multicam-pad", mark: true, at: new Date().toISOString() }, "*");
-  const msg = { type: "freestyle_mark", framed: IN_FRAME };
+  if (PROMPTER_FILMS) window.parent.postMessage({ type: "multicam-pad", mark: true, at: new Date().toISOString() }, "*");
+  const msg = { type: "freestyle_mark", framed: PROMPTER_FILMS };
   if (state.ws?.readyState === WebSocket.OPEN) state.ws.send(JSON.stringify(msg));
   else api("POST", "/api/mark", msg).then(() => toast("Marked", "ok")).catch((e) => toast(`Couldn't mark: ${e.message}`, "error"));
 }
 
 async function toggleRecord(cam) {
-  try { await api("POST", `/api/cameras/${cam.id}/record`, { on: !cam.state.recording }); }
+  try { await api("POST", `/api/cameras/${cam.id}/record`, { on: !cam.state.recording && !unsureRec(cam) }); }
   catch (e) { toast(`${cam.name}: ${e.message}`, "error"); }
 }
 
@@ -1641,7 +1679,7 @@ async function uploadLut(ev) {
     const text = await file.text();
     const lut = parseCube(text);   // check it before saving
     const name = file.name.replace(/\.cube$/i, "").replace(/[^\w .()+-]/g, "_").replace(/^\W+/, "").slice(0, 80) || "LUT";
-    const res = await fetch(`/api/luts/${encodeURIComponent(name)}`, { method: "PUT", body: text });
+    const res = await fetch(`${BASE}/api/luts/${encodeURIComponent(name)}`, { method: "PUT", body: text });
     const data = await res.json();
     if (!data.ok) throw new Error(data.error);
     luts.set(name, lut);
@@ -1732,7 +1770,7 @@ function renderPicker() {
   const box = $("#pickerOptions");
   box.classList.toggle("words", values.some((v) => v.length > 8));
   const current = state.pending[`${camId}/${key}`] ?? (extra ? extra.value : cam.state.settings[key]);
-  fill(box, [camId, key, values], () => values.map((v) => el("button", { onclick: () => applySetting(camId, key, v) }, v)));
+  fill(box, [camId, key, values], () => values.map((v) => el("button", { "data-value": v, onclick: () => applySetting(camId, key, v) }, v)));
   [...box.children].forEach((b, i) => b.classList.toggle("current", values[i] === current));
 }
 
@@ -1839,7 +1877,8 @@ function fillStrip(bottom, cam, pane = false) {
   const open = state.quick?.camId === cam.id && state.quick.pane === pane ? state.quick.key : null;
   const shows = [items.map((i) => [i.key, i.shown, i.pending, i.lock]), focus && [focus.shown, focus.pending, focus.lock],
     area && area.shown,
-    af && [afBusy, afLock], back, distance, s.connected, s.recording, armed, open, state.recBusy[cam.id], cam.held, recLocked(cam), cam.rotation];
+    af && [afBusy, afLock], back, distance, s.connected, s.recording, s.recording_unsure, armed, open, state.recBusy[cam.id], cam.held, recLocked(cam), cam.rotation,
+    aimShown() && s.connected && [aimLock(cam)]];
   fill(bottom, shows, () => {
     const readouts = items.map((it) => {
       const text = it.key === "exposure_comp" ? evText(it.shown) : String(it.shown);
@@ -1857,23 +1896,34 @@ function fillStrip(bottom, cam, pane = false) {
       onclick: (e) => { e.stopPropagation(); if (cam.held) heldToast(cam); else if (!focus.lock) openQuick(cam.id, "focus_mode", e.currentTarget); } },
     el("span", {}, focusShort(focus.shown)),
     distance ? el("span", { class: "area" }, distance) : area && !isManualFocus(focus.shown) ? el("span", { class: "area" }, areaShort(area.shown)) : null));
+    // beside the focus mode, on its right: that one can grow to the left without moving anything
+    if (aimShown() && s.connected) {
+      const lock = aimLock(cam);
+      actions.push(el("button", { class: "chip aim", "data-key": "aim", title: lock || "Focus point: move a cross over the picture and focus there",
+        "aria-label": `Focus point on ${cam.name}`, ...(lock ? { "aria-disabled": "true" } : {}),
+        onclick: (e) => { e.stopPropagation(); if (pane && !cam.held && !lock) openFocus(cam.id); openAim(cam.id, pane ? "focus" : "tile"); } }, icon("aim")));
+    }
     if (af && back) actions.push(el("button", { class: "chip af back", "data-key": "autofocus",
       title: cam.held ? HELD : `Autofocus is off. Tap to go back to ${back}`, "aria-label": `Back to ${back}`, ...(cam.held ? { "aria-disabled": "true" } : {}),
       onclick: (e) => { e.stopPropagation(); backToAutofocus(cam.id); } }, focusShort(back)));
     else if (af) actions.push(el("button", { class: "chip af" + (afBusy ? " pending" : ""), "data-key": "autofocus",
       title: afLock || "Focus now (one-shot autofocus)", "aria-label": "Autofocus now", ...(afLock ? { "aria-disabled": "true" } : {}),
       onclick: (e) => { e.stopPropagation(); if (cam.held) heldToast(cam); else if (!afLock && !afBusy) quickAutofocus(cam); } }, afBusy ? "AF…" : "AF"));
+    if (!s.connected && !pane && unsureRec(cam)) {      // in REC's place: only a person can say
+      actions.push(el("button", { class: "chip rec-btn unsure", "data-key": "record", title: "It may still be recording. Tap if it has stopped",
+        "aria-label": `${cam.name} may still be recording, tap if it has stopped`,
+        onclick: (e) => { e.stopPropagation(); settleCamera(cam); } }, el("span", { class: "rec-word" }, "It has stopped")));
+    }
     if (s.connected && !pane) {
-      const busy = state.recBusy[cam.id];
-      const label = armed ? (s.recording ? "Tap to stop" : "Tap to record") : s.recording ? null : "REC";
-      actions.push(el("button", { class: "chip rec-btn" + (s.recording ? " on" : "") + (armed ? " armed" : "") + (busy ? " pending" : ""),
-        "data-key": "record", "aria-pressed": s.recording ? "true" : "false",
+      const busy = state.recBusy[cam.id], unsure = unsureRec(cam), rolls = s.recording || unsure;
+      const label = armed ? (rolls ? "Tap to stop" : "Tap to record") : s.recording && !unsure ? null : unsure ? "REC?" : "REC";
+      actions.push(el("button", { class: "chip rec-btn" + (unsure ? " unsure" : s.recording ? " on" : "") + (armed ? " armed" : "") + (busy ? " pending" : ""),
+        "data-key": "record", "aria-pressed": rolls ? "true" : "false",
         ...(recLocked(cam) ? { "aria-disabled": "true" } : {}),
-        title: recLocked(cam) ? HELD : s.recording ? "Recording. Tap twice to stop" : "Tap twice to start recording on this camera",
-        "aria-label": armed ? label : s.recording ? `Recording ${cam.name}, tap twice to stop` : `Record on ${cam.name}, tap twice`,
+        title: recLocked(cam) ? HELD : unsure ? "It may have stopped by itself. Tap twice to stop it, to be certain" : s.recording ? "Recording. Tap twice to stop" : "Tap twice to start recording on this camera",
+        "aria-label": armed ? label : unsure ? `${cam.name} may be recording, tap twice to stop` : s.recording ? `Recording ${cam.name}, tap twice to stop` : `Record on ${cam.name}, tap twice`,
         onclick: (e) => { e.stopPropagation(); if (recLocked(cam)) heldToast(cam); else quickRecord(cam.id); } },
-      el("span", { class: "dot" }), s.recording && !armed ? el("span", { class: "timer" },
-        state.recStart[cam.id] ? fmtTimer(now - state.recStart[cam.id]) : "00:00") : el("span", { class: "rec-word" }, label)));
+      el("span", { class: "dot" }), s.recording && !unsure && !armed ? el("span", { class: "timer" }, recText(cam)) : el("span", { class: "rec-word" }, label)));
     }
     actions.push(el("button", { class: "chip rotate", "data-key": "rotate",
       title: `Turn the picture 90° on every screen, for viewing only${cam.rotation ? `. Now ${cam.rotation}°` : ""}`, "aria-label": `Rotate ${cam.name}`,
@@ -2118,7 +2168,6 @@ function openManager() {
 
 // ---------------------------------------------------------------- phones and tablets
 async function loadLan(change) {
-  if (!ON_THIS_COMPUTER) { $("#lanBox").classList.add("hidden"); return; }
   try {
     state.lan = await api(change ? "POST" : "GET", "/api/lan", change);
   } catch (e) {
@@ -2126,6 +2175,25 @@ async function loadLan(change) {
     else { $("#lanBox").classList.add("hidden"); return; }   // not offered here (e.g. a relay box)
   }
   renderLan();
+}
+
+async function removeDevice(d) {
+  if (!await ask(`Remove ${d.name}? It is out at once, of the PiPrompter too, until someone lets it in again.`, "Remove", true)) return;
+  try { state.lan = await api("DELETE", `/api/lan/devices/${encodeURIComponent(d.id)}`); renderLan(); toast(`${d.name} removed`, "ok"); }
+  catch (e) { toast(e.message, "error"); }
+}
+
+// A PIN of your own, typed twice. Other phones then need it; the one that changes it stays signed in.
+function pinForm() {
+  const box = (name, label) => el("label", {}, label, el("input", { name, type: "text", inputmode: "numeric", pattern: "[0-9]{4,8}",
+    minlength: 4, maxlength: 8, required: "", autocomplete: "off", title: "4 to 8 digits" }));
+  return el("form", { class: "pin-form", onsubmit: async (e) => {
+    e.preventDefault();
+    const { pin, again } = e.target.elements;
+    if (pin.value !== again.value) { toast("The two PINs aren't the same", "error"); return again.focus(); }
+    try { state.lan = await api("POST", "/api/lan", { pin: pin.value, again: again.value }); renderLan(); toast("PIN changed. Other phones and computers need the new one", "ok"); }
+    catch (err) { toast(err.message, "error"); }
+  } }, box("pin", "Your own PIN, 4 to 8 digits"), box("again", "Type it again"), el("button", { class: "btn" }, "Change PIN"));
 }
 
 function firewallNote(fw) {
@@ -2139,31 +2207,51 @@ function firewallNote(fw) {
   return el("span", { class: "warn" }, "Windows Firewall is blocking phones. Nothing was changed for you; to allow it: " + fw.fix);
 }
 
+// The suite's switch. Off, whoever is on the Wi-Fi is in, so that is asked once more
+function needSwitch(lan) {
+  const turn = async () => {
+    if (lan.needed && !await ask("Do without a PIN? Anyone on this Wi-Fi can then use Multicam and the PiPrompter, and delete what's on them.", "Turn off")) return;
+    loadLan({ needed: !lan.needed });
+  };
+  return el("div", { class: "lan-need" },
+    el("div", { class: "row" }, el("b", { style: "flex:1" }, "Ask for a PIN"), el("button", { class: "btn toggle" + (lan.needed ? " on" : ""), id: "lanNeed",
+      "aria-pressed": lan.needed ? "true" : "false", "aria-label": "Ask for a PIN", onclick: turn }, lan.needed ? "On" : "Off")),
+    el("span", { class: "hint" }, lan.needed ? "Once on each device, for the PiPrompter too." : "Anyone on this Wi-Fi can use Multicam and the PiPrompter. Turn it on where you share the Wi-Fi with others."));
+}
+
 function renderLan() {
   const box = $("#lanBox"), lan = state.lan;
   if (!lan) return;
   box.classList.remove("hidden");
   const toggle = el("button", { class: "btn toggle" + (lan.enabled ? " on" : ""),
     onclick: () => loadLan({ enabled: !lan.enabled }) }, lan.enabled ? "On" : "Off");
-  const kids = [el("div", { class: "row" }, el("h3", { style: "flex:1" }, "Phones and tablets on this Wi-Fi"), toggle)];
+  const kids = [el("div", { class: "row" }, el("h3", { style: "flex:1" }, "Phones and tablets on this Wi-Fi"), lan.own_screen === false ? null : toggle)];
   if (!lan.enabled) {
-    kids.push(el("span", { class: "hint" }, "Turn on to watch and control the cameras from a phone or tablet on the same Wi-Fi. They need a PIN shown here."));
+    kids.push(el("span", { class: "hint" }, "Turn on to watch and control the cameras from a phone or tablet on the same Wi-Fi. " + (lan.needed ? "They need a PIN shown here." : "They don't need a PIN.")));
   } else if (lan.everywhere) {
-    kids.push(el("span", { class: "hint" }, "This app was started to listen on the whole network; phones need the PIN below."),
-      el("div", { class: "pin" }, lan.pin));
+    kids.push(el("span", { class: "hint" }, "This app was started to listen on the whole network" + (lan.needed ? "; phones need the PIN below." : ".")),
+      needSwitch(lan), ...(lan.needed ? [el("div", { class: "pin" }, lan.pin), pinForm()] : []));
   } else {
     const url = lan.urls[0];
     kids.push(el("div", { class: "lan-on" },
       el("div", { style: "display:flex;flex-direction:column;gap:8px" },
         el("span", { class: "hint" }, "On the phone, open"),
         ...(lan.urls.length ? lan.urls.map((u) => el("span", { class: "url" }, u)) : [el("span", { class: "warn" }, "No network address")]),
-        el("span", { class: "hint" }, "and enter the PIN"),
+        ...(!lan.needed ? [] : [el("span", { class: "hint" }, "and enter the PIN"),
         el("div", { class: "pin" }, lan.pin),
         el("div", { class: "row" }, el("button", { class: "btn quiet",
-          onclick: async () => { if (await ask("Make a new PIN? Phones already signed in will need the new one.", "New PIN")) loadLan({ new_pin: true }); } }, "New PIN"))),
+          onclick: async () => { if (await ask("Make a new PIN? Phones and computers already let in will need it, the PiPrompter's remotes too.", "New PIN")) loadLan({ new_pin: true }); } }, "New PIN"), el("button", { class: "btn quiet", onclick: (e) => { e.target.replaceWith(pinForm()); $("#lanBox .pin-form input").focus(); } }, "Choose a PIN"))])),
       url ? el("img", { class: "qr", alt: `QR code for ${url}`, src: `/api/lan/qr.svg?url=${encodeURIComponent(url)}` }) : null),
+    needSwitch(lan),
     el("span", { class: "hint" }, "Phones get a lighter picture to save Wi-Fi. To make it a home screen app: Share > Add to Home Screen (iPhone) or ⋮ > Add to Home screen (Android)."));
   }
+  if (lan.enabled && lan.devices?.length) kids.push(el("div", { class: "lan-devices" },
+    el("span", { class: "hint" }, lan.needed ? "Let in here and to the PiPrompter. Remove takes a device out of both" : "Let in, for when a PIN is asked for. Only these and this computer can change that"),
+    ...lan.devices.map((d) => el("div", { class: "lan-device" },
+      el("span", {}, d.name, el("small", {}, d.via === "internet" ? "from the internet" : d.via === "kiosk" ? "this computer's own screen" : d.via === "pin" ? "with the PIN" : "allowed in the PiPrompter")),
+      d.via === "kiosk" ? null : el("button", { class: "btn quiet", "aria-label": `Remove ${d.name}`, onclick: () => removeDevice(d) }, "Remove")))));
+  if (lan.locked) kids.push(el("span", { class: "warn" }, `Many wrong PINs were tried. No new device can sign in with the PIN for ${Math.ceil(lan.locked / 60)} min, or until you change it.`));
+  if (lan.enabled && lan.broken) kids.push(el("span", { class: "warn" }, "The PIN or the list of devices can't be read, so no other device gets in. Choose a new PIN here to put it right."));
   if (lan.error) kids.push(el("span", { class: "warn" }, lan.error));
   kids.push(firewallNote(lan.firewall));
   box.replaceChildren(...kids.filter(Boolean));
@@ -2341,11 +2429,42 @@ async function cycleLayout() {
 // so it stays that way while you move between all cameras and one camera. Android Chrome and
 // iPad Safari (iPadOS 12+, prefixed before 16.4) can; iPhone Safari can't, so there's no button.
 const FS_KEY = "multicam.fullscreen";
+// The desktop app's own window (WebView2) goes full screen itself: the button, F11, and --fullscreen at the start
+const ownWindow = { is: ON_THIS_COMPUTER && !IN_FRAME && !!window.chrome?.webview, on: false, asked: 0 };
+async function ownWindowFull(change) {
+  const nr = ++ownWindow.asked, was = ownWindow.on;
+  if (change) ownWindow.on = change.on;      // at once: a second press before the answer means the opposite
+  try {
+    const r = await api(change ? "POST" : "GET", "/api/window/fullscreen", change);
+    if (nr !== ownWindow.asked) return;      // asked again since: that answer counts
+    ownWindow.is = r.window;
+    ownWindow.on = r.on;
+  } catch (e) {
+    if (nr === ownWindow.asked) ownWindow.on = was;
+    if (change) toast(e.message, "error");
+  }
+  renderFullscreen();
+}
 const fsElement = () => document.fullscreenElement || document.webkitFullscreenElement || null;
 const fsSupported = () => !!(document.fullscreenEnabled || document.webkitFullscreenEnabled);
 // Opened from the Home Screen there are no browser bars to hide.
 const standalone = () => matchMedia("(display-mode: standalone), (display-mode: fullscreen)").matches
   || navigator.standalone === true;
+// On a phone or tablet that is the whole screen already. On a computer or the Pi it is a window with no bars (kiosk.sh,
+// the hub, a Mac), and that can be full screen by itself: opened so, or with F11. The page has no part in that and is
+// told only by its display-mode. Asking for a size brings such a window back, as nothing else a page can do does.
+const onPhoneHome = () => standalone() && (navigator.standalone !== undefined || /Android/.test(navigator.userAgent));
+const LOCKED = new URLSearchParams(location.search).has("kiosk");      // kiosk.sh with no way out
+const windowIsFull = () => !IN_FRAME && !LOCKED && !fsElement() && !ownWindow.is && !onPhoneHome() && matchMedia("(display-mode: fullscreen)").matches;
+const WIN_KEY = "multicam.windowSize";
+function keepWindowSize() {
+  if (!IN_FRAME && !fsElement() && matchMedia("(display-mode: standalone)").matches) localStorage.setItem(WIN_KEY, `${outerWidth}x${outerHeight}`);
+}
+const keptWindowSize = () => (localStorage.getItem(WIN_KEY) || "").split("x").map(Number);
+function leaveWindowFull() {
+  const [w, h] = keptWindowSize();
+  resizeTo(w >= 400 ? w : Math.round(screen.availWidth * 0.8), h >= 300 ? h : Math.round(screen.availHeight * 0.8));
+}
 
 async function enterFullscreen() {
   const root = document.documentElement;
@@ -2380,17 +2499,19 @@ async function pressRecord() {
 }
 
 function toggleFullscreen() {
+  if (ownWindow.is) { ownWindowFull({ on: !ownWindow.on }); return; }
   if (hostFs.known && !fsElement()) { window.parent.postMessage({ type: "multicam-fullscreen", on: !hostFs.on }, "*"); return; }
+  if (windowIsFull()) { leaveWindowFull(); return; }
   if (fsElement()) { localStorage.setItem(FS_KEY, "0"); exitFullscreen(); }
   else { localStorage.setItem(FS_KEY, "1"); enterFullscreen(); }
 }
 
 function renderFullscreen() {
-  const on = !!fsElement() || hostFs.on;
+  const on = !!fsElement() || hostFs.on || ownWindow.on || windowIsFull();
   document.documentElement.classList.toggle("is-fullscreen", on);
   for (const b of document.querySelectorAll(".full-btn")) {
-    b.classList.toggle("hidden", !(hostFs.known || fsSupported()) || (standalone() && !on));
-    const label = on ? "Exit full screen" : "Full screen";
+    b.classList.toggle("hidden", LOCKED || (!ownWindow.is && !hostFs.known && (!fsSupported() || (onPhoneHome() && !on))));
+    const label = (on ? "Exit full screen" : "Full screen") + (ownWindow.is ? " (F11)" : "");
     b.setAttribute("aria-label", label);
     b.title = label;
     b.querySelector("use").setAttribute("href", on ? "#i-full-exit" : "#i-full");
@@ -2408,8 +2529,19 @@ function initFullscreen() {
   };
   document.addEventListener("fullscreenchange", changed);
   document.addEventListener("webkitfullscreenchange", changed);
-  matchMedia("(display-mode: standalone)").addEventListener?.("change", renderFullscreen);
+  for (const mode of ["standalone", "fullscreen"]) matchMedia(`(display-mode: ${mode})`).addEventListener?.("change", renderFullscreen);
+  addEventListener("resize", () => setTimeout(keepWindowSize, 500));
+  // A browser keeps a window's size only when it is closed by hand, not when it is opened afresh (window.py)
+  const [w, h] = keptWindowSize();
+  if (!IN_FRAME && !onPhoneHome() && !ownWindow.is && matchMedia("(display-mode: standalone)").matches && w >= 400 && h >= 300
+    && Math.abs(w - outerWidth) + Math.abs(h - outerHeight) > 40) resizeTo(w, h);
   renderFullscreen();
+  if (ownWindow.is) {
+    let wait;
+    ownWindowFull();
+    addEventListener("resize", () => { clearTimeout(wait); wait = setTimeout(ownWindowFull, 150); });   // changed from outside
+    return;
+  }
   // A page can only go full screen from a tap. After a reload (an update, the PC restarting),
   // the first tap anywhere puts it back if it was full screen before.
   if (fsSupported() && !standalone() && localStorage.getItem(FS_KEY) === "1") {
@@ -2439,7 +2571,7 @@ async function init() {
   } catch (e) { toast("Could not load camera types", "error"); }
 
   $("#recAllBtn").onclick = async () => {
-    if (IN_FRAME) return pressRecord();
+    if (PROMPTER_FILMS) return pressRecord();
     const anyRec = state.cameras.some((c) => c.state.recording && c.state.connected);
     try {
       const r = await api("POST", "/api/record_all", { on: !anyRec });
@@ -2462,7 +2594,7 @@ async function init() {
   $("#focus").onclick = (e) => { if (e.target.id === "focus") closeFocus(); };
   $("#prevCam").onclick = () => stepFocus(-1);
   $("#nextCam").onclick = () => stepFocus(1);
-  $("#focusRecBtn").onclick = () => { const c = focusCam(); if (c) toggleRecord(c); };
+  $("#focusRecBtn").onclick = () => { const c = focusCam(); if (c) unsureRec(c) && !c.state.connected ? settleCamera(c) : toggleRecord(c); };
   $("#focusImg").onclick = (e) => { if (state.focusId) focusAt(state.focusId, e.currentTarget, e.clientX, e.clientY); };
   $("#focusReset").onclick = () => { if (state.focusId) applySetting(state.focusId, "focus_reset", "1"); };
   $("#toolsBtn").onclick = () => openTools();
@@ -2493,6 +2625,7 @@ async function init() {
   initFullscreen();
   initClean();
   initFocusBar();
+  initAim();
   // swipe left/right in focus view to change camera
   let x0 = null;
   $("#focusMeta").onclick = () => toast($("#focusMeta").title.replaceAll("\n", ". "));
@@ -2506,6 +2639,7 @@ async function init() {
     x0 = null;
   });
   document.addEventListener("keydown", (e) => {
+    if (e.key === "F11" && ownWindow.is) { e.preventDefault(); if (!e.repeat) toggleFullscreen(); return; }
     if (e.key === "Escape") {   // close whatever is on top
       if (answer) { answer(false); return; }
       if (moreOpen()) { closeMore(); return; }
@@ -2513,7 +2647,10 @@ async function init() {
       if (focusBar.on && !document.querySelector(".sheet-backdrop:not(.hidden), #focus:not(.hidden)")) { e.preventDefault(); closeFocusBar(true); return; }
       const open = [["#guideSheet", closeGuides], ["#copySheet", closeCopy], ["#logSheet", closeLog], ["#toolSheet", closeTools],
         ["#manager", closeManager], ["#picker", closePicker]].find(([id]) => !$(id).classList.contains("hidden"));
-      if (open) open[1](); else if (state.focusId) closeFocus(); else if (clean.cam) hideControls(); else closeNewestToast();
+      if (open) open[1](); else if (state.focusId) closeFocus(); else if (clean.cam) hideControls();
+      else if (ownWindow.on && e.isTrusted) ownWindowFull({ on: false });   // the key itself, not a controller's B
+      else if (windowIsFull() && e.isTrusted) leaveWindowFull();
+      else closeNewestToast();
       return;
     }
     if (/^(INPUT|SELECT)$/.test(e.target.tagName)) return;
@@ -2536,6 +2673,7 @@ async function init() {
   resized.observe($("#grid"));   // the live bar and captions change its size, not the window's
   $("#legend").append(...FALSE_BANDS.filter(([, , name]) => name).map(([, c, name]) => el("span", {},
     el("i", { style: `background:rgb(${c.map((v) => Math.round(v * 255)).join(",")})` }), name)));
+  initShowMe();
   connectWs();
 }
 

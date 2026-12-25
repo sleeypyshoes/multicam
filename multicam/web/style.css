@@ -87,11 +87,13 @@ button, input, select { font: inherit; color: inherit; }
 #moreBtn { display: none; }
 /* Never two lines: fitTopbar() takes these steps, one after another, until everything fits. The widths
    are the same idle and recording, so nothing moves when a recording starts. */
+.fit-0 #showMeBtn .word { display: none; }
+.fit-0 #showMeBtn { width: var(--bar-btn); padding: 0; }
 .fit-1 .brand-word, .fit-1 .app-version { display: none; }
 .fit-2 .word { display: none; }
 .fit-2 .top-actions .btn:not(.rec-all) { width: var(--bar-btn); padding: 0; }
 .fit-3 #moreBtn { display: inline-flex; }
-.fit-3 #fullBtn, .fit-3 #layoutBtn, .fit-3 #toolsBtn, .fit-3 #camerasBtn { display: none; }
+.fit-3 #fullBtn, .fit-3 #layoutBtn, .fit-3 #toolsBtn, .fit-3 #showMeBtn, .fit-3 #camerasBtn { display: none; }
 .fit-4 .rec-all { width: 8em; }
 .fit-4 .rec-time { display: none; }
 .more-menu { position: absolute; top: var(--top); right: 8px; z-index: 14; min-width: 220px; display: flex; flex-direction: column;
@@ -157,6 +159,9 @@ canvas { display: block; }
 .status.err { background: var(--rec); }
 .badge.rec { background: var(--rec); }
 .badge.rec .dot { background: #fff; width: 10px; height: 10px; }
+.badge.rec.unsure, .chip.rec-btn.unsure, .chip.rec-btn.unsure:hover { background: var(--warn); color: var(--on-warn); }   /* it may be recording: nobody can tell */
+.badge.rec.unsure .dot, .chip.rec-btn.unsure .dot { background: currentColor; }
+.off-tile .unsure { color: var(--warn); font-weight: 600; }
 .badge.batt.low { background: var(--warn); color: var(--on-warn); }
 .badge.card .icon { width: 1em; height: 1em; }
 .badge.card.low { background: var(--warn); color: var(--on-warn); }
@@ -220,7 +225,7 @@ canvas { display: block; }
   .bottom .q:not(.chip) { padding: 3px 4px; }
   .bottom small { margin-right: 3px; }
   .chip { padding: 0 8px; gap: 4px; }
-  .chip.rec-btn:not(.armed):not(.on) .rec-word { display: none; }
+  .chip.rec-btn:not(.armed):not(.on):not(.unsure) .rec-word { display: none; }
 }
 @container (max-width: 340px) { .bottom .q.exposure_comp { display: none; } }
 @container (max-width: 300px) { .readouts { flex-wrap: wrap; justify-content: flex-start; } .quick-actions { flex: 1 0 100%; gap: 3px; }
@@ -239,6 +244,7 @@ canvas { display: block; }
   border-radius: var(--radius); padding: 2px 4px 2px 14px; color: var(--muted); font-size: 16px; }
 .off-tile b { color: var(--text); opacity: .7; font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .off-tile .icon { width: 18px; height: 18px; }
+.off-tile .btn + .btn { margin-left: 0; }
 .off-tile .btn { margin-left: auto; min-height: 44px; }
 /* Turn off, on every picture: its right bottom corner, above the controls that come up there */
 .tile .turn-off { position: absolute; right: 8px; bottom: 8px; z-index: 1; width: 44px; min-height: 44px; padding: 0; gap: 8px; border-radius: 12px;
@@ -354,6 +360,20 @@ canvas { display: block; }
 @media (max-width: 420px) { .focus-bar { gap: 6px; padding: 4px; } .fb-modes button { min-width: 3em; padding: 0 6px; } .fb-end { gap: 4px; } }
 .punched .pic, .punched .card-pic { overflow: hidden; }
 .punched canvas { transform: scale(2); }
+/* The controller's focus point (focuspoint.js): the cross, and its help where the camera's strip was */
+/* Its button takes the room of the focus area's name, so the strip doesn't need a second row for it */
+@container (max-width: 1100px) { .quick-actions:has(.aim) .chip.focus_mode { min-width: 4.4em; } .quick-actions:has(.aim) .chip.focus_mode:not(.mf) .area { display: none; } }
+.aim-cross { position: absolute; left: 0; top: 0; z-index: 7; width: 72px; height: 72px; pointer-events: none; will-change: transform; }
+.glass .aim-cross { width: clamp(72px, 5vw, 110px); height: clamp(72px, 5vw, 110px); }
+.aim-cross svg { display: block; width: 100%; height: 100%; fill: none; stroke: var(--focus-ring); stroke-width: 3; stroke-linecap: round; }
+.aim-cross .edge { stroke: color-mix(in srgb, var(--gg-picture) 65%, transparent); stroke-width: 7; }
+.aim-hint { position: absolute; z-index: 6; box-sizing: border-box; display: flex; align-items: center; justify-content: center; gap: 1.4em; padding: 0 8px;
+  background: color-mix(in srgb, var(--gg-picture) 78%, transparent); color: var(--gg-text); font-size: 17px; font-weight: 600; white-space: nowrap; pointer-events: none; }
+.glass .aim-hint { font-size: clamp(17px, 1.3vw, 26px); }
+.aim-hint b { color: var(--focus-ring); }
+.aim-cross.hidden, .aim-hint.hidden { display: none; }
+.aiming > .bottom, .aiming > .bottom *, .tile.aiming .turn-off, .aiming .focus-reset { visibility: hidden !important; }
+
 .chip.focus_mode.mf { background: var(--warn); color: var(--on-warn); }
 .chip.focus_mode.mf .area { color: inherit; font-variant-numeric: tabular-nums; }
 .chip.af.back { box-shadow: inset 0 0 0 2px var(--warn); color: var(--warn); }
@@ -522,6 +542,14 @@ canvas.can-focus { cursor: crosshair; }
 .lan-box .pin { font-size: 40px; font-weight: 700; letter-spacing: .18em; font-variant-numeric: tabular-nums; }
 .lan-box .url { font-size: 18px; font-weight: 600; word-break: break-all; user-select: all; }
 .lan-box img.qr { width: 150px; height: 150px; border-radius: 8px; background: #fff; display: block; }
+.lan-need { display: flex; flex-direction: column; gap: 4px; }
+.lan-need .row { align-items: center; }
+.lan-devices { display: flex; flex-direction: column; gap: 6px; }
+.lan-device { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.lan-device span { min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
+.lan-device small { display: block; color: var(--muted); font-weight: 400; }
+.pin-form { display: flex; flex-direction: column; gap: 10px; width: 100%; }
+.pin-form label { display: flex; flex-direction: column; gap: 4px; }
 .lan-box .warn { color: var(--warn); font-weight: 600; }
 .lan-box .row { display: flex; gap: 8px; flex-wrap: wrap; }
 .cam-list { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
@@ -535,7 +563,7 @@ canvas.can-focus { cursor: crosshair; }
 .cam-form { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 .cam-form h3 { margin: 0; font-size: 18px; }
 .cam-form label { display: flex; flex-direction: column; gap: 6px; color: var(--muted); font-size: 15px; font-weight: 600; }
-.cam-form input, .cam-form select { min-height: 50px; width: 100%; font-size: 17px; padding: 0 14px; border-radius: var(--radius);
+.pin-form input, .cam-form input, .cam-form select { min-height: 50px; width: 100%; font-size: 17px; padding: 0 14px; border-radius: var(--radius);
   border: 1px solid var(--line); background: var(--bg); color: var(--text); font-weight: 400; }
 #driverFields { display: flex; flex-direction: column; gap: 14px; }
 .form-actions { display: flex; gap: 8px; justify-content: flex-end; }
@@ -812,6 +840,7 @@ html:-webkit-full-screen { background: var(--bg); }
 .about { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; padding: 18px 4px 4px; color: var(--muted); }
 .about .gg-lockup { font-size: 30px; }
 .about small { font-size: 14px; }
+.about a { color: inherit; }
 
 /* ---------- theme ---------- */
 .theme-box { display: flex; flex-direction: column; gap: 10px; margin-top: 14px; padding: 14px 16px; border-radius: var(--radius); background: var(--raised); }
@@ -885,7 +914,7 @@ html:not(.clean) .badge.held { display: none; }   /* the strip shows it */
 /* One row over the values: the wheel gets the room (its ruler has the distances, the three dots are along the top edge) */
 .phone .focus-bar:not(.two) :is(#fbValue, #fbZoom, #fbMore) { display: none; }
 .phone .bottom .chip { padding: 0 6px; min-width: 44px; }
-.phone .bottom .chip:not(.mf, .on, .armed) { background: transparent; }
+.phone .bottom .chip:not(.mf, .on, .armed, .unsure) { background: transparent; }
 .phone .bottom .chip.focus_mode { width: 3.6em; }   /* AF-C, AF-S or MF: the buttons beside it stay put */
 .phone .bottom .chip.hold.on { background: var(--accent); }
 .phone .bottom .chip.rec-btn.on { background: var(--rec); }
@@ -964,6 +993,7 @@ html:not(.clean) .badge.held { display: none; }   /* the strip shows it */
 /* ---------- a question (ask() in app.js) ---------- */
 #ask, #ask .sheet { transition: none; }   /* at once, or Cancel can't take the focus */
 #ask { z-index: 40; }
+#ask:not(.hidden) ~ .toasts { top: 12px; bottom: auto; }   /* never over the question */
 .ask-text { margin: 0; padding: 22px 22px 8px; font-size: 20px; line-height: 1.4; }
 .ask-buttons { display: flex; gap: 10px; padding: 14px 22px 22px; }
 .ask-buttons .btn { flex: 1; justify-content: center; }

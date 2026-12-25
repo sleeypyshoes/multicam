@@ -13,8 +13,11 @@ in milliseconds since 1970 (UTC). Both are from multicam's clock, not the phone'
 `GET /api/ping` answers:
 
 ```json
-{"app": "multicam-viewer", "version": "0.15.0", "api": 5, "pid": 1062}
+{"app": "multicam-viewer", "version": "0.21.0", "api": 7, "pid": 1062, "grants": true,
+ "id": "multicam", "kind": "app", "suite": 1, "machine": "pi", "busy": [], "unsure": [], "ts": 1798137889687}
 ```
+
+From 0.16.0 it answers without the PIN, then without `pid`. The second line is new there too: see [suite.md](suite.md).
 
 `version` is the app's. `api` is the version of what this document describes, and is the same number
 as `version` in the page's `ready` message (see "Captions from the prompter"). It goes up whenever
@@ -24,7 +27,9 @@ the `source` of `/api/record_all`. `api` 2 added a camera's picture during a tak
 `api` 3 added the record button inside the frame, `fps` on the live pictures, and turned the pictures
 during a take off until someone turns them on. `api` 4 added cameras that are turned off, cameras on hold,
 turned pictures, `?view=` for the sizes and passing messages up to the prompter. `api` 5 added the clean view
-and `guides`.
+and `guides`. `api` 6 (0.16.0) added `GET /api/suite` and the ping's new fields (`busy` from 0.16.1), `format` and `version` in a take, and
+refusing commands and sockets from another website ([suite.md](suite.md), "Other websites are refused"). `api` 7 (0.17.0) added cameras
+that may still be recording (below) and the ping's `unsure`.
 
 ## Starting and stopping every camera
 
@@ -33,6 +38,62 @@ stops them if any is recording and starts them if not. `source` is optional (up 
 `all` when left out) and says who asked. It comes back as `source` in the `recording` event and in
 the take, for the start and the stop separately. Don't send `camera`, which multicam uses for one
 camera's own REC button. Answers `{"ok": true, "errors": {"a1b2c3d4": null}}`, an entry a connected camera.
+From 0.17.0 a stop also has an entry, with an error, for a camera that dropped out while recording. It is told to stop as soon as it is back, if
+that is within 30 minutes and nobody has started a new recording. That late stop is a `camera_alert`, not a `recording` event.
+
+## Cameras that may still be recording (0.17.0)
+
+A camera that drops out goes on recording, and an A7 III stops by itself at about 29 minutes. Each camera's `state` says what is known:
+
+- `recording`: it is recording, as far as multicam knows. Stays true for 10 minutes after the camera could last be asked, then goes false.
+- `recording_unsure`: null, `"lost"` (it dropped out while recording) or `"limit"` (it can't say, and its time limit has passed). It stays when
+  `recording` goes false. Show such a camera as "may be recording", never as stopped.
+- `recording_for`: seconds since it started, or null if the start wasn't seen.
+- `recording_limit`: the seconds after which this camera stops by itself (1740 on the A7 III), or null.
+- `recording_known`: whether the camera itself says that it is recording. False: this is what it was last told.
+- `stop_due`: true while a stop waits for it to come back.
+
+`POST /api/cameras/<id>/stopped` is a person saying that an unsure camera has stopped. One that can be reached is told to stop too, to be certain.
+400 when nothing is unsure. Turning a camera off doesn't clear it.
+
+What a person should hear about at once comes on `/ws`:
+
+```json
+{"type": "camera_alert", "camera_id": "a1b2c3d4", "camera_name": "Wide", "kind": "stopped", "level": "error",
+ "text": "Wide has stopped recording. Nobody stopped it here", "at": "2026-12-24T23:14:15.120+00:00", "ts": 1798154055120}
+```
+
+| `kind` | When |
+|---|---|
+| `stopped` | it stopped without being told to: its limit, a full card, or its own button |
+| `lost`, `stopped_away` | it dropped out while recording (told after 10 seconds); it is back and not recording |
+| `soon`, `limit` | 2 minutes before its limit; past it, on a camera that can't say |
+| `stop_due`, `late_stop`, `late_stop_failed` | a stop couldn't reach it; it is back and has been told; that failed |
+
+## A still picture of a camera (0.15.3)
+
+`GET /snapshot/<id>.jpg` is the camera's latest picture, or 404 when there is none yet. Its headers say how fresh it is:
+
+- `X-Frame-Age-Ms`: how long ago that picture reached multicam, in milliseconds. The camera's own delay isn't in it, nor
+  a relay box's.
+- `X-Frame-Live`: `1` while the camera is connected and pictures keep coming; `0` when this is the frozen last one (the
+  camera has dropped off, or nothing new for 2.5 s: when the screens say "NOT LIVE").
+
+Older versions send neither. A page from another address can read the two headers only if it may read the answer at all;
+multicam doesn't allow that itself, so fetch it through your own server.
+
+## The cameras' own clocks
+
+Not in `/api/state`: multicam doesn't read them. What looked possible on 22 December 2026, none of it tried on a camera:
+
+- **A7 IV:** Sony's SDK can ask for date, time and area (`RequestTimeZoneSetting`, then `GetTimeZoneSetting`), and this
+  camera lists `AreaTimeZoneSettingVersion` 100. It needs a change to `bridge/crsdk_bridge.cpp`. How exact the
+  answer is isn't known.
+- **A7 III over USB:** no. libgphoto2 marks Sony's date setting (0xD223) "write only", and `a7iii-gphoto2-config.txt`, read
+  from the camera, has no date in it.
+- **DJI:** no command for reading it is known to us, and the code we use has none.
+
+A clip's own start time against the `recording` event's time shows how far a camera's clock is off, for every camera.
 
 ## Cameras turned off, cameras on hold
 
@@ -57,7 +118,7 @@ A change to a camera on hold is refused with status 423 and
 `{"ok": false, "held": true, "error": "Camera is on hold. Release it first (the padlock)"}`.
 
 Turning off the live camera makes the first one left live: a `switch` like any other, with `source: "camera_off"`.
-Turning one off here doesn't stop it if it is recording.
+Turning one off here doesn't stop it if it is recording: it is then unsure, but nothing waits for it.
 
 ## Turned pictures
 
@@ -144,7 +205,7 @@ send `{type: "multicam-pad", action: "mark"}` to press multicam's Mark button.
 ## Takes, for the edit
 
 - `GET /api/takes`: every take, newest first, as in the `take` message.
-- `GET /api/takes/<id>.json`: one take: `{id, started, ended, cameras: [{id, name}], events: [...]}`.
+- `GET /api/takes/<id>.json`: one take: `{format, version, id, started, ended, cameras: [{id, name}], events: [...]}`.
   Each event has `kind` (`mark` or `switch`), `at` and `ts`, and the fields of its message.
 - `GET /api/takes/<id>.csv`: the same, a row an event, with `seconds_in` (seconds since the take
   started) for lining up with the clips: `kind,at,seconds_in,camera_id,camera_name,source,countdown`.
@@ -175,7 +236,7 @@ a sound recording: `ts` = when the sound started + the position in it.
 Pictures are written about once a second, so they can be read while the take is still going. They are
 deleted after `keep_days`, and sooner, oldest first, if the disk has less than `min_free_gb` free. If
 that isn't enough no more are saved (`paused`). They are in `take-pictures` next to multicam's config.
-The setting is Review copies, in Tools and in Live > Switch log. A page from another address can show the pictures in an `<img>`,
+The setting is Review copies, in Tools and in Live > Cut log. A page from another address can show the pictures in an `<img>`,
 but its scripts can't read the JSON (the browser stops that), so read the lists from a server.
 
 ## Live switching
@@ -247,7 +308,7 @@ does today.
 In the take's log the first `switch` entry has `source: "start"`: the camera that was live as the
 take started (or `"on"` when switching was turned on during a take).
 
-The switch log (Live > Switch log) lists every take with its cuts and marks, and downloads each
+The cut log (Live > Cut log) lists every take with its cuts and marks, and downloads each
 as CSV or JSON.
 
 ## Captions from the prompter
@@ -272,7 +333,7 @@ can stop drawing its own captions:
 
 ```json
 {"type": "multicam-pad", "ready": true, "version": 5, "captions": true, "switcher": true,
- "recordButton": true, "toasts": true, "theme": true, "clean": true, "recordInClean": true}
+ "recordButton": true, "toasts": true, "theme": true, "clean": true, "focusPoint": true, "recordInClean": true}
 ```
 
 ## How big things are: `?view=`
@@ -287,6 +348,81 @@ The page that holds multicam in a frame says what kind of screen it is on, in th
 | `/` on its own | as `remote` |
 
 Only the sizes differ. The record button, captions, marks and controller work the same in both. The PIN page keeps `view`.
+
+## Signing in from the prompter
+
+*From 0.15.3; `GET /api/ping` then has `"grants": true`.* A device that the prompter has let in can be let into multicam
+without the PIN. The PIN page stays as it is, for everything else.
+
+From 0.19.0 this is only needed for the Pi's own screen and by a PiPrompter before 0.17.0. With both new, they share one list of
+devices, so whoever is in one is in the other: [suite.md](suite.md), "One sign-in for all the apps".
+
+1. The prompter's **server** reads multicam's host key: the file `host.key` beside multicam's config file (on the Pi
+   `~/.config/multicam/host.key`), 64 characters, readable only by the user that runs multicam. It is made when
+   multicam first starts. Never send the key to a page.
+2. Once a person has let the device control the cameras, that server asks for a code:
+
+   ```
+   POST http://127.0.0.1:8080/api/auth/grant
+   X-Multicam-Host-Key: <the key>
+   {"device_id": "phone-7f3a", "device_name": "Pixel 9", "via": "wifi"}
+
+   200 {"ok": true, "code": "…", "expires_in": 60}
+   ```
+
+   `device_id` is the prompter's own steady name for the device: up to 64 letters, digits and `_.:-`. `via` is `wifi`,
+   `internet` or `kiosk` (below). For `internet`, also send `"internet_auth": true`, and only if the device signed in on the prompter's
+   internet entrance: multicam takes the prompter's word for this.
+3. The prompter's page hands the code to the frame, in one of two ways:
+   - **A message (better):** the PIN page in the frame posts `{type: "multicam-needs-grant"}`. Answer with
+     `{type: "multicam-grant", code}`, addressed to the frame's origin. If the code didn't work, the frame posts
+     `{type: "multicam-grant-refused"}` and the PIN can still be typed. The page around it must have the same host name
+     as the frame (another port is fine), or the message is ignored.
+   - **The address:** `/?grant=<code>&view=remote`. Multicam swaps the code and sends the browser on to the address
+     without it. It is hidden in multicam's own log; keep it out of the prompter's.
+
+The browser then has a cookie of its own for a year. A code works once and for 60 seconds.
+
+| Answer | Why |
+|---|---|
+| 403 | Wrong key; not asked from this computer; a forwarding header present (below); internet without `internet_auth: true` |
+| 403 with `"removed": true` | A person removed this device in multicam. Ask a person again, then send `"approved_again": true` |
+| 400 | `device_id`, `device_name` or `via` missing or wrong |
+| 404 | No host key (a demo, a relay box, a folder that can't be written), or an older multicam |
+| 409 | Phone access is turned off in multicam |
+| 429 | More than 30 in a minute |
+
+These devices are listed under *Cameras › Phones and tablets on this Wi-Fi* as "allowed in the PiPrompter", each with **Remove**, which
+cuts it off at once. Changing the PIN signs them all out too, except the one that changed it, but doesn't count as removing them: the prompter may ask for a
+new code. A device that came in from the internet can use the cameras but is never shown the PIN, and can't change it.
+
+### Passing requests on
+
+Multicam lets the computer it runs on in without a PIN: its own screen, and the prompter's server asking for itself. A
+program there that passes on **someone else's** requests (a proxy, an internet entrance) must say so with any of `Forwarded`,
+`X-Forwarded-For`, `X-Forwarded-Host` or `X-Real-IP`, on `/ws` and the pictures too. Multicam then treats the request as
+coming from another device: it needs the cookie, whatever the header says. Without such a header multicam can't tell, and lets
+it in, unless `trust_localhost` is off.
+
+### `trust_localhost`
+
+A line in multicam's config file, `"trust_localhost": false`. It is `true` when missing, and then nothing here applies. To
+change it, stop multicam, edit the file and start it again: a running multicam writes the file itself. When it is `false`,
+being on the same computer is no longer enough:
+
+- **The prompter's server** sends `X-Multicam-Host-Key` with every request: the API, `/ws`, `/frames`, `/stream` and
+  `/snapshot`. The key counts only from this computer, and never together with a forwarding header. **Never pass the key on
+  in a request made for a browser.** `GET /api/ping` is still answered without it.
+- **The Pi's own screen** gets in with a grant with `"via": "kiosk"`, handed to the frame like any other. That code and its
+  cookie work only from this computer. The kiosk also works while phone access is off, counts as the own screen (it sees the
+  PIN and the switch), has no **Remove**, and stays signed in when the PIN is changed. The page and the frame must use the
+  same host name: `127.0.0.1` and `localhost` are not the same.
+- Any other browser on this computer needs the PIN or a grant.
+- `python -m multicam pin` reads the key file, so it keeps working for the user that runs multicam. A script that asks
+  `http://127.0.0.1:8080/api/lan` without the key gets 401.
+
+Turn it off only once the prompter sends the key and grants the kiosk. A screen that shows multicam by itself
+(`scripts/kiosk.sh`, the Windows app) has nobody to grant it, so leave it on there. To go back, set it to `true`.
 
 ## Messages in the corner
 
@@ -410,6 +546,26 @@ prompter makes its own page full screen:
 that many pictures a second of each camera, for small views on a slow machine. On an open `/frames`
 the text message `fps=10` changes it, and `fps=0` takes the limit off.
 
+## The focus point (0.15.2)
+
+A button with a cross hair in each camera's strip, and "Focus point" under Focus in its settings, put a cross on that
+camera's picture. The right stick moves it, the d-pad nudges it, A focuses there (as a tap does) and B leaves. The button
+is there on the prompter's own screen (`view=glass`), and elsewhere once a controller has been used. `ready` says
+`focusPoint: true`. Nothing starts it but that button.
+
+1. A page that can lend its right stick says so, at any time after `ready`: `{"type": "multicam-host", "padStick": true}`.
+   Without it the cross moves with the d-pad only, and its line of help says "D-pad".
+2. Cross up: `{"type": "multicam-pad-capture", "stick": "right", "on": true}` to the parent. From then on send the stick as
+   `{"type": "multicam-pad", "action": "stick", "x": 0.4, "y": -0.2}` and not as `scroll`. x is right, y is down, -1 to 1,
+   0 at the edge of your dead zone. The last one counts until the next, so end with `0, 0`. Multicam sets the speed.
+3. Cross gone, for whatever reason (B, RT, a tap, `leave`, the camera turned off, put on hold or gone to manual focus, the page
+   hidden): the same message with `"on": false`. B only takes the cross away; no `{"back": true}` follows from that press.
+   After a reload the cross is gone: count the loan as ended when `ready` arrives.
+4. The parent can end it: `{"type": "multicam-pad-capture", "stick": "right", "on": false}` to multicam, which takes the cross
+   away and answers as in 3.
+
+The place sent to the camera is always in its own frame, whichever way the picture is turned.
+
 ## Controller buttons
 
 The PiPrompter keeps View, Menu, X while recording, and both stick presses for itself. Multicam
@@ -420,7 +576,7 @@ uses:
 | A | press the highlighted button. On a camera's picture: focus in the middle, and again to let go (⋯ in the strip under it opens its settings) |
 | B | close the top layer (as Escape). With nothing open: close the newest message. In a camera's quick settings: back to its picture |
 | D-pad, left stick | move the highlight |
-| Right stick up/down | scroll |
+| Right stick | scroll. While the focus point is up: move its cross (see "The focus point") |
 | LB, RB | a camera's settings (⋯): the tab before or after. Otherwise: the camera before or after in the live switcher (A cuts to it), turning live switching on first if it is off |
 | RT | straight to Record all / Stop all, closing anything open over the page (then A). In the prompter's frame, see "The record button in the frame" |
 | X | mark, only while recording and only when multicam is the whole page |

@@ -394,7 +394,7 @@ class SonyCrSdkCamera(Camera):
             if not same_storage(card, self.state.storage):
                 self.state.storage = card
         if "recording" in props:
-            self.state.recording = int(props["recording"].get("value", 0)) == 1
+            self.rolling.said(int(props["recording"].get("value", 0)) == 1)
         if "width" in props:
             self.state.width = props["width"].get("value")
             self.state.height = props.get("height", {}).get("value")
@@ -675,5 +675,5 @@ class SonyCrSdkCamera(Camera):
             except asyncio.TimeoutError:
                 raise CameraError("The camera didn't start recording. Check its card and its mode" if recording
                                   else "The camera didn't stop recording. Stop it on the camera") from None
-        self.state.recording = recording
+        self.rolling.told(recording)
         self.notify()

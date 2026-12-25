@@ -1,9 +1,14 @@
+import os
 import sys
+import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import pytest
+
+# Nothing a test starts writes in the real shared folder: the PIN and the devices of this computer are there
+os.environ["GORILLAGEAR_STUDIO_DIR"] = tempfile.mkdtemp(prefix="studio-")
 
 
 @pytest.fixture(autouse=True)

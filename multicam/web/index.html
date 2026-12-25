@@ -14,6 +14,8 @@
 <link rel="icon" href="/static/icon-192.png">
 <link rel="stylesheet" href="/static/gg-theme.css">
 <link rel="stylesheet" href="/static/style.css">
+<link rel="stylesheet" href="/static/show-me.css">
+<script src="/static/practice.js"></script>
 <script src="/static/theme.js"></script>
 </head>
 <body>
@@ -32,11 +34,13 @@
   <symbol id="i-flag" viewBox="0 0 24 24"><path d="M5 21V4M5 4h11l-2 4 2 4H5"/></symbol>
   <symbol id="i-live" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M6.3 6.3a8 8 0 0 0 0 11.4M17.7 6.3a8 8 0 0 1 0 11.4"/></symbol>
   <symbol id="i-rotate" viewBox="0 0 24 24"><path d="M19 12a7 7 0 1 1-2.3-5.2M19.5 3.5v4.5H15"/></symbol>
+  <symbol id="i-aim" viewBox="0 0 24 24"><path d="M12 3v6M12 15v6M3 12h6M15 12h6"/><circle cx="12" cy="12" r="6.5"/></symbol>
   <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></symbol>
   <symbol id="i-unlock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V7a4 4 0 0 1 7.6-1.7"/></symbol>
   <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/></symbol>
   <symbol id="i-eye-off" viewBox="0 0 24 24"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/><path d="M4 20L20 4"/></symbol>
   <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 4v8M7.5 7a7 7 0 1 0 9 0"/></symbol>
+  <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.4 9.3a2.7 2.7 0 1 1 3.9 2.5c-.9.4-1.3 1-1.3 1.9M12 16.9h.01"/></symbol>
   <symbol id="i-more" viewBox="0 0 24 24"><path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="4"/></symbol>
   <symbol id="i-full-exit" viewBox="0 0 24 24"><path d="M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5"/></symbol>
 </svg>
@@ -53,6 +57,7 @@
       <button class="btn quiet" id="layoutBtn" title="Change layout"><svg class="icon"><use href="#i-grid"/></svg><span class="word" id="layoutLabel">Auto</span></button>
       <button class="btn quiet live-btn" id="liveBtn" title="Live switching: pick the live camera as you record" aria-pressed="false"><svg class="icon"><use href="#i-live"/></svg><span class="word">Live</span></button>
       <button class="btn quiet" id="toolsBtn" title="Monitoring tools"><svg class="icon"><use href="#i-tools"/></svg><span class="word">Tools</span></button>
+      <button class="btn quiet" id="showMeBtn" title="Show me how: practise on pretend cameras" aria-label="Show me how"><svg class="icon"><use href="#i-help"/></svg><span class="word">Show me how</span></button>
       <button class="btn quiet" id="camerasBtn" title="Manage cameras"><svg class="icon"><use href="#i-camera"/></svg><span class="word">Cameras</span></button>
       <button class="btn quiet square" id="moreBtn" aria-label="More" title="More" aria-haspopup="menu" aria-expanded="false"><svg class="icon"><use href="#i-more"/></svg></button>
       <button class="btn mark-btn off" id="markBtn" title="Mark: that went wrong" disabled><svg class="icon"><use href="#i-flag"/></svg><span class="word">Mark</span></button>
@@ -155,10 +160,10 @@
     </div>
   </div>
 
-  <!-- The switch log: each recording's cuts and marks, to download for the edit -->
+  <!-- The cut log: each recording's cuts and marks, to download for the edit -->
   <div id="logSheet" class="sheet-backdrop hidden">
     <div class="sheet">
-      <div class="sheet-head"><span>Switch log</span><button class="btn quiet" id="logClose">Done</button></div>
+      <div class="sheet-head"><span>Cut log</span><button class="btn quiet" id="logClose">Done</button></div>
       <div class="sheet-body"><div class="tool-rows" id="picRows"></div><div class="tool-rows" id="logRows"></div></div>
     </div>
   </div>
@@ -179,6 +184,9 @@
     </div>
   </div>
 
+  <!-- Show me how: the offer the first time, and the end of the practice (show-me.js) -->
+  <div id="showMe" class="sheet-backdrop show-me hidden" role="dialog" aria-label="Show me how"></div>
+
   <!-- Camera manager -->
   <div id="manager" class="sheet-backdrop hidden">
     <div class="sheet wide">
@@ -188,7 +196,7 @@
           <div class="cam-list" id="camList"></div>
           <section class="lan-box hidden" id="lanBox"></section>
           <section class="theme-box" id="themeBox"></section>
-          <div class="about"><div class="gg-lockup"><b>Multicam</b><span>by <i class="gg-wordmark" role="img" aria-label="GorillaGear"></i></span></div><small>gorillagear.uk</small></div>
+          <div class="about"><div class="gg-lockup"><b>Multicam</b><span>by <i class="gg-wordmark" role="img" aria-label="GorillaGear"></i></span></div><small>gorillagear.uk · <a href="/licences">Licences</a></small></div>
         </div>
         <form class="cam-form" id="camForm" autocomplete="off">
           <h3 id="formTitle">Add a camera</h3>
@@ -221,6 +229,10 @@
     </div>
   </div>
 
+  <!-- The focus point of the controller (focuspoint.js) -->
+  <div id="aimCross" class="aim-cross hidden" aria-hidden="true"><svg viewBox="0 0 64 64"><path class="edge" d="M32 4v20M32 40v20M4 32h20M40 32h20"/><path d="M32 4v20M32 40v20M4 32h20M40 32h20"/><circle class="edge" cx="32" cy="32" r="2.5"/><circle cx="32" cy="32" r="2.5"/></svg></div>
+  <div id="aimHint" class="aim-hint hidden" role="status"></div>
+
   <!-- Quick picker for a value under a camera's picture -->
   <div id="quickBackdrop" class="quick-backdrop hidden"></div>
   <div id="quick" class="quick-pop hidden" role="dialog" aria-modal="true" aria-labelledby="quickTitle">
@@ -238,11 +250,20 @@
 
   <div id="toasts" class="toasts" role="region" aria-label="Messages"></div>
 </div>
+<!-- The practice: what to do next -->
+<aside id="coach" class="coach hidden" aria-live="polite">
+  <span class="coach-pill" id="coachPill"></span>
+  <div class="coach-words"><small id="coachCount"></small><b id="coachTitle"></b><p id="coachSay"></p></div>
+  <button class="btn quiet" id="coachSkip">Skip</button>
+  <button class="btn" id="coachLeave">Leave practice</button>
+</aside>
 <script src="/static/picture.js"></script>
 <script src="/static/guides.js"></script>
 <script src="/static/wheel.js"></script>
 <script src="/static/app.js"></script>
+<script src="/static/focuspoint.js"></script>
 <script src="/static/clean.js"></script>
+<script src="/static/show-me.js"></script>
 <script src="/static/pad.js"></script>
 </body>
 </html>

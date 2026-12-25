@@ -498,8 +498,8 @@ class DjiOsmoCamera(Camera):
             if status:
                 self._status = status
                 recording = status["record_state"] in (1, 2)   # starting or recording
-                if recording != self.state.recording:
-                    self._loop.call_soon_threadsafe(self._set, "recording", recording)
+                if recording != self.state.recording or self.state.recording_unsure:
+                    self._loop.call_soon_threadsafe(self._said_recording, recording)
                 card = card_from_status(status)
                 if not same_storage(card, self.state.storage):
                     self._loop.call_soon_threadsafe(self._set, "storage", card)
@@ -521,6 +521,10 @@ class DjiOsmoCamera(Camera):
                 table = osmo.parse_capability(*topic)
                 if table is not None:
                     self._caps[topic[0]] = table
+
+    def _said_recording(self, recording: bool) -> None:
+        if self.rolling.said(recording):
+            self.notify()
 
     def _set(self, field: str, value: Any) -> None:
         setattr(self.state, field, value)
@@ -875,7 +879,7 @@ class DjiOsmoCamera(Camera):
         if not self._lib:
             raise CameraError("Camera not connected")
         await asyncio.to_thread(self._record, recording)
-        self.state.recording = recording
+        self.rolling.told(recording)
         self.notify()
 
     # ----- shutdown -------------------------------------------------------------

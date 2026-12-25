@@ -233,7 +233,7 @@ def _port_open(port: int) -> bool:
 
 def _running_version(port: int) -> str | None:
     try:
-        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/state", timeout=2) as r:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/ping", timeout=2) as r:
             return str(json.load(r).get("version") or "")
     except Exception:  # noqa: BLE001 - not up (yet)
         return None

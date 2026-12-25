@@ -97,7 +97,7 @@ function getLut(name) {
   if (have) return typeof have === "object" ? have : null;
   if (name === SLOG3) { luts.set(name, makeSlog3Lut()); return luts.get(name); }
   luts.set(name, "loading");
-  fetch(`/api/luts/${encodeURIComponent(name)}`)
+  fetch(`${BASE}/api/luts/${encodeURIComponent(name)}`)
     .then((r) => { if (!r.ok) throw new Error("not found"); return r.text(); })
     .then((t) => { luts.set(name, parseCube(t)); redrawAll(); })
     .catch(() => {
@@ -243,7 +243,7 @@ const RATE_MS = 3000;        // the frame rate shown is over this long
 // Pictures arrive over a WebSocket (/frames/<id>): one binary message each, a 4-byte sequence
 // number then the JPEG. (The page used to read the multipart /stream with fetch(), which Safari on
 // iPhone and iPad splits up itself, leaving every tile black.)
-const FRAMES_URL = `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/frames/`;
+const FRAMES_URL = `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}${BASE}/frames/`;
 
 // createImageBitmap is the fast way to decode. If a browser lacks it or keeps failing with it,
 // fall back to a plain image from an object URL (released as soon as it has loaded).

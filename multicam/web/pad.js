@@ -18,8 +18,8 @@
 // win over ones off to the side, so the highlight never drifts across the page. A camera tile
 // counts as its picture only; the strip of buttons under it is a row of its own. So on the grid:
 // down goes picture, its strip, the picture below; up goes back the same way, and up from the top
-// row reaches the top bar. Each part of the page (top bar, live bar, pictures, each strip)
-// remembers where you were, and going back into it returns there. Pop-ups wrap top to bottom;
+// row reaches the top bar. Where a strip lies on its picture (a phone, a small prompter
+// screen) it is the same. Each part of the page (top bar, live bar, pictures, each strip) remembers where you were, and going back into it returns there. Pop-ups wrap top to bottom;
 // the page doesn't (up from the top bar hands over to the PiPrompter instead).
 //
 // Y steps into the quick settings of the highlighted camera (its strip), and Y or B steps back out.
@@ -37,7 +37,7 @@
 (() => {
   "use strict";
   const PICK = 'button, a[href], select, [role="slider"]:not([aria-disabled="true"]), input:not([type="hidden"]), textarea, .tile';
-  const LAYERS = ["#ask", "#moreMenu", "#quick", "#guideSheet", "#copySheet", "#logSheet", "#toolSheet", "#picker", "#manager", "#focus", "#focusBar"];
+  const LAYERS = ["#ask", "#showMe", "#moreMenu", "#quick", "#guideSheet", "#copySheet", "#logSheet", "#toolSheet", "#picker", "#manager", "#focus", "#focusBar"];
   const DIRS = ["up", "down", "left", "right"];
   const SLACK = 6;   // px two controls may overlap and still count as one beyond the other
   const inFrame = window.parent !== window;
@@ -185,6 +185,7 @@
     clearTimeout(settling);
     let looks = 0;
     const look = () => {
+      if (aim.on) return;   // its button is out of sight until the cross goes: the highlight waits there
       const now = layer(), list = items(now);
       if (now !== scope || !cur || !list.includes(cur)) mark(first(now, list));
       scope = now;
@@ -201,11 +202,13 @@
   const homeOf = (el) => el?.closest(".tile[data-id], .switch-item");
   const stripOf = (el) => el?.closest(".tile .bottom, .card-strip, .tile .turn-off");   // Turn off belongs with the strip, to its right
   const pictureOf = (home) => (home.classList.contains("tile") ? home : home.querySelector(".switch-card"));
+  // Where the highlight goes in a strip it hasn't been in yet: the focus point, when that camera can use it
+  const entry = (strip) => strip.find((el) => el.matches(".chip.aim:not([aria-disabled])"));
   function toStrip(list) {
     if (stripOf(cur)) { mark(pictureOf(homeOf(cur))); return; }
     const home = homeOf(cur) || document.querySelector(".tile.on-air") || document.querySelector(".tile[data-id]");
     const strip = home && list.filter((el) => stripOf(el) && homeOf(el) === home && !el.matches(".turn-off"));
-    if (strip?.length) mark(find(lastIn.get(part(strip[0])), strip) || strip[0]);
+    if (strip?.length) mark(find(lastIn.get(part(strip[0])), strip) || entry(strip) || strip[0]);
   }
 
   function move(scope, list, dir) {
@@ -215,6 +218,15 @@
       if (next) { mark(next); return; }
       if (dir === "up") { mark(pictureOf(homeOf(cur))); return; }
       if (dir !== "down") return;
+    }
+    // Where the strip lies on its picture (phoneLook) no direction leads to it: down from the picture goes in, up comes out
+    if (scope === document.body && (dir === "down" || dir === "up")) {
+      const home = cur.closest(".tile[data-id]"), strip = home ? list.filter((el) => el.closest(".tile .bottom") && homeOf(el) === home) : [];
+      if (cur === home && dir === "down" && strip.length) {
+        const to = find(lastIn.get("strip:" + home.dataset.id), strip) || entry(strip) || (phoneLook() && (strip.find((el) => el.closest(".quick-actions")) || strip[0]));
+        if (to) { mark(to); return; }
+      }
+      if (phoneLook() && strip.includes(cur) && dir === "up" && !nearest(strip, cur, dir)) { mark(home); return; }
     }
     // Turn off lies on the picture: right from the end of that camera's strip, and back. Not passed on the way elsewhere
     const offOf = (el) => homeOf(el)?.querySelector(".turn-off");
@@ -255,8 +267,10 @@
   }
 
   function act(action, amount) {
+    padSeen();
     keepControls();
     if (action === "mark" || (action === "x" && !inFrame && rolling())) { if (typeof doMark === "function") doMark(); return; }
+    if (aim.on && aimAct(action)) { if (!aim.on) settle(layer()); return; }
     if (action === "rt") { toRecordAll(); return; }
     // Nothing open over the page: B closes the newest message first, and the highlight stays put
     if (action === "b" && !anyOpen() && typeof closeNewestToast === "function" && closeNewestToast()) return;
@@ -339,13 +353,14 @@
   // From the page that holds multicam in a frame
   window.addEventListener("message", (e) => {
     if (e.source !== window.parent || !e.data || e.data.type !== "multicam-pad") return;
+    if (e.data.action === "stick") { aimStick(e.data.x, e.data.y); return; }
     if (e.data.action === "enter") { const scope = layer(), list = items(scope); mark(cur && list.includes(cur) ? cur : first(scope, list)); return; }
-    if (e.data.action === "leave") { mark(null); return; }
+    if (e.data.action === "leave") { closeAim(); mark(null); return; }
     act(String(e.data.action || ""), Number(e.data.amount) || 0);
   });
   tellClean();
   // recordInClean: whether Record will be here in the clean view. A remote takes that view over, and has its own (clean.js)
-  tell({ ready: true, version: 5, captions: true, switcher: true, recordButton: true, toasts: true, theme: true, clean: true, recordInClean: VIEW !== "remote" });
+  tell({ ready: true, version: 7, captions: true, switcher: true, recordButton: true, toasts: true, theme: true, clean: true, focusPoint: true, recordInClean: VIEW !== "remote" });
   // For tests: the pure geometry, on rectangles
   window.__padGeometry = { beyond, measure, score };
 
@@ -354,7 +369,7 @@
   // X marks "that went wrong" while recording, as it does in the PiPrompter (which keeps X then)
   const BUTTONS = { 0: "a", 1: "b", 2: "x", 3: "y", 4: "lb", 5: "rb", 7: "rt", 12: "up", 13: "down", 14: "left", 15: "right" };
   const was = {};
-  let held = null, heldAt = 0;
+  let held = null, heldAt = 0, steers = null;   // steers: the controller whose stick moves the focus point
   function poll(ts) {
     for (const pad of navigator.getGamepads()) {
       if (!pad) continue;
@@ -367,8 +382,9 @@
       const dir = Math.abs(x) > 0.6 ? (x > 0 ? "right" : "left") : Math.abs(y) > 0.6 ? (y > 0 ? "down" : "up") : null;
       if (dir !== held) { held = dir; heldAt = ts; if (dir) act(dir); }
       else if (dir && ts - heldAt > 350) { heldAt = ts - 200; act(dir); }
-      const ry = pad.axes[3] || 0;
-      if (Math.abs(ry) > 0.2) act("scroll", ry * 18);
+      const [, , rx = 0, ry = 0] = pad.axes;
+      if (aim.on) { const [sx, sy] = aimStickOf(rx, ry); if (sx || sy || steers === pad.index) { aimStick(sx, sy); steers = sx || sy ? pad.index : null; } }
+      else if (Math.abs(ry) > 0.2) act("scroll", ry * 18);
     }
     requestAnimationFrame(poll);
   }

@@ -1,0 +1,27 @@
+/* Show me how (show-me.js): the strip along the bottom of the practice, and the card. Colours only by the theme's names. */
+.coach { position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; display: flex; align-items: center; gap: 1em; font-size: var(--bar-font);
+  padding: .6em max(1em, env(safe-area-inset-right, 0px)) calc(.6em + env(safe-area-inset-bottom, 0px)) max(1em, env(safe-area-inset-left, 0px));
+  background: var(--raised); border-top: 1px solid var(--line); }
+.practice #app { bottom: var(--coach, 0px); }
+.practice .sheet-backdrop { bottom: var(--coach, 0px); }
+.coach-words { flex: 1; min-width: 0; line-height: 1.35; }
+.coach-words small { color: var(--muted); margin-right: .6em; }
+.coach-words b { font-size: 1.1em; }
+.coach-words p { margin: 0; }
+.coach-pill { flex: none; padding: .3em .9em; border: 1px solid var(--text); border-radius: 2em; font-size: .9em; font-weight: 600; white-space: nowrap; }
+.coach.filming .coach-pill { background: var(--warn); border-color: var(--warn); color: var(--on-warn); }
+.coach .btn { flex: none; min-height: 48px; font-size: 1em; }
+.sm-want { outline: 3px solid var(--text) !important; outline-offset: -3px; }
+.sm-want.pad-on { outline-color: var(--focus-ring) !important; }
+.show-me { z-index: 35; }
+.show-me .sheet { max-width: 640px; padding: 28px; font-size: 18px; line-height: 1.4; }
+.show-me h2 { margin: 0 0 12px; font-size: 28px; line-height: 1.15; }
+.show-me p { margin: 0 0 12px; }
+.show-me-buttons { display: flex; flex-direction: column; gap: 10px; margin-top: 20px; }
+.show-me-list { display: grid; grid-template-columns: auto 1fr; gap: 8px 20px; margin: 0; }
+.show-me-list dt { font-weight: 700; } .show-me-list dd { margin: 0; color: var(--muted); }
+/* A phone: what to do gets the width, the buttons go under it */
+@media (max-width: 760px) {
+  .coach { flex-wrap: wrap; gap: .4em .6em; } .coach-words { flex-basis: 100%; order: -1; } .coach-pill { flex: 1; min-width: 0; padding: .3em .5em; font-size: 12px; overflow: hidden; text-overflow: ellipsis; text-align: center; }
+  .coach .btn { min-height: 44px; padding: 0 10px; font-size: 14px; } .show-me .sheet { padding: 20px; }
+}

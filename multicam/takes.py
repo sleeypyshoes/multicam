@@ -2,7 +2,7 @@
 
 A take starts when the first camera starts recording and ends when the last one stops. Each is
 saved as a JSON file in a ``takes`` folder next to the config, and can be downloaded as JSON or
-CSV from the app (Live > Switch log) for the edit.
+CSV from the app (Live > Cut log) for the edit.
 """
 
 from __future__ import annotations
@@ -18,6 +18,8 @@ from typing import Any
 
 log = logging.getLogger(__name__)
 
+FORMAT, VERSION = "take", 1      # what a take file says it is. A file without them is from before 0.16
+NEWER = "Made by a newer version, please update"
 KEEP = 200   # the newest takes kept; older ones are removed
 CSV_FIELDS = ["kind", "at", "seconds_in", "camera_id", "camera_name", "source", "countdown"]
 
@@ -30,6 +32,12 @@ def now_iso(ts: float | None = None) -> str:
 def stamp(ts: float | None = None) -> dict[str, Any]:
     ts = time.time() if ts is None else ts
     return {"at": now_iso(ts), "ts": round(ts * 1000)}
+
+
+def is_newer(take: dict[str, Any]) -> bool:
+    """Written by a later multicam, in a form this one doesn't know: never read as ours, changed or deleted."""
+    version = take.get("version", VERSION)
+    return take.get("format", FORMAT) != FORMAT or not isinstance(version, int) or version > VERSION
 
 
 class TakeLog:
@@ -48,7 +56,7 @@ class TakeLog:
         while (self.folder / f"{take_id}.json").exists():
             take_id = datetime.fromtimestamp(ts).strftime("%Y%m%d-%H%M%S") + f"-{n}"
             n += 1
-        self.current = {"id": take_id, "started": {**stamp(ts), "source": source}, "ended": None,
+        self.current = {"format": FORMAT, "version": VERSION, "id": take_id, "started": {**stamp(ts), "source": source}, "ended": None,
                         "cameras": cameras, "events": []}
         self.save()
         return self.current
@@ -84,6 +92,12 @@ class TakeLog:
 
     def _prune(self) -> None:
         for old in sorted(self.folder.glob("*.json"))[:-self.keep]:
+            try:
+                take = json.loads(old.read_text(encoding="utf-8"))
+                if isinstance(take, dict) and is_newer(take):
+                    continue
+            except (OSError, ValueError):
+                pass
             old.unlink(missing_ok=True)
 
     # ----- earlier takes ------------------------------------------------------------
@@ -93,6 +107,12 @@ class TakeLog:
             try:
                 take = json.loads(path.read_text(encoding="utf-8"))
             except (OSError, ValueError):
+                continue
+            if not isinstance(take, dict):
+                continue
+            if is_newer(take):
+                out.append({"id": path.stem, "started": None, "ended": None, "recording": False, "switches": 0, "marks": 0,
+                            "newer": True, "error": NEWER})
                 continue
             out.append(summary(take, recording=bool(self.current and self.current["id"] == take.get("id"))))
         return out

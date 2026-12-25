@@ -100,6 +100,14 @@ Home Screen opens without Safari's bars at all. On Android, Add to Home screen
 over a plain `http://` address only makes a shortcut that opens in Chrome, so
 use the button there.
 
+## Show me how
+
+The Show me how button (in the top bar, or under ⋯ where there is little room) opens `/practice/`: the same pages with four pretend cameras,
+and a strip along the bottom that takes a new person through opening a camera, changing its ISO, recording on all of them, a camera that
+drops out, and stopping. It is offered by itself the first time, while no camera is set up. Nothing in it reaches the real cameras, takes or
+settings, and it can't be opened while they record. The pretend cameras run only while someone is in there. `practice.py` has the cameras,
+`web/show-me.js` the steps and their words, `tests/e2e_show_me.py` goes through all of it in a browser.
+
 ## Preview quality
 
 Tools > **Preview quality** (Full, Balanced, Light, Minimal) sets every camera

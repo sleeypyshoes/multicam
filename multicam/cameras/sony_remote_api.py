@@ -437,8 +437,7 @@ class SonyRemoteApiCamera(Camera):
                     self._api_list = set(d.get("names", []))
                 elif t == "cameraStatus":
                     rec = d.get("cameraStatus") == "MovieRecording"
-                    changed |= rec != self.state.recording
-                    self.state.recording = rec
+                    changed |= self.rolling.said(rec)
                 elif t == "exposureMode":
                     log.info("camera %s exposure mode: %s", self.id, d.get("currentExposureMode"))
                 elif t == "batteryInfo":
@@ -574,7 +573,7 @@ class SonyRemoteApiCamera(Camera):
             await self.call("startMovieRec")
         else:
             await self.call("stopMovieRec")
-        self.state.recording = recording
+        self.rolling.told(recording)
         self.notify()
 
 

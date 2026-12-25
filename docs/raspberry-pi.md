@@ -20,6 +20,7 @@ Useful commands:
 journalctl -u multicam -f          # backend logs
 sudo systemctl restart multicam    # restart backend
 pkill chromium                     # leave kiosk mode
+scripts/kiosk.sh --window          # open it in a normal window instead (run from the app's folder)
 ```
 
 ## Wi-Fi and the two camera generations
@@ -39,3 +40,19 @@ pkill chromium                     # leave kiosk mode
 Use NetworkManager (`nmtui`) to join networks. To join the A7 III's hotspot,
 turn on *Menu › Network › Ctrl w/ Smartphone* on the camera and use the
 SSID/password it shows.
+
+## Without a screen on the Pi
+
+Phones and computers sign in with a PIN once, for all of the suite's apps on the Pi. A device that is already signed in shows it, and can change it, under
+*Cameras › Phones and tablets on this Wi-Fi*. For the first device, or when the PIN is forgotten, ask the Pi over SSH, with
+the Python that runs multicam:
+
+```bash
+python -m multicam pin            # shows the PIN and the address to open
+python -m multicam pin --reset    # makes a new one; every phone then needs it, in PiPrompter too
+python -m multicam pin --on       # turns phone access on, if it is off
+python -m multicam pin --not-needed   # anyone on the network gets in without it (--needed: asks again)
+```
+
+In the pages, phone access can only be turned on or off on the Pi's own screen. While it is off, multicam answers no other
+device at all, also when it was started with `--host 0.0.0.0`.
