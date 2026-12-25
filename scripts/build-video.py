@@ -79,7 +79,8 @@ def main() -> None:
     tar = fetch(FFMPEG_URL, WORK / f"ffmpeg-{FFMPEG}.tar.xz", FFMPEG_SHA256)
     asc = fetch(FFMPEG_URL + ".asc", WORK / f"{tar.name}.asc")
     fetch(FFMPEG_KEY_URL, WORK / "key.asc")
-    bash(f"""mkdir -m 700 gpg; gpg --homedir gpg --batch -q --import key.asc
+    bash(f"""mkdir gpg; chmod 700 gpg || true      # GitHub's machine refuses it: gpg only warns
+             gpg --homedir gpg --batch -q --import key.asc
              gpg --homedir gpg --batch --status-fd 1 --verify {asc.name} {tar.name} | grep -E '^\\[GNUPG:\\] VALIDSIG .*{FFMPEG_KEY}'
              tar xf {tar.name}""", env)
     subprocess.run([sys.executable, "-m", "pip", "download", f"av=={PYAV}", "--no-binary", "av", "--no-deps",

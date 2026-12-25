@@ -46,6 +46,7 @@ jobs:
       - name: Video library without GPL code (FFmpeg and PyAV from source)
         shell: pwsh
         run: |
+          $PSNativeCommandUseErrorActionPreference = $true; $ErrorActionPreference = "Stop"
           C:\msys64\usr\bin\bash.exe -lc "pacman -Sy --noconfirm --needed make nasm diffutils gnupg tar xz"
           python -m pip install delvewheel
           python scripts/build-video.py
