@@ -169,7 +169,11 @@ async function api(method, path, body) {
   });
   const data = await res.json().catch(() => ({}));
   if (res.status === 401 && data.pin) location.href = LOGIN;   // a phone whose PIN was changed
-  if (!res.ok || data.ok === false) throw new Error(data.error || `HTTP ${res.status}`);
+  if (!res.ok || data.ok === false) {
+    const err = new Error(data.error || `HTTP ${res.status}`);
+    err.data = data;   // what the answer said: Record all gives a reason for each camera
+    throw err;
+  }
   return data;
 }
 
@@ -2561,6 +2565,13 @@ function renderAll() {
   if (!$("#toolSheet").classList.contains("hidden")) { renderPreviewRows(); renderHoldRows(); renderRotateRows(); }
 }
 
+// What Record all couldn't do, camera by camera ("Wide: Not connected, so it is not recording").
+function recordProblems(e) {
+  const said = Object.entries(e.data?.errors || {}).filter(([, why]) => why);
+  if (!said.length) return e.message;
+  return said.map(([id, why]) => `${state.cameras.find((c) => c.id === id)?.name || "A camera"}: ${why}`).join(". ");
+}
+
 async function init() {
   try {
     const d = await api("GET", "/api/drivers");
@@ -2574,9 +2585,8 @@ async function init() {
     if (PROMPTER_FILMS) return pressRecord();
     const anyRec = state.cameras.some((c) => c.state.recording && c.state.connected);
     try {
-      const r = await api("POST", "/api/record_all", { on: !anyRec });
-      void r;
-    } catch (e) { toast(e.message, "error"); }
+      await api("POST", "/api/record_all", { on: !anyRec });
+    } catch (e) { toast(recordProblems(e), "error"); }
   };
   $("#markBtn").onclick = doMark;
   $("#askYes").onclick = () => answer?.(true);

@@ -6,6 +6,7 @@ import asyncio
 import copy
 import json
 import logging
+import os
 import tempfile
 import time
 import uuid
@@ -42,8 +43,20 @@ ALERTS = {
     "late_stop_failed": ("error", "{name} is back, but it didn't stop. Stop it on the camera"),
 }
 AWAY = "Not connected, so it may go on recording. It will be told to stop if it is back within 30 minutes"
+NOT_THERE = "Not connected, so it is not recording"
 
 ROTATIONS = (0, 90, 180, 270)
+
+# Options that name a file or a program on this machine. They come from config.json or from the program itself
+# (a relay box's own settings file), never from a request: what a page sends for them is left out.
+HERE_ONLY = ("bridge", "settings_file")
+
+
+def asked_options(options: Any) -> dict[str, Any]:
+    """A camera's options as a page or another device sent them: a dict, without the ones only this machine sets."""
+    if not isinstance(options, dict):
+        return {}
+    return {k: v for k, v in options.items() if k not in HERE_ONLY}
 DEFAULT_CONFIG: dict[str, Any] = {
     "layout": "auto",  # auto | 1 | 2 | 4
     "preview_quality": "",   # the last preset chosen for every camera at once ("" = never)
@@ -78,17 +91,43 @@ class CameraManager:
         self.pictures = TakePictures(self, self.takes.folder.parent / (
             "take-pictures" if config_path else "multicam-demo-take-pictures"))
         self._rolling = False   # any camera recording
+        self._unmade: list[Any] = []    # camera entries of config.json that couldn't be set up (see load)
+        self.config_damaged = ""        # where a config.json that couldn't be read was put aside ("" = it was fine)
         self._commands: list[tuple[bool, str]] = []   # record commands being carried out: (start?, source)
         self.switcher = Switcher(self)
 
     # ----- config ---------------------------------------------------------
     def load(self) -> None:
         if self.config_path and self.config_path.exists():
-            data = json.loads(self.config_path.read_text(encoding="utf-8-sig"))
-            self.config.update(data)
-        for entry in self.config.get("cameras", [])[:MAX_CAMERAS]:
-            self._create(entry)
+            self.config.update(self._read_config())
+        cameras = self.config.get("cameras")
+        for entry in (cameras if isinstance(cameras, list) else [])[:MAX_CAMERAS]:
+            try:
+                self._create(entry)
+            except Exception as exc:   # one camera this version can't make must not keep the others away
+                log.error("left out a camera from %s that can't be set up (%s): %r", self.config_path, exc, entry)
+                self._unmade.append(entry)
         self._load_rolling()
+
+    def _read_config(self) -> dict[str, Any]:
+        """What config.json holds. One that can't be read as settings (a power cut mid-write, a slip while editing it by
+        hand) is kept beside it under another name and the app starts with none, rather than not starting at all."""
+        assert self.config_path
+        try:
+            data = json.loads(self.config_path.read_text(encoding="utf-8-sig"))
+            if not isinstance(data, dict):
+                raise ValueError("not a JSON object")
+            return data
+        except (ValueError, OSError) as exc:
+            kept = self.config_path.with_name(f"{self.config_path.stem}.damaged-{time.strftime('%Y%m%d-%H%M%S')}.json")
+            try:
+                self.config_path.replace(kept)
+            except OSError:
+                kept = self.config_path
+            log.error("the settings in %s can't be read (%s): starting without them, the file is kept as %s",
+                      self.config_path, exc, kept)
+            self.config_damaged = str(kept)
+            return {}
 
     def _load_rolling(self) -> None:
         try:
@@ -125,9 +164,12 @@ class CameraManager:
         self.config["cameras"] = [
             {"id": c.id, "name": c.name, "driver": c.driver, "enabled": c.enabled, "held": c.held,
              "rotation": c.rotation, "guides": c.guides, "options": c.options} for c in self.cameras
-        ]
+        ] + self._unmade      # kept as they were: a newer version may know what they are
         tmp = self.config_path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(self.config, indent=2), encoding="utf-8")
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(json.dumps(self.config, indent=2))
+            f.flush()
+            os.fsync(f.fileno())      # on the disk before it takes the old one's place: a power cut leaves one or the other
         tmp.replace(self.config_path)
 
     def _create(self, entry: dict[str, Any]) -> Camera:
@@ -218,8 +260,9 @@ class CameraManager:
             raise CameraError(f"Up to {MAX_CAMERAS} cameras are supported")
         entry = dict(entry)
         entry.pop("id", None)
+        entry["options"] = asked_options(entry.get("options"))
         if entry.get("driver") == "simulated":
-            entry.setdefault("options", {})["index"] = len(self.cameras)
+            entry["options"]["index"] = len(self.cameras)
         cam = self._create(entry)
         cam.start()
         self.save()
@@ -241,6 +284,7 @@ class CameraManager:
     async def update(self, cam_id: str, name: str | None = None, options: dict | None = None) -> Camera:
         cam = self.get(cam_id)
         if options is not None:
+            options = asked_options(options)
             cam.check_hold()   # it reconnects
         if name:
             cam.name = name
@@ -368,11 +412,13 @@ class CameraManager:
         first and the faster ones are held back by the difference (see
         ``record_delays``). When every camera has answered, a ``recording`` event
         goes to every listener (see ``recording_event``). ``source`` is who asked,
-        for that event and the take's log.
+        for that event and the take's log. A camera that is switched on but not
+        connected is in the answer and in the event too, with what that means for it.
         """
         cams = [c for c in self.cameras if c.enabled and c.state.connected]
-        away = [] if recording else [c for c in self.cameras if c.enabled and not c.state.connected
-                                     and (c.state.recording or c.state.recording_unsure)]
+        absent = [c for c in self.cameras if c.enabled and not c.state.connected]
+        # A start can't reach a camera that is away, and says so. A stop matters only to one that may be recording.
+        away = absent if recording else [c for c in absent if c.state.recording or c.state.recording_unsure]
         for cam in self.cameras:
             if recording:
                 cam.rolling.stop_due = False       # a new take: an old Stop all must not end it
@@ -396,7 +442,7 @@ class CameraManager:
         with self._command(recording, source):
             results = await asyncio.gather(*(one(c, d) for c, d in zip(cams, delays)), return_exceptions=True)
         errors = {c.id: (str(r) if isinstance(r, Exception) else None) for c, r in zip(cams, results)}
-        errors.update({c.id: AWAY for c in away})
+        errors.update({c.id: NOT_THERE if recording else AWAY for c in away})
         self._emit(self.recording_event(recording, asked, cams + away, confirmed, errors, source))
         return errors
 

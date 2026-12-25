@@ -1,3 +1,5 @@
+import json
+
 from multicam.manager import CameraManager
 from multicam.server import make_app
 
@@ -140,3 +142,64 @@ async def test_snapshot_says_how_old_it_is(aiohttp_client, tmp_path):
     cam.state.connected = False           # just dropped off: the last picture is new, and still not live
     live, age = await look()
     assert live == "0" and age < 1000
+
+
+async def test_a_request_cannot_set_what_only_this_machine_sets(aiohttp_client, tmp_path):
+    """The options that name a file or a program here come from config.json or the program, never from a page."""
+    there = tmp_path / "elsewhere.json"
+    mgr = CameraManager(tmp_path / "config.json")
+    mgr.config["cameras"] = [{"id": "box", "name": "Box", "driver": "simulated",
+                              "options": {"settings_file": str(tmp_path / "own.json")}}]
+    mgr.load()
+    client = await aiohttp_client(make_app(mgr))
+
+    r = await client.post("/api/cameras", json={"driver": "simulated", "name": "New", "options": {
+        "width": 320, "settings_file": str(there), "bridge": str(there)}})
+    new = mgr.get((await r.json())["camera"]["id"])
+    assert new.options["width"] == 320 and "settings_file" not in new.options and "bridge" not in new.options
+
+    r = await client.patch(f"/api/cameras/{new.id}", json={"options": {"fps": 10, "settings_file": str(there),
+                                                                       "bridge": str(there)}})
+    assert r.status == 200 and new.options["fps"] == 10
+    assert "settings_file" not in new.options and "bridge" not in new.options
+
+    # What this machine set itself is kept through an edit from a page, and can't be changed by one
+    r = await client.patch("/api/cameras/box", json={"options": {"fps": 10, "settings_file": str(there)}})
+    assert r.status == 200 and mgr.get("box").options["settings_file"] == str(tmp_path / "own.json")
+    r = await client.post("/api/cameras", json={"driver": "simulated", "name": "Odd", "options": "none"})
+    assert r.status == 200 and "settings_file" not in mgr.get((await r.json())["camera"]["id"]).options
+    await mgr.stop()
+    assert not there.exists()
+
+
+def test_damaged_settings_do_not_stop_the_start(tmp_path):
+    """A config.json cut short is put aside and the app starts without it, rather than not at all."""
+    cfg = tmp_path / "config.json"
+    cfg.write_text('{"layout": "2", "cameras": [{"id": "a", "na', encoding="utf-8")
+    mgr = CameraManager(cfg)
+    mgr.load()
+    assert mgr.cameras == [] and mgr.config["layout"] == "auto"
+    kept = list(tmp_path.glob("config.damaged-*.json"))
+    assert len(kept) == 1 and kept[0].read_text(encoding="utf-8").startswith('{"layout": "2"')
+    assert mgr.config_damaged == str(kept[0]) and not cfg.exists()
+    mgr.save()                                   # and the next save is a whole file again
+    assert json.loads(cfg.read_text(encoding="utf-8"))["cameras"] == []
+
+    cfg.write_text("[1, 2]", encoding="utf-8")   # readable, but not settings
+    other = CameraManager(cfg)
+    other.load()
+    assert other.cameras == [] and other.config_damaged
+
+
+def test_a_camera_that_cannot_be_set_up_is_left_out_and_kept(tmp_path):
+    """One entry of a kind this version doesn't know (or a damaged one) leaves the others working, and stays in the file."""
+    cfg = tmp_path / "config.json"
+    odd = {"id": "n", "name": "Newer", "driver": "from_a_newer_version", "options": {"a": 1}}
+    cfg.write_text(json.dumps({"cameras": [odd, "not a camera", {"id": "s", "name": "Wide", "driver": "simulated"}]}),
+                   encoding="utf-8")
+    mgr = CameraManager(cfg)
+    mgr.load()
+    assert [c.id for c in mgr.cameras] == ["s"] and not mgr.config_damaged
+    mgr.save()
+    saved = json.loads(cfg.read_text(encoding="utf-8"))["cameras"]
+    assert saved[0]["id"] == "s" and odd in saved and "not a camera" in saved
