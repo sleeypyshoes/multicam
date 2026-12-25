@@ -1,0 +1,22 @@
+aiohttp>=3.9
+Pillow>=10
+
+[dev]
+pytest>=8
+pytest-asyncio>=0.23
+pytest-aiohttp>=1.0
+bleak>=1.0
+av>=14
+
+[dji]
+bleak>=1.0
+av>=14
+
+[relay]
+gphoto2>=2.5
+smbus2>=0.4
+
+[window]
+
+[window:sys_platform == "win32"]
+pywebview>=6
