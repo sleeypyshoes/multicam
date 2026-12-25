@@ -20,7 +20,7 @@ To go back to SmallGoGo: Lights, **Set up**, **Remove**, then add it in SmallGoG
 
 | Light | |
 |---|---|
-| RC 100C, RC 100B | Real ones, added and switched on and off. Each says its own model, so Multicam knows which can do colour |
+| RC 100C, RC 100B | Real ones, from a Windows laptop: on and off, brightness, warmth, and colour on the 100C. Each says its own model, so Multicam knows which can do colour |
 | RC 120B | Another project, [Lumen](https://github.com/moorew/lumen), controls a real one the same way. Not tried with Multicam |
 | A made-up light | The whole protocol, in `tests/test_lights.py` |
 
