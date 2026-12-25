@@ -112,6 +112,14 @@ with sync_playwright() as p:
 
     pc.click("#lightTop >> text=Set up")
     shot(pc, "lights-setup")
+    was = pc.evaluate("studio.lights[0].kind")
+    cards.nth(0).locator("text=Change").click()
+    check("the form shows what the light can do now", pc.input_value("#lightCards [name=kind]") == was)
+    other = "white" if was == "colour" else "colour"
+    pc.select_option("#lightCards [name=kind]", other)
+    pc.click("#lightCards >> text=Save")
+    pc.wait_for_function("k => studio.lights[0].kind === k && !studio.renaming", arg=other)
+    check("what a light can do can be put right", True)
     cards.nth(1).locator("text=Remove").click()
     pc.click("#askYes")
     pc.wait_for_function("studio.lights.length === 1")

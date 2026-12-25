@@ -216,6 +216,11 @@ async def test_the_pages_api(aiohttp_client):
     assert (await client.post(f"/api/looks/{look}/use")).status == 200
     assert mgr.lights.lights[0]["state"] == {**L.START, "brightness": 20}
     assert (await client.patch(f"/api/lights/{light}", json={"name": "Back"})).status == 200
+    # Added as the wrong kind: put right, and its settings with it
+    await client.post(f"/api/lights/{light}/state", json={"mode": "colour", "kelvin": 9000})
+    assert (await client.patch(f"/api/lights/{light}", json={"name": "Back", "kind": "red"})).status == 400
+    assert (await client.patch(f"/api/lights/{light}", json={"name": "Back", "kind": "white"})).status == 200
+    assert (mgr.lights.lights[0]["kind"], mgr.lights.lights[0]["state"]["mode"], mgr.lights.lights[0]["state"]["kelvin"]) == ("white", "white", 6500)
     assert (await client.delete(f"/api/looks/{look}")).status == 200
     assert (await client.delete(f"/api/lights/{light}")).status == 200
     state = await (await client.get("/api/lights")).json()

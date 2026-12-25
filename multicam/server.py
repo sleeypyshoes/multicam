@@ -968,7 +968,9 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
         @routes.patch("/api/lights/{light_id}")
         @light_errors
         async def lights_rename(request: web.Request):
-            await lights.rename(request.match_info["light_id"], (await fields(request)).get("name"))
+            """{name, kind?}"""
+            data = await fields(request)
+            await lights.rename(request.match_info["light_id"], data.get("name"), data.get("kind"))
 
         @routes.delete("/api/lights/{light_id}")
         @light_errors

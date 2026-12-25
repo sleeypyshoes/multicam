@@ -7,12 +7,13 @@ It is for SmallRig lights that work with the SmallGoGo app over Bluetooth. The c
 
 ## Adding a light
 
-1. A light works with one app at a time. In SmallGoGo, remove the light, then close the app.
+1. A light works with one app at a time. Close SmallGoGo, then hold RESET on the light for 5 seconds. (Removing it in the app may not free it.)
 2. In Multicam: Lights, **Add a light**. Pick the light, name it and say whether it can do colour.
-3. If it says that the light belongs to another app, reset the light's Bluetooth (see the light's manual).
+3. Two lights that look the same in the list: switch one off at the plug, add the other, then switch it back on.
 
 To go back to SmallGoGo: Lights, **Set up**, **Remove**, then add it in SmallGoGo.
 
+`python tools/ask_lights.py FOLDER` shows what your lights answer, for a kind that shows "the light didn't answer" though it obeys.
 `python tools/find_lights.py` only listens, and says which lights this computer hears.
 
 ## What was tried
@@ -38,7 +39,7 @@ SmallRig doesn't document this. The protocol was worked out by others: see `mult
 | `POST /api/lights/{id}/state` | any of `{on, mode, brightness, kelvin, hue, saturation}` |
 | `POST /api/lights/all` | `{on}` |
 | `POST /api/lights/check` | asks each light how it is set |
-| `PATCH`, `DELETE /api/lights/{id}` | `{name}`; `?force=1` forgets a light that can't be reached |
+| `PATCH`, `DELETE /api/lights/{id}` | `{name, kind}`, the kind only to put it right; `?force=1` forgets a light that can't be reached |
 | `POST /api/looks` | `{name, project, replace}`; 409 if there is one of that name |
 | `POST /api/looks/{id}/use`, `DELETE /api/looks/{id}` | |
 

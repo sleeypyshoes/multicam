@@ -47,6 +47,12 @@ def text(value: Any, what: str, most: int = 40, empty: bool = False) -> str:
     return out
 
 
+def known_kind(kind: Any) -> str:
+    if not isinstance(kind, str) or kind not in KELVIN:
+        raise LightError("Choose what the light can do: white, or white and colour")
+    return kind
+
+
 def checked(state: dict[str, Any], change: Any, kind: str) -> dict[str, Any]:
     """``state`` with ``change`` in it, in range for this kind of light."""
     if not isinstance(change, dict) or not change or set(change) - set(START):
@@ -332,8 +338,7 @@ class Lights:
 
     async def add(self, key: Any, name: Any, kind: Any) -> dict[str, Any]:
         name = text(name, "The name")
-        if not isinstance(kind, str) or kind not in KELVIN:
-            raise LightError("Choose what the light can do: white, or white and colour")
+        known_kind(kind)
         if len(self.lights) >= MOST_LIGHTS:
             raise LightError(f"Up to {MOST_LIGHTS} lights")
         driver = self.driver()
@@ -354,8 +359,13 @@ class Lights:
         finally:
             self._end()
 
-    async def rename(self, light_id: str, name: Any) -> None:
-        self.get(light_id)["name"] = text(name, "The name")
+    async def rename(self, light_id: str, name: Any, kind: Any = None) -> None:
+        """``kind`` too, for one that was added as the wrong kind."""
+        light, name = self.get(light_id), text(name, "The name")
+        if kind is not None:
+            light["state"] = checked(light["state"], {"on": light["state"]["on"]}, known_kind(kind))
+            light["kind"] = kind
+        light["name"] = name
         await self.save()
         self.changed()
 
