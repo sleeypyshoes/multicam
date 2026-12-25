@@ -2,20 +2,25 @@
 // The computer that runs Multicam talks to the lights (lights.py); this only shows and asks.
 "use strict";
 
-const studio = { lights: [], looks: [], doing: "", pretend: false, found: null, adding: null, naming: false, setup: false, dragging: "" };
+const studio = { lights: [], looks: [], batteries: [], low: null, doing: "", pretend: false, found: null, adding: null, naming: false, setup: false, dragging: "" };
 const lightsOpen = () => !$("#lightSheet").classList.contains("hidden");
 
 function openLights() {
   $("#lightSheet").classList.remove("hidden");
   renderLights();
   if (studio.lights.length) api("POST", "/api/lights/check").catch((e) => toast(e.message, "error"));
+  if (studio.batteries.length) api("POST", "/api/batteries/check").catch((e) => toast(e.message, "error"));
 }
 function closeLights() {
   $("#lightSheet").classList.add("hidden");
   Object.assign(studio, { found: null, adding: null, naming: false, setup: false, dragging: "" });
 }
 function takeLights(msg) {
-  Object.assign(studio, { lights: msg.lights, looks: msg.looks, doing: msg.doing, pretend: msg.pretend });
+  Object.assign(studio, { lights: msg.lights, looks: msg.looks, batteries: msg.batteries, doing: msg.doing, pretend: msg.pretend });
+  // Said once when a battery gets low, on every page. Those already low when the page opens only show here
+  const low = studio.batteries.filter((b) => b.low), was = studio.low;
+  if (was) for (const b of low) if (!was.includes(b.id)) toast(`${b.name} is low: ${b.percent}%`, "error");
+  studio.low = low.map((b) => b.id);
   if (lightsOpen()) renderLights();
 }
 async function lightsApi(method, path, body) {
@@ -114,6 +119,40 @@ function lookForm() {
 const kindChoice = (now) => el("label", {}, "What it can do", el("select", { name: "kind" },
   [["white", "White, warm to cool (RC 100B)"], ["colour", "White and colour (RC 100C)"]].map(([value, name]) =>
     el("option", { value, ...(value === now ? { selected: "" } : {}) }, name))));
+async function findBatteries() {
+  const answer = await lightsApi("POST", "/api/batteries/find");
+  if (answer && !studio.batteries.length) toast("No batteries found. It's for SmallRig batteries with Bluetooth: switch it on and bring it close", "error");
+}
+async function removeBattery(b) {
+  if (await ask(`Remove ${b.name} from this list?`, "Remove")) lightsApi("DELETE", `/api/batteries/${b.id}`);
+}
+function batteryRow(b) {
+  const when = b.at ? new Date(b.at * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
+  const says = b.missed ? `Not heard now${when ? `, this was at ${when}` : ". Is it on and close by?"}` : !b.at ? "Not read yet" : b.low ? "Low, charge it" : "";
+  if (studio.setup && studio.renaming === b.id) {
+    const done = () => { studio.renaming = ""; renderLights(); };
+    return el("form", { class: "light-form cam-form", autocomplete: "off", onsubmit: async (e) => {
+      e.preventDefault();
+      if (await lightsApi("PATCH", `/api/batteries/${b.id}`, { name: e.target.elements.battery.value })) done();
+    } }, el("label", {}, "Name", el("input", { name: "battery", maxlength: 40, required: "", value: b.name })),
+    el("div", { class: "form-actions" }, el("button", { class: "btn quiet", type: "button", onclick: done }, "Cancel"),
+      el("button", { class: "btn primary", type: "submit" }, "Save")));
+  }
+  return el("div", { class: "cam-row", "data-battery": b.id }, el("div", { class: "info" }, el("b", {}, b.name),
+    says ? el("span", { class: b.low && !b.missed ? "light-problem" : "" }, says) : null),
+  b.at ? el("b", { class: `battery-level${b.low ? " light-problem" : ""}` }, `${b.percent}%`) : null,
+  studio.setup ? [el("button", { class: "btn", onclick: () => { studio.renaming = b.id; renderLights(); } }, "Rename"),
+    el("button", { class: "btn", onclick: () => removeBattery(b) }, "Remove")] : null);
+}
+function batteryPart() {
+  const offer = studio.setup || !studio.lights.length;
+  if (!studio.batteries.length && !offer) return [];
+  return [el("h3", {}, "Batteries"), ...studio.batteries.map(batteryRow),
+    offer ? el("button", { class: "btn wide", ...(studio.doing ? { disabled: "" } : {}), onclick: findBatteries }, icon("plus"),
+      studio.doing === "batteries" ? "Looking…" : "Find batteries") : null,
+    offer && !studio.batteries.length ? el("p", { class: "hint" }, "For SmallRig V-lock batteries with Bluetooth, on a light, a camera or the shelf.") : null];
+}
+
 async function findLights() {
   studio.found = null;
   const answer = await lightsApi("POST", "/api/lights/find");
@@ -179,9 +218,10 @@ function renderLights() {
   studio.form = form;
   const key = focus?.closest?.("[data-light]") && [focus.closest("[data-light]").dataset.light, focus.dataset.key || focus.textContent];
   const any = studio.lights.length > 0;
-  fill($("#lightTop"), [any, studio.setup, studio.pretend, studio.naming], () => any ? [
-    el("div", { class: "choices" }, el("button", { class: "btn", onclick: () => lightsApi("POST", "/api/lights/all", { on: true }) }, "All on"),
-      el("button", { class: "btn", onclick: () => lightsApi("POST", "/api/lights/all", { on: false }) }, "All off"),
+  const some = any || studio.batteries.length > 0;
+  fill($("#lightTop"), [any, some, studio.setup, studio.pretend, studio.naming], () => some ? [
+    el("div", { class: "choices" }, any ? el("button", { class: "btn", onclick: () => lightsApi("POST", "/api/lights/all", { on: true }) }, "All on") : null,
+      any ? el("button", { class: "btn", onclick: () => lightsApi("POST", "/api/lights/all", { on: false }) }, "All off") : null,
       el("button", { class: `btn toggle${studio.setup ? " on" : ""}`, "aria-pressed": String(studio.setup),
         onclick: () => { studio.setup = !studio.setup; studio.naming = false; studio.renaming = ""; renderLights(); } }, "Set up"),
       studio.pretend ? el("span", { class: "hint" }, "Pretend lights, to try it") : null)] : []);
@@ -191,6 +231,7 @@ function renderLights() {
     ...lookRows(), studio.naming ? lookForm()
       : el("button", { class: "btn wide", onclick: () => { studio.naming = true; renderLights(); $("#lightLooks input").focus(); } }, icon("plus"), "Save this look")] : []);
   fill($("#lightAdd"), [any, studio.setup, studio.found, studio.adding, studio.doing], () => !any || studio.setup ? [addPart()] : []);
+  fill($("#lightBatteries"), [studio.batteries, any, studio.setup, studio.renaming, studio.doing], batteryPart);
   if (key && !focus.isConnected) {
     [...document.querySelectorAll(`[data-light="${key[0]}"] :is(input, button)`)].find((x) => (x.dataset.key || x.textContent) === key[1])?.focus({ preventScroll: true });
   }

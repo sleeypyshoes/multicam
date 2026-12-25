@@ -16,6 +16,12 @@ To go back to SmallGoGo: Lights, **Set up**, **Remove**, then add it in SmallGoG
 `python tools/ask_lights.py FOLDER` shows what your lights answer, for a kind that shows "the light didn't answer" though it obeys.
 `python tools/find_lights.py` only listens, and says which lights this computer hears.
 
+## Batteries
+
+**Find batteries** (in Lights, **Set up**) keeps every SmallRig V-lock battery with Bluetooth that is on and close by, wherever it is plugged
+in. Each shows its level, read again every 5 minutes, and every page says so once when one falls to 15% or less. Give them names to tell them apart.
+It only reads, and holds a battery for a second or so each time, so SmallRig's app can still use it.
+
 ## What was tried
 
 | Light | |
@@ -28,6 +34,8 @@ To go back to SmallGoGo: Lights, **Set up**, **Remove**, then add it in SmallGoG
 85% and 2 hours each time while its battery showed 97%, and the RC 100B left it blank at 33%.
 
 SmallRig doesn't document this. The protocol was worked out by others: see `multicam/vendor/meshlight/NOTICE.md`.
+
+Batteries: two real SmallRig-X99 gave 92% and 3%.
 
 ## For developers
 
@@ -43,6 +51,8 @@ SmallRig doesn't document this. The protocol was worked out by others: see `mult
 | `POST /api/lights/all` | `{on}` |
 | `POST /api/lights/check` | asks each light how it is set |
 | `PATCH`, `DELETE /api/lights/{id}` | `{name, kind}`, the kind only to put it right; `?force=1` forgets a light that can't be reached |
+| `POST /api/batteries/find`, `/check` | keeps the batteries nearby; reads the ones it has. They are in `batteries` of `GET /api/lights`: `{id, name, percent, celsius, at, low, missed}` |
+| `PATCH`, `DELETE /api/batteries/{id}` | `{name}` |
 | `POST /api/looks` | `{name, project, replace}`; 409 if there is one of that name |
 | `POST /api/looks/{id}/use`, `DELETE /api/looks/{id}` | |
 

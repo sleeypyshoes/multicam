@@ -20,6 +20,8 @@ import uuid
 from pathlib import Path
 from typing import Any, Callable
 
+from .batteries import Batteries
+
 log = logging.getLogger(__name__)
 
 MOST_LIGHTS, MOST_LOOKS = 12, 100
@@ -249,7 +251,7 @@ class MeshLights:
 class Lights:
     """``folder``: where the files are kept. None: a demo, with pretend lights and nothing saved."""
 
-    def __init__(self, folder: Path | None, emit: Callable[[dict[str, Any]], None], ble: Any = None) -> None:
+    def __init__(self, folder: Path | None, emit: Callable[[dict[str, Any]], None], ble: Any = None, radio: Any = None) -> None:
         self.file = folder / "lights.json" if folder else None
         self.lights: list[dict[str, Any]] = []
         self.looks: list[dict[str, Any]] = []
@@ -261,6 +263,7 @@ class Lights:
         self._sent: dict[str, tuple[bool, float]] = {}      # light id -> (on?, when) of the last command that went out
         self._said: dict[str, tuple[str, str]] = {}         # light id -> (how it is: "" ok away unsure, in words)
         self._saving = asyncio.Lock()
+        self.batteries = Batteries(folder, self.changed, radio)
         self._load()
 
     # ----- the file -------------------------------------------------------------
@@ -318,7 +321,8 @@ class Lights:
             how, words = self._said.get(light["id"], ("", ""))
             low, high = KELVIN[light["kind"]]
             out.append({**{k: light[k] for k in ("id", "name", "kind", "state")}, "status": how, "problem": words, "kelvin_range": [low, high]})
-        return {"lights": out, "looks": self.looks, "doing": self.doing, "pretend": self.file is None}
+        return {"lights": out, "looks": self.looks, "batteries": self.batteries.to_list(), "doing": self.doing,
+                "pretend": self.file is None}
 
     def changed(self) -> None:
         self._emit({"type": "lights", **self.to_dict()})
@@ -473,6 +477,35 @@ class Lights:
             self._said[light["id"]] = ("unsure", "The light doesn't answer") if said is None and before["on"] else ("ok", "")
             self.changed()
 
+    # ----- batteries --------------------------------------------------------------
+    async def find_batteries(self) -> int:
+        self._begin("batteries")
+        try:
+            return await self.batteries.find()
+        except LightError:
+            raise
+        except ImportError as exc:
+            raise LightError(NEEDS) from exc
+        except Exception as exc:
+            log.warning("looking for batteries: %s", exc)
+            raise LightError(NO_BLUETOOTH) from exc
+        finally:
+            self._end()
+
+    def _battery(self, battery_id: str) -> dict[str, str]:
+        try:
+            return self.batteries.get(battery_id)
+        except KeyError as exc:
+            raise LightError("That battery isn't here any more") from exc
+
+    async def rename_battery(self, battery_id: str, name: Any) -> None:
+        self._battery(battery_id)["name"] = text(name, "The name")
+        await self.batteries.save()
+
+    async def remove_battery(self, battery_id: str) -> None:
+        self._battery(battery_id)
+        await self.batteries.remove(battery_id)
+
     # ----- looks ----------------------------------------------------------------
     def look(self, look_id: str) -> dict[str, Any]:
         for look in self.looks:
@@ -512,6 +545,7 @@ class Lights:
 
     async def close(self) -> None:
         """The lights stay as they are."""
+        await self.batteries.close()
         for task in self._work.values():
             task.cancel()
         await asyncio.gather(*self._work.values(), return_exceptions=True)

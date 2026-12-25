@@ -978,6 +978,28 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
             """Frees the light for another app. ?force=1: forget it here even if it can't be reached."""
             await lights.remove(request.match_info["light_id"], request.query.get("force") == "1")
 
+        @routes.post("/api/batteries/find")
+        @light_errors
+        async def batteries_find(_request):
+            """Keeps every SmallRig battery nearby and reads them: {new: how many weren't here before}."""
+            return {"new": await lights.find_batteries()}
+
+        @routes.post("/api/batteries/check")
+        @light_errors
+        async def batteries_check(_request):
+            await lights.batteries.check()
+
+        @routes.patch("/api/batteries/{battery_id}")
+        @light_errors
+        async def batteries_rename(request: web.Request):
+            """{name}"""
+            await lights.rename_battery(request.match_info["battery_id"], (await fields(request)).get("name"))
+
+        @routes.delete("/api/batteries/{battery_id}")
+        @light_errors
+        async def batteries_remove(request: web.Request):
+            await lights.remove_battery(request.match_info["battery_id"])
+
         @routes.post("/api/looks")
         @light_errors
         async def looks_save(request: web.Request):
@@ -1076,6 +1098,7 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
 
     async def on_startup(_app):
         manager.start()
+        lights.batteries.watch()
         if manager.updater:
             manager.updater.start()
         if lan:
