@@ -821,7 +821,7 @@ function renderTop() {
 let fittedFor = "";
 function fitTopbar() {
   const bar = $(".topbar"), brand = $(".brand"), hidden = (id) => $(id).classList.contains("hidden");
-  const what = [bar.clientWidth, getComputedStyle(bar).height, hidden("#fullBtn"), hidden("#layoutBtn"), hidden("#recAllBtn"),
+  const what = [bar.clientWidth, getComputedStyle(bar).height, hidden("#homeBtn"), hidden("#fullBtn"), hidden("#layoutBtn"), hidden("#recAllBtn"),
     hidden("#lightsBtn"), hidden("#showMeBtn"), hidden("#updateBtn"), $("#updateBtn").textContent, state.version].join("|");
   if (what === fittedFor || !bar.clientWidth) return;
   fittedFor = what;
@@ -836,7 +836,7 @@ function fitTopbar() {
   if (!bar.classList.contains("fit-3")) closeMore();
 }
 
-const MORE = [["#layoutBtn", () => `Layout: ${$("#layoutLabel").textContent}`], ["#toolsBtn", () => "Tools"],
+const MORE = [["#homeBtn", () => "Back to Studio"], ["#layoutBtn", () => `Layout: ${$("#layoutLabel").textContent}`], ["#toolsBtn", () => "Tools"],
   ["#lightsBtn", () => "Lights"], ["#showMeBtn", () => "Show me how"], ["#camerasBtn", () => "Cameras"], ["#fullBtn", () => $("#fullBtn").title || "Full screen"]];
 function openMore() {
   $("#moreMenu").replaceChildren(...MORE.filter(([id]) => !$(id).classList.contains("hidden")).map(([id, label]) => {
@@ -2226,6 +2226,22 @@ function needSwitch(lan) {
     el("span", { class: "hint" }, lan.needed ? "Once on each device, for the PiPrompter too." : "Anyone on this Wi-Fi can use Multicam and the PiPrompter. Turn it on where you share the Wi-Fi with others."));
 }
 
+// Back to GORILLAGEAR Studio, while it is running and this device can reach it. Not inside the PiPrompter, which has its own.
+async function lookForStudio() {
+  if (IN_FRAME || PRACTICE || document.hidden) return;
+  const found = await api("GET", "/api/studio").catch(() => ({}));
+  if ($("#homeBtn").classList.toggle("hidden", !found.port) !== !lookForStudio.there) { lookForStudio.there = !!found.port; fitTopbar(); }
+}
+$("#homeBtn").onclick = async () => {
+  const found = await api("POST", "/api/studio", {}).catch(() => ({}));
+  if (found.shown) return;    // its own window came forward
+  if (found.port) location.href = `http://${location.hostname}:${found.port}/`;
+  else lookForStudio();       // closed in the meantime
+};
+lookForStudio();
+setInterval(lookForStudio, 10000);
+document.addEventListener("visibilitychange", lookForStudio);
+
 function renderLan() {
   const box = $("#lanBox"), lan = state.lan;
   if (!lan) return;
@@ -2239,11 +2255,12 @@ function renderLan() {
     kids.push(el("span", { class: "hint" }, "This app was started to listen on the whole network" + (lan.needed ? "; phones need the PIN below." : ".")),
       needSwitch(lan), ...(lan.needed ? [el("div", { class: "pin" }, lan.pin), pinForm()] : []));
   } else {
-    const url = lan.urls[0];
+    const doors = lan.studio_urls?.length ? lan.studio_urls : lan.urls, url = doors[0];
     kids.push(el("div", { class: "lan-on" },
       el("div", { style: "display:flex;flex-direction:column;gap:8px" },
         el("span", { class: "hint" }, "On the phone, open"),
-        ...(lan.urls.length ? lan.urls.map((u) => el("span", { class: "url" }, u)) : [el("span", { class: "warn" }, "No network address")]),
+        ...(doors.length ? doors.map((u) => el("span", { class: "url" }, u)) : [el("span", { class: "warn" }, "No network address")]),
+        lan.studio_urls?.length ? el("span", { class: "hint" }, "That is Studio. Press Multicam there.") : null,
         ...(!lan.needed ? [] : [el("span", { class: "hint" }, "and enter the PIN"),
         el("div", { class: "pin" }, lan.pin),
         el("div", { class: "row" }, el("button", { class: "btn quiet",
