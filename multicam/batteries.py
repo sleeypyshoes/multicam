@@ -124,7 +124,7 @@ class Batteries:
             if new:
                 await self.save()
             await self._read(near)
-        self.watch()
+        self.watch(EVERY)
         return len(new)
 
     async def check(self) -> None:
@@ -151,12 +151,13 @@ class Batteries:
                 self._missed.add(b["id"])
             self._changed()
 
-    def watch(self) -> None:
+    def watch(self, first: float = 0.0) -> None:
         """Reads them now and then from here on, so that a low one is noticed with the page closed."""
         if self.all and self._watch is None:
-            self._watch = asyncio.get_running_loop().create_task(self._again(), name="batteries")
+            self._watch = asyncio.get_running_loop().create_task(self._again(first), name="batteries")
 
-    async def _again(self) -> None:
+    async def _again(self, first: float) -> None:
+        await asyncio.sleep(first)
         while True:
             await self.check()
             await asyncio.sleep(EVERY)

@@ -469,6 +469,8 @@ class Lights:
             except LightError as exc:
                 self._say(light, "away", str(exc))
                 continue
+            if said and not before["on"] and not said.get("brightness"):
+                said.pop("brightness", None)      # turned down to nothing and off: "on" must still give light
             if said and light["state"] == before:
                 try:
                     light["state"] = checked(before, said, light["kind"])

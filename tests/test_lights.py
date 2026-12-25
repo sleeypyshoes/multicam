@@ -168,6 +168,12 @@ async def test_knobs_used_on_the_light_show_here(tmp_path):
     await lights.check()
     state = lights.get(colour)["state"]
     assert (state["mode"], state["kelvin"], state["brightness"]) == ("white", 3000, 18)
+    # Off, and its knob turned down to nothing, as a real RC 100B said: "on" from the page must still give light
+    lights.set(colour, {"on": False})
+    await idle(lights)
+    a.status_frame = lq.encode_control_frame(4, [0x11, 0xF8, 0, 50])
+    await lights.check()
+    assert (lights.get(colour)["state"]["kelvin"], lights.get(colour)["state"]["brightness"]) == (4600, 18)
     await lights.close()
 
 
