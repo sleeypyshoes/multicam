@@ -188,13 +188,21 @@ async def test_a_real_start_and_stop(folder, tmp_path, unused_tcp_port):
         proc = subprocess.Popen(start + more, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
             async with ClientSession() as http:
-                for _ in range(100):
+                for _ in range(300):            # a busy shared machine can take most of a minute to start Python
                     try:
                         await http.get(f"http://127.0.0.1:{unused_tcp_port}/api/ping")
                         break
                     except ClientConnectionError:
                         await asyncio.sleep(0.2)
+                else:
+                    raise AssertionError(f"the app never answered (it ended with {proc.poll()})")
+            # The app answers a moment before it has written its note (window.start_site), so give the note that moment
+            for _ in range(50):
+                if more or file.exists():
+                    break
+                await asyncio.sleep(0.1)
             if more:
+                await asyncio.sleep(0.5)
                 assert not file.exists(), "a demo isn't the app"
             else:
                 assert json.loads(file.read_text())["port"] == unused_tcp_port

@@ -79,6 +79,13 @@ records as normal. The choice is saved in `~/.config/multicam-relay/settings.jso
 The monitor shows each box's version under the camera's name, in amber if it
 differs from the monitor's own version (update the box to match).
 
+From 0.21.3 a box takes new software only from a monitor it knows. It gets to know
+a monitor by itself in its first 10 minutes switched on, and remembers up to eight
+of them in `~/.config/multicam-relay/monitors.json`. If an update is refused, switch
+the box off and on, and update it within 10 minutes. Pictures, settings and recording
+are not part of this: they stay open to the network the box is on. A box updated
+from an older version gets to know the monitor that updated it.
+
 From 0.17.0 the box asks the A7 III whether it is really recording, so the monitor sees a stop at the 29-minute limit or on the camera's own
 button. A box with an older version can't say: past 29 minutes its camera then shows "REC?".
 
