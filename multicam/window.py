@@ -164,11 +164,11 @@ async def start_site(app: web.Application, host: str, port: int, window: bool = 
 
 async def _serve(app: web.Application, host: str, port: int, window: bool = True) -> None:
     """Serve, and with ``window`` show it in a browser's app window (the fallback window)."""
+    if not window and app.get("presence"):
+        app["presence"].close_on_stop()      # before start_site writes the note, or a stop just after it leaves the note behind
     runner, port = await start_site(app, host, port, window)
     try:
         if not window:
-            if app.get("presence"):
-                app["presence"].close_on_stop()
             await (app.get("quit") or asyncio.Event()).wait()
             return
         write_running(port)
