@@ -487,3 +487,33 @@ def test_a_lock_that_is_never_released_doesnt_stop_multicam(folder, monkeypatch,
     other.communicate(timeout=10)
     here.installed()
     assert here.installed_file.exists()
+
+
+# ----- Studio as the front door --------------------------------------------------------
+@pytest.mark.parametrize("open_to_all", [True, False])
+async def test_the_way_back_to_studio(tmp_path, folder, aiohttp_client, open_to_all):
+    """While Studio runs here its address is the one phones are given, and a press on Home brings its window forward."""
+    from aiohttp import web
+    from aiohttp.test_utils import TestServer
+    shown = []
+
+    async def ping(_request):
+        return web.json_response({"id": "hub", "open": open_to_all})
+
+    async def show(_request):
+        shown.append(1)
+        return web.json_response({})
+    hub = web.Application()
+    hub.router.add_get("/api/ping", ping)
+    hub.router.add_post("/api/window/show", show)
+    manager, lan = app_for(tmp_path, lan_access=True)
+    client = await aiohttp_client(make_app(manager, lan=lan))
+    assert await (await client.get("/api/studio")).json() == {"port": 0, "shown": False}
+    async with TestServer(hub, host="127.0.0.1") as running:
+        (folder / "running").mkdir(parents=True, exist_ok=True)
+        (folder / "running/hub.json").write_text(json.dumps({"port": running.port, "pid": 1}), encoding="utf-8")
+        assert await (await client.get("/api/studio")).json() == {"port": running.port, "shown": False} and not shown
+        assert (await (await client.post("/api/studio", json={})).json())["shown"] is True and shown
+        doors = (await (await client.get("/api/lan")).json())["studio_urls"]
+        assert all(u.endswith(f":{running.port}/") for u in doors) and len(doors) == (len(lan.urls()) if open_to_all else 0)
+    assert await (await client.get("/api/studio")).json() == {"port": 0, "shown": False}      # closed since
