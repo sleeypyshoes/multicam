@@ -1,12 +1,18 @@
 # Builds the Windows app and installer and publishes a GitHub release when a v* tag is pushed.
 # Run it by hand (Actions > Release > Run workflow) to build without releasing: the files are
-# then kept as the run's artifact.
+# then kept as the run's artifact. By hand on main with "publish" ticked, it releases the version
+# in multicam/__init__.py and makes its tag; a version that is out already is refused.
 name: Release
 
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish a release (only from main)"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -20,6 +26,18 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+
+      - name: Check the version isn't out yet
+        if: inputs.publish
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ("${{ github.ref }}" -ne "refs/heads/main") { throw "Releases are made from main only" }
+          $v = (Select-String -Path multicam/__init__.py -Pattern '__version__ = "(.+)"').Matches[0].Groups[1].Value
+          $out = gh api "repos/${{ github.repository }}/tags?per_page=100" --jq '.[].name'
+          if ($LASTEXITCODE -ne 0) { throw "Couldn't read the tags" }
+          if ($out -contains "v$v") { throw "v$v is out already" }
 
       - name: Install Python packages
         run: |
@@ -77,12 +95,12 @@ jobs:
           if-no-files-found: error
 
       - name: Publish the release
-        if: startsWith(github.ref, 'refs/tags/')
+        if: startsWith(github.ref, 'refs/tags/') || inputs.publish
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $v = "${{ github.ref_name }}".TrimStart("v")
+          $v = (Select-String -Path multicam/__init__.py -Pattern '__version__ = "(.+)"').Matches[0].Groups[1].Value
           $notes = @"
           **Windows:** download **MulticamViewer-Setup-$v.exe** and run it. No admin rights needed; it installs to your user folder with a Start menu shortcut, and later versions update from inside the app. Your cameras and settings (in ``%USERPROFILE%\.multicam``) are kept.
 
@@ -92,7 +110,7 @@ jobs:
 
           Other files: **MulticamViewer-portable-$v.zip** (the app without installing), **multicam-viewer-v$v.zip** (source, for the Raspberry Pi and relay boxes). Each has a ``.sha256``.
           "@
-          $whatsNew = "docs/release-notes/${{ github.ref_name }}.md"
+          $whatsNew = "docs/release-notes/v$v.md"
           if (Test-Path $whatsNew) { $notes = (Get-Content $whatsNew -Raw) + "`n" + $notes }
           $files = Get-ChildItem dist -File | Where-Object { $_.Name -match '\.(zip|exe|sha256)$' } | ForEach-Object { $_.FullName }
-          gh release create "${{ github.ref_name }}" $files --title "Multicam Viewer $v" --notes $notes
+          gh release create "v$v" $files --target "${{ github.sha }}" --title "Multicam Viewer $v" --notes $notes
