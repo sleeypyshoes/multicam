@@ -426,13 +426,34 @@ async def test_pi_hardware_path(fake_camera, monkeypatch):
         await wait_for(lambda: time.monotonic() - start > 1.5)   # (asyncio.sleep is shortened here)
         span = time.monotonic() - start
         rate_in, rate_out = (len(procs[0].got) - fed) / span, (cam.frames.seq - seq) / span
-        assert rate_in > 20 and 9 <= rate_out <= 16    # 30 fps in, capped at Light's 15
+        # Capped at Light's 15. No lower limit here: a busy computer gets the pretend camera's pictures
+        # in bunches, and the cap rightly lets one of each bunch through (its rate: the next test).
+        assert rate_in > 20 and 0 < rate_out <= 16
         await cam.set_preview("preview_quality", "Balanced")
         await wait_for(lambda: len(procs) == 2)
         assert "video/x-raw,width=320,height=180" in procs[1].command
         assert "extra-controls=c,compression_quality=70" in procs[1].command
     finally:
         await cam.stop()
+
+
+async def test_the_preview_quality_caps_the_frame_rate():
+    """By a made-up clock, 30 pictures a second in: Light shows 15 of them, Camera max every one."""
+    cam = DjiOsmoCamera("d8", "Nano", {})
+
+    def shown(start):
+        count = 0
+        for i in range(60):
+            now = start + i / 30
+            if cam._paced(now):
+                cam._last_jpeg = now
+                count += 1
+        return count / 2
+
+    await cam.set_preview("preview_quality", "Light")
+    assert 14 <= shown(1000.0) <= 16
+    await cam.set_preview("preview_fps", "Camera max")
+    assert shown(2000.0) == 30
 
 
 async def test_a_failed_pairing_is_not_reused(fake_camera, monkeypatch):
