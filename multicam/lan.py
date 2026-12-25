@@ -36,6 +36,7 @@ from typing import Any
 from aiohttp import web
 from yarl import URL
 
+from .addresses import own_addresses
 from .grants import KEY_HEADER, Grants
 from .signin import COOKIE, COOKIE_AGE, FORWARDED, PIN_IS, SignIns, hash_of, name_from, near, new_pin, new_token, now_ms, only_framed_by_us
 
@@ -127,11 +128,7 @@ def lan_addresses() -> list[str]:
             found.append(s.getsockname()[0])
     except OSError:
         pass
-    try:
-        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
-            found.append(info[4][0])
-    except OSError:
-        pass
+    found += own_addresses()
     out = []
     for a in found:
         ip = ipaddress.ip_address(a)

@@ -15,6 +15,7 @@ import threading
 import time
 from collections.abc import Callable
 
+from ...addresses import own_addresses
 from .datalink import DUMP_DIR, Datalink, poke
 from .protocol import ADDR_WIFI, CAMERA_HOST, DATALINK_PORT, POKE_PORT
 from .util import log
@@ -30,12 +31,7 @@ MAX_CANDIDATES = 8
 def local_addresses() -> list[str]:
     """This computer's private IPv4 addresses (Ethernet, Wi-Fi, a hotspot it runs), most likely first: the
     one the default route uses, then a Windows hotspot, then the rest (virtual machine networks...)."""
-    found = set()
-    try:
-        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
-            found.add(info[4][0])
-    except OSError:
-        pass
+    found = set(own_addresses())
     primary = local_ip_towards("192.0.2.1")          # the address the default route uses (no packet sent)
     found.add(primary)
     usable = []

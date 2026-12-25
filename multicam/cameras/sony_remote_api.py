@@ -29,6 +29,7 @@ from typing import Any
 
 import aiohttp
 
+from ..addresses import own_addresses
 from .base import Camera, CameraError
 from .runtime import same_storage, storage_info
 
@@ -134,11 +135,7 @@ def build_liveview_packet(jpeg: bytes, seq: int = 0, padding: int = 0) -> bytes:
 # --------------------------------------------------------------------------
 def local_addresses() -> list[str]:
     """This computer's IPv4 addresses, or [""] (system default) if they can't be listed."""
-    try:
-        infos = socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET)
-    except OSError:
-        return [""]
-    addrs = {i[4][0] for i in infos if not i[4][0].startswith("127.")}
+    addrs = {a for a in own_addresses() if not a.startswith("127.")}
     return [*sorted(addrs), ""]
 
 

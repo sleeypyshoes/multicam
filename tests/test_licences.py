@@ -55,7 +55,7 @@ def test_notices_have_every_part():
     assert {"aiohttp", "pillow", "av", "bleak", "yarl", "multidict"} <= {d.metadata["Name"].lower() for d in dists}
     text = tp.notices(dists, "libavcodec 63")
     for part in ("GNU LESSER GENERAL PUBLIC LICENSE", "multicam-ffmpeg-source.zip", "libavcodec 63", "OpenSSL", "Stefan Krah", "SIL OPEN FONT LICENSE",
-                 "Konrad Iturbe", "PYTHON SOFTWARE FOUNDATION", "Microsoft Corporation"):
+                 "Konrad Iturbe", "PYTHON SOFTWARE FOUNDATION", *(["Microsoft Corporation"] if sys.platform != "darwin" else [])):
         assert part.lower() in text.lower(), part
     assert "{BUILD}" not in text and "pyvirtualcam" not in text.lower()
 

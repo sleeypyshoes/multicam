@@ -132,15 +132,17 @@ jobs:
         run: |
           brew install nasm pkg-config
           python -m pip install --upgrade pip
-          python -m pip install "aiohttp>=3.9" "Pillow>=10" "bleak>=1.0" pyinstaller delocate pytest pytest-asyncio pytest-aiohttp
+          python -m pip install "aiohttp>=3.9" "Pillow>=10" "bleak>=1.0" "av>=14" pyinstaller delocate pytest pytest-asyncio pytest-aiohttp
+
+      - name: Tests
+        run: |
+          sudo ifconfig lo0 alias 127.0.0.2 up       # a second address, which a test listens on: other systems have it
+          python -m pytest -q -p no:warnings
 
       - name: Video library without GPL code (FFmpeg and PyAV from source)
         run: |
           python scripts/build-video.py
-          python -m pip install --no-deps dist/video/av-*.whl
-
-      - name: Tests
-        run: python -m pytest -q -p no:warnings
+          python -m pip install --force-reinstall --no-deps dist/video/av-*.whl
 
       - name: Build and test the app and its disk image
         run: python scripts/build-mac.py
