@@ -18,10 +18,12 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+from pathlib import Path
 from typing import Any
 
 import aiohttp
 
+from .. import boxkey
 from .base import FOCUS_POINT, FOCUS_RESET, Camera, CameraError
 
 log = logging.getLogger(__name__)
@@ -87,6 +89,21 @@ class RelayCamera(Camera):
         # The box's app version: "" for a box from before v0.7.2 (which doesn't say), None until reached
         self.box_version: str | None = None
         self._remote_battery_time: dict[str, Any] | None = None
+        # Where this monitor keeps its key for relay boxes (the manager says; None: one for as long as it runs)
+        self.key_file: Path | None = None
+        # Whether the box knows this monitor, so takes new software from it: None for an older box, or not asked yet
+        self.box_knows: bool | None = None
+
+    async def _meet(self) -> None:
+        """Tell the box who this monitor is. A box from before 0.21.3 has nothing to tell, and needs nothing."""
+        if not self._session:
+            return
+        try:
+            async with self._session.post(f"{self.base}/api/box/meet", headers={boxkey.KEY_HEADER: boxkey.monitor_key(self.key_file)},
+                                          timeout=aiohttp.ClientTimeout(total=8)) as r:
+                self.box_knows = None if r.status in (404, 405) else r.status == 200
+        except (aiohttp.ClientError, asyncio.TimeoutError):
+            self.box_knows = None
 
     def battery_time(self, now: float | None = None) -> dict[str, Any] | None:
         if self.state.connected and self._remote_battery_time is not None:
@@ -191,6 +208,7 @@ class RelayCamera(Camera):
                     raise CameraError("The relay box has no camera set up")
                 self._remote_id = cam["id"]
                 self._mirror(cam)
+                await self._meet()
                 await asyncio.gather(self._watch_state(), self._watch_stream())
             finally:
                 self._session = None
@@ -258,8 +276,11 @@ class RelayCamera(Camera):
         if not self.base:
             raise CameraError("Relay box not reachable")
         url = f"{self.base}/api/box/update"
-        headers = {"Content-Type": "application/zip", "X-Sha256": hashlib.sha256(zip_bytes).hexdigest(),
-                   "X-Version": version}
+        sha256 = hashlib.sha256(zip_bytes).hexdigest()
+        headers = {"Content-Type": "application/zip", "X-Sha256": sha256, "X-Version": version,
+                   boxkey.SIGNATURE_HEADER: boxkey.sign(boxkey.monitor_key(self.key_file), sha256)}
+        if not self.box_knows:
+            await self._meet()        # a box just switched on may know this monitor now
         self.state.note = f"Sending v{version} to the relay box…"
         self.notify()
         try:

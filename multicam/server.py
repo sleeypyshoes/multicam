@@ -23,7 +23,7 @@ from pathlib import Path
 from aiohttp import WSMsgType, web
 from yarl import URL
 
-from . import API_VERSION, __version__, guides, practice, selfupdate, suite
+from . import API_VERSION, __version__, boxkey, guides, practice, selfupdate, suite
 from .cameras.base import CameraHeld
 from .cameras import DRIVER_FIELDS, DRIVERS, SETTING_LABELS, CameraError
 from .cameras.dji_osmo import discover as dji_discover
@@ -140,6 +140,11 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
     app["desktop"] = {}             # the desktop window's hooks (see window.py)
     app["quit"] = asyncio.Event()   # set to close the desktop window and quit (see window.py)
     routes = web.RouteTableDef()
+    monitors = None                 # on a relay box: the monitors it takes new software from (see boxkey.py)
+    if box:
+        beside = box.get("state_file")
+        monitors = boxkey.Monitors(box.get("monitors_file") or (Path(beside).with_name("monitors.json") if beside else None),
+                                   box.get("on_for") or boxkey.switched_on_for)
 
     def cam_or_404(request: web.Request):
         try:
@@ -865,6 +870,17 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
             return json_error(str(exc))
         return web.json_response({"ok": True, "version": version})
 
+    @routes.post("/api/box/meet")
+    async def box_meet(request: web.Request):
+        """Relay box only: a monitor says who it is, so that this box takes new software from it later."""
+        if not box:
+            raise web.HTTPNotFound(text="Not a relay box")
+        if not on_local_network(request.remote):
+            return json_error("Only from the local network", 403)
+        if not monitors.meet(request.headers.get(boxkey.KEY_HEADER, "")):
+            return json_error(boxkey.TOO_LATE, 403)
+        return web.json_response({"ok": True})
+
     @routes.post("/api/box/update")
     async def box_update(request: web.Request):
         """Relay box only: install a release zip sent by a monitor on the same network, then restart."""
@@ -872,10 +888,14 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
             raise web.HTTPNotFound(text="Not a relay box")
         if not on_local_network(request.remote):
             return json_error("Updates are only accepted from the local network", 403)
+        sha256 = request.headers.get("X-Sha256", "")
+        if not monitors.takes(sha256, request.headers.get(boxkey.SIGNATURE_HEADER, "")):
+            log.warning("refused an update from %s: not a monitor this box knows", request.remote)
+            return json_error(boxkey.NOT_KNOWN, 403)
         data = await request.read()
         try:
             version = await asyncio.to_thread(
-                selfupdate.install_box_update, data, request.headers.get("X-Sha256", ""),
+                selfupdate.install_box_update, data, sha256,
                 Path(box["app_dir"]), __version__, box.get("work_dir"), box.get("state_file"))
         except selfupdate.UpdateError as exc:
             return json_error(str(exc))
