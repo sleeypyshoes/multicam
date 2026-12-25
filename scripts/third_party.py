@@ -35,7 +35,7 @@ PARTS = [
     ("Microsoft Edge WebView2 SDK", "BSD 3-Clause (Microsoft)", "webview2.txt"),
 ]
 ONLY_WINDOWS = {"Microsoft Edge WebView2 SDK"}
-NO_TEXT = {"proxy_tools": "proxy_tools.txt"}      # packages that forgot theirs
+NO_TEXT = {"pyobjc-core": "pyobjc.txt", "pyobjc-framework-libdispatch": "pyobjc.txt", "proxy_tools": "proxy_tools.txt"}      # packages that forgot theirs
 
 
 class Refused(Exception):

@@ -1,9 +1,9 @@
 Multicam shows the cameras' pictures with FFmpeg (https://ffmpeg.org), through PyAV. FFmpeg is free
 software under the GNU Lesser General Public License, version 2.1 or later. Multicam uses it unchanged,
-as separate DLL files in the "_internal" folder, which you may replace with your own build.
+as separate library files inside the app, which you may replace with your own build.
 
 This build:
 {BUILD}
 
-Its complete source, with the script it was built with, is published with every Windows release:
+Its complete source, with the script it was built with, is published with every release:
 the file "multicam-ffmpeg-source.zip" at https://github.com/sleeypyshoes/multicam/releases
