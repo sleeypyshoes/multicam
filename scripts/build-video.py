@@ -82,7 +82,8 @@ def on_a_mac(work: Path, wheels: Path) -> None:
     subprocess.run(["make", "install"], cwd=source, env=env, check=True)
     print("== PyAV", flush=True)
     subprocess.run([sys.executable, "-m", "pip", "wheel", str(sdist), "--no-deps", "-w", str(work / "raw")], check=True,
-                   env={**env, "PKG_CONFIG_PATH": str(ff / "lib/pkgconfig"), "ARCHFLAGS": f"-arch {platform.machine()}"})
+                   env={**env, "PKG_CONFIG_PATH": str(ff / "lib/pkgconfig"), "ARCHFLAGS": f"-arch {platform.machine()}",
+                        "_PYTHON_HOST_PLATFORM": f"macosx-{OLDEST_MAC}-{platform.machine()}"})     # not "universal2", which it isn't
     raw = next((work / "raw").glob("av-*.whl"))
     subprocess.run(["delocate-wheel", "-v", "-w", str(wheels), str(raw)], check=True)
     print("built", *(p.name for p in wheels.iterdir()))
