@@ -59,6 +59,15 @@ def control(c: Any) -> dict[str, Any]:
     return out
 
 
+def axis(a: Any) -> dict[str, Any]:
+    """One way that something can move."""
+    out = {"key": a["key"], "label": words(a["label"], 40), "min": a["min"], "max": a["max"], "fastest": a["fastest"], "unit": words(a.get("unit"), 8)}
+    if not KEY.fullmatch(out["key"]) or not out["label"] or not all(number(out[k]) for k in ("min", "max", "fastest")) or out["min"] >= out["max"] \
+            or out["fastest"] <= 0:
+        raise ValueError("an axis")
+    return out
+
+
 def wanted(c: dict[str, Any], value: Any) -> Any:
     """What a person set this control to, as the plug-in gets it."""
     kind = c["type"]
@@ -85,6 +94,8 @@ class Worker:
         self.can: list[str] = []
         self.controls: list[dict[str, Any]] = []
         self.values: dict[str, Any] = {}
+        self.axes: list[dict[str, Any]] = []      # of something that moves, and where it is on each
+        self.at: dict[str, float] = {}
         self.recording: bool | None = None        # None: it never said
         self.battery: int | None = None
         self.picture: dict[str, Any] | None = None
@@ -196,7 +207,7 @@ class Worker:
         self._tell({"do": "data", "char": char, "body": base64.b64encode(data[:MOST]).decode()})
 
     async def do(self, what: str, wait: float = DONE, **more: Any) -> None:
-        """set, light, record, stop or bye. Returns once the plug-in says it is done, KitError if it can't."""
+        """set, move, light, record, stop or bye. Returns once the plug-in says it is done, KitError if it can't."""
         if not self._proc or self._over.done() or (what != "bye" and not self.ready):
             raise KitError("Not connected")
         if what != "bye" and what not in self.can:
@@ -279,7 +290,7 @@ class Worker:
                 self.keep(m["value"])
             return
         if say == "can":
-            self.can = [c for c in ("set", "stop", "light", "record") if c in m["can"]]
+            self.can = [c for c in ("set", "move", "stop", "light", "record") if c in m["can"]]
         elif say == "ready":
             self.ready = True
             if not self._ready.done():
@@ -294,6 +305,13 @@ class Worker:
             values = {k: v for k, v in m["values"].items() if KEY.fullmatch(k) and plain(v)}
             if len(self.values | values) <= 200:
                 self.values.update(values)
+        elif say == "axes":
+            axes = [axis(a) for a in m["axes"][:6]]
+            if len({a["key"] for a in axes}) != len(axes):
+                raise ValueError("two axes with one key")
+            self.axes, self.at = axes, {}
+        elif say == "at":
+            self.at.update({a["key"]: float(m["at"][a["key"]]) for a in self.axes if number(m["at"].get(a["key"]))})
         elif say == "note":
             self.note = words(m.get("text"))
         elif say == "recording":

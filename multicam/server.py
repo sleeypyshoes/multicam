@@ -1098,12 +1098,68 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
         async def kit_stop(request: web.Request):
             await kit.halt(request.match_info["device_id"])
 
+        @routes.post("/api/kit/{device_id}/go")
+        @light_errors
+        async def kit_go(request: web.Request):
+            """{to: {axis: where}}: there, at the speed that is set."""
+            await kit.moves.go(request.match_info["device_id"], (await fields(request)).get("to"))
+
+        @routes.post("/api/kit/{device_id}/jog")
+        @light_errors
+        async def kit_jog(request: web.Request):
+            """{axis, way: -1 | 1, on}: while a button is held. True needs saying again twice a second."""
+            data = await fields(request)
+            await kit.moves.jog(request.match_info["device_id"], data.get("axis"), data.get("way"), data.get("on"))
+
+        # Moves made of keyframes, for any of them together (kit/moves.py)
+        @routes.post("/api/moves")
+        @light_errors
+        async def move_add(request: web.Request):
+            """{name, devices: [id]}"""
+            data = await fields(request)
+            return {"id": (await kit.moves.add(data.get("name"), data.get("devices")))["id"]}
+
+        @routes.patch("/api/moves/{move_id}")
+        @light_errors
+        async def move_change(request: web.Request):
+            """{name?, repeat?: "once" | "back", pace?: %}"""
+            await kit.moves.change(request.match_info["move_id"], await fields(request))
+
+        @routes.delete("/api/moves/{move_id}")
+        @light_errors
+        async def move_remove(request: web.Request):
+            await kit.moves.remove(request.match_info["move_id"])
+
+        @routes.post("/api/moves/{move_id}/play")
+        @light_errors
+        async def move_play(request: web.Request):
+            await kit.moves.play(request.match_info["move_id"])
+
+        @routes.post("/api/moves/{move_id}/stop")
+        @light_errors
+        async def move_stop(request: web.Request):
+            await kit.moves.end(request.match_info["move_id"])
+
+        @routes.post("/api/moves/{move_id}/go")
+        @light_errors
+        async def move_go(request: web.Request):
+            """{frame: 0}: to that keyframe, at the speeds that are set."""
+            await kit.moves.go_to(request.match_info["move_id"], (await fields(request)).get("frame"))
+
+        @routes.post("/api/moves/{move_id}/frame")
+        @light_errors
+        async def move_frame(request: web.Request):
+            """{}: a new keyframe where everything is now. {frame, here?, seconds?, hold?, remove?}: changes one."""
+            data = await fields(request)
+            await kit.moves.frame(request.match_info["move_id"], data.get("frame"), data)
+
         @routes.patch("/api/kit/{device_id}")
         @light_errors
         async def kit_change(request: web.Request):
-            """{name?, options?, beside?}. beside: whether its main controls show under the cameras."""
+            """{name?, options?, beside?, camera?, speed?}. beside: whether its main controls show under the cameras. camera: the one on it."""
             data = await fields(request)
-            await kit.change(request.match_info["device_id"], data.get("name"), data.get("options"), data.get("beside"))
+            await kit.change(request.match_info["device_id"], data.get("name"), data.get("options"), data.get("beside"),
+                             data.get("camera"), data.get("speed"))
 
         @routes.delete("/api/kit/{device_id}")
         @light_errors

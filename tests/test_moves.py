@@ -1,0 +1,243 @@
+"""Speed, held buttons, keyframes and moves with several devices, and the live picture that leaves a camera before it turns round (kit/moves.py)."""
+
+import asyncio
+import time
+
+import pytest
+from test_kit import studio, until  # noqa: F401 - studio is a fixture
+
+from multicam.kit import KitError
+from multicam.manager import CameraManager
+
+MOVER = """
+import time
+at, going = {"slide": 0.0, "pan": 0.0}, []
+FASTEST = 100
+def now():
+    if going:
+        began, seconds, frm, to = going
+        part = min(1, (time.monotonic() - began) / seconds)
+        at.update({k: frm[k] + (to[k] - frm[k]) * part for k in to})
+async def tell():
+    while True:
+        now()
+        say("at", at=at)
+        await asyncio.sleep(0.02)
+async def connect():
+    say("can", can=["move", "stop"])
+    say("axes", axes=[dict(key=k, label=k, min=0, max=100, unit="%", fastest=FASTEST) for k in at])
+    say("at", at=at)
+    globals()["telling"] = asyncio.create_task(tell())
+async def on_move(m):
+    now()
+    going[:] = [time.monotonic(), m["seconds"], dict(at), m["to"]]
+    say("note", text="move %s %.1f" % (sorted(m["to"].items()), m["seconds"]))
+async def on_stop(m):
+    now()
+    going.clear()
+    say("note", text="stopped")
+"""
+
+
+@pytest.fixture
+async def rig(studio, tmp_path, monkeypatch):  # noqa: F811
+    """Two sliders and three cameras, the first of them on the first slider."""
+    monkeypatch.setattr("multicam.kit.moves.SETTLE", 0.05)
+    monkeypatch.setattr("multicam.kit.moves.LEAD", 0.2)
+    monkeypatch.setattr("multicam.kit.moves.LATE", 0.5)
+    monkeypatch.setattr("multicam.kit.moves.HELD", 0.4)
+    studio.add("mine.rail", "slider", {"how": "none"}, MOVER)
+
+    class Rig:
+        async def add(self, name):
+            d = await self.kit.add("mine.rail", name, {})
+            await until(lambda: d.ready and d.worker.at)
+            await self.kit.change(d.entry["id"], speed=100)
+            return d.entry["id"], d
+    r = Rig()
+    r.manager = CameraManager(tmp_path / "config.json")
+    r.kit, r.moves, r.switcher = r.manager.kit, r.manager.kit.moves, r.manager.switcher
+    r.kit.start()
+    for name in ("One", "Two", "Three"):
+        cam = await r.manager.add({"driver": "simulated", "name": name})
+        cam.state.connected = True
+    r.cams = [c.id for c in r.manager.cameras]
+    yield r
+    await r.manager.stop()
+
+
+async def test_speed_and_where(rig):
+    one, d = await rig.add("One")
+    await rig.kit.change(one, speed=50)
+    await rig.moves.go(one, {"slide": 250})
+    assert d.worker.note == "move [('slide', 100.0)] 2.0", "kept in its range, at half the speed"
+    await rig.kit.halt(one)
+    await asyncio.sleep(0.05)
+    here = d.worker.at["slide"]
+    await asyncio.sleep(0.1)
+    assert d.worker.at["slide"] == here < 50
+    for bad in ({}, {"up": 3}, None, {"slide": "far"}):
+        with pytest.raises(KitError):
+            await rig.moves.go(one, bad)
+    with pytest.raises(KitError):
+        await rig.kit.change(one, speed="fast")
+    assert rig.kit.to_dict()["devices"][0]["speed"] == 50
+
+
+async def test_a_held_button_lets_go_by_itself(rig):
+    one, d = await rig.add("One")
+    await rig.moves.jog(one, "slide", 1, True)
+    await asyncio.sleep(0.25)
+    await rig.moves.jog(one, "slide", 1, True)
+    await asyncio.sleep(0.25)
+    assert d.worker.note.startswith("move"), "said again in time"
+    await until(lambda: d.worker.note == "stopped", 1)
+    assert 20 < d.worker.at["slide"] < 95
+    await rig.moves.jog(one, "slide", -1, True)
+    await rig.moves.jog(one, "slide", -1, False)
+    assert d.worker.note == "stopped"
+    with pytest.raises(KitError):
+        await rig.moves.jog(one, "slide", 5, True)
+
+
+async def two_frames(rig, devices, a, b, **last):
+    m = await rig.moves.add("Slide", [d for d, _ in devices])
+    for to in (a, b):
+        for d, _ in devices:
+            await rig.moves.go(d, to)
+        await until(lambda: all(abs(x.worker.at["slide"] - to["slide"]) < 0.1 for _, x in devices))
+        await rig.moves.frame(m["id"], None, {})
+    if last:
+        await rig.moves.frame(m["id"], 1, last)
+    return m
+
+
+async def test_two_sliders_arrive_together(rig, tmp_path):
+    one, two = await rig.add("One"), await rig.add("Two")
+    await rig.kit.change(two[0], speed=50)
+    m = await two_frames(rig, [one, two], {"slide": 0}, {"slide": 40}, seconds=0.6)
+    began = time.monotonic()
+    await rig.moves.play(m["id"])
+    assert rig.kit.to_dict()["moves"][0]["playing"] == 0
+    with pytest.raises(KitError, match="Stop the move first"):
+        await rig.moves.frame(m["id"], None, {})
+    await until(lambda: m["id"] not in rig.moves.playing)
+    assert 1.3 < time.monotonic() - began < 2.2, "0.8 s to the start at the slower one's speed, then 0.6 s"
+    assert one[1].worker.note == two[1].worker.note == "move [('pan', 0.0), ('slide', 40.0)] 0.6"
+    # Never faster than the slowest can go
+    await rig.moves.frame(m["id"], 1, {"seconds": 0.2})
+    await rig.moves.play(m["id"])
+    await until(lambda: rig.moves.next[m["id"]] == 1)
+    await until(lambda: one[1].worker.note.endswith("0.4"))
+    # Another move can't take the same slider, and a person who takes one over stops them both
+    other = await rig.moves.add("Other", [two[0]])
+    other["frames"] = [{"at": {two[0]: {"slide": v}}, "seconds": 1.0, "hold": 0.0} for v in (0, 9)]
+    with pytest.raises(KitError, match="Two is in Slide"):
+        await rig.moves.play(other["id"])
+    await rig.moves.go(two[0], {"slide": 5})
+    assert one[1].worker.note == "stopped" and two[1].worker.note.startswith("move") and not rig.moves.playing
+    # Kept, and one that is removed leaves its moves
+    from multicam.kit import Kit
+    again = Kit(tmp_path, lambda _m: None)
+    assert [x["name"] for x in again.moves.moves] == ["Slide", "Other"] and again.moves.moves[0] == m
+    await rig.kit.remove(two[0])
+    assert [x["name"] for x in rig.moves.moves] == ["Slide"] and list(m["frames"][0]["at"]) == [one[0]]
+
+
+async def test_stop_stops_all_of_a_move(rig):
+    one, two = await rig.add("One"), await rig.add("Two")
+    m = await two_frames(rig, [one, two], {"slide": 0}, {"slide": 50}, seconds=5)
+    for stop in (lambda: rig.kit.halt(one[0]), rig.kit.halt, lambda: rig.moves.end(m["id"])):
+        await rig.moves.play(m["id"])
+        await asyncio.sleep(0.1)
+        await stop()
+        assert not rig.moves.playing and one[1].worker.note == two[1].worker.note == "stopped"
+        await asyncio.sleep(0.05)       # it says where it is a little later
+        here = one[1].worker.at["slide"]
+        await asyncio.sleep(0.15)
+        assert one[1].worker.at["slide"] == here, "and nothing starts again"
+
+
+async def test_one_that_is_lost(rig):
+    one, two = await rig.add("One"), await rig.add("Two")
+    m = await two_frames(rig, [one, two], {"slide": 0}, {"slide": 30}, seconds=0.3)
+    await two[1].stop()
+    with pytest.raises(KitError):
+        await rig.moves.play(m["id"])
+    two[1].start()
+    await until(lambda: two[1].ready and two[1].worker.at)
+    await rig.moves.play(m["id"])
+    await until(lambda: rig.moves.next[m["id"]] == 1)
+    await two[1].stop()
+    await until(lambda: not rig.moves.playing)
+    assert rig.kit.to_dict()["moves"][0]["problem"].startswith("Two") and one[1].worker.note == "stopped"
+
+
+async def test_the_picture_leaves_before_a_turn(rig):
+    one, d = await rig.add("One")
+    await rig.kit.change(one, camera=rig.cams[0])
+    rig.switcher.configure(on=True)
+    rig.switcher.cut(rig.cams[2])
+    rig.switcher.cut(rig.cams[0])
+    m = await two_frames(rig, [(one, d)], {"slide": 0}, {"slide": 50}, seconds=0.6)
+    assert rig.switcher.live().id == rig.cams[0], "it has only gone one way"
+    await rig.moves.change(m["id"], {"repeat": "back"})
+    turned = []
+    real = rig.switcher.cut
+    rig.switcher.cut = lambda *a, **k: (turned.append((d.worker.at["slide"], a[0] if a else None)), real(*a, **k))[1]
+    await rig.moves.play(m["id"])       # back to the start is a turn too, with no telling in advance
+    await until(lambda: rig.moves.next[m["id"]] == 1)
+    assert len(turned) == 1 and turned[0][0] > 49 and turned[0][1] == rig.cams[2], "to the one that was live before"
+    real(rig.cams[0])                    # a person goes back to it
+    await until(lambda: len(turned) == 2)
+    assert 20 < turned[1][0] < 50, "before the end, while it still goes the same way"
+    assert rig.switcher.live().id == rig.cams[2]
+    # Live switching off: nothing is touched
+    rig.switcher.configure(on=False)
+    await asyncio.sleep(1.5)
+    assert len(turned) == 2
+    await rig.moves.end(m["id"])
+
+
+async def test_the_picture_with_a_countdown_and_with_no_other_camera(rig):
+    one, d = await rig.add("One")
+    await rig.kit.change(one, camera=rig.cams[0])
+    rig.switcher.configure(on=True, countdown=True, countdown_seconds=0.5)
+    m = await two_frames(rig, [(one, d)], {"slide": 0}, {"slide": 50}, seconds=2)
+    await rig.moves.frame(m["id"], 0, {"hold": 0.5})
+    await rig.moves.change(m["id"], {"repeat": "back"})
+    await rig.moves.play(m["id"])
+    await until(lambda: rig.moves.next[m["id"]] == 1)
+    rig.switcher.cut(rig.cams[0], countdown=False)
+    await until(lambda: rig.switcher.pending)
+    assert rig.switcher.live().id == rig.cams[0] and d.worker.at["slide"] > 15, "the presenter gets the countdown"
+    await until(lambda: rig.switcher.live().id != rig.cams[0])
+    assert rig.moves.next[m["id"]] == 1, "and it is over before the turn"
+    await rig.moves.end(m["id"])
+    # Every other camera is away: the slider goes on
+    for c in rig.manager.cameras[1:]:
+        c.state.connected = False
+    rig.switcher.cut(rig.cams[0], countdown=False)
+    await rig.moves.go(one, {"slide": 100})
+    await rig.moves.go(one, {"slide": 0})
+    assert rig.switcher.live().id == rig.cams[0] and d.heading["slide"] == -1
+
+
+async def test_what_isnt_right_is_refused(rig):
+    one, d = await rig.add("One")
+    for name, devices in (("", [one]), ("A", []), ("A", ["nobody"]), ("A", None)):
+        with pytest.raises(KitError):
+            await rig.moves.add(name, devices)
+    m = await rig.moves.add("A", [one, one])
+    assert m["devices"] == [one]
+    with pytest.raises(KitError):
+        await rig.moves.play(m["id"])
+    await rig.moves.frame(m["id"], None, {})
+    for index, data in ((4, {"hold": 1}), (0, {"hold": "long"}), ("0", {"hold": 1})):
+        with pytest.raises(KitError):
+            await rig.moves.frame(m["id"], index, data)
+    with pytest.raises(KitError):
+        await rig.moves.change(m["id"], {"name": "New", "repeat": "always"})
+    assert m["name"] == "A"
+    await rig.moves.frame(m["id"], 0, {"remove": True})
+    assert m["frames"] == []

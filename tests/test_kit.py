@@ -453,7 +453,7 @@ async def on_light(m):
     await do("DELETE", f"/api/kit/{device.entry['id']}", status=400)
     await do("DELETE", f"/api/kit/{rail}")
     await do("DELETE", f"/api/lights/{light['id']}")
-    assert m.kit.devices == [] and json.loads((tmp_path / "kit.json").read_text()) == {"devices": []}
+    assert m.kit.devices == [] and json.loads((tmp_path / "kit.json").read_text()) == {"devices": [], "moves": []}
     assert (await client.get("/practice/api/kit")).status in (403, 404)
 
 

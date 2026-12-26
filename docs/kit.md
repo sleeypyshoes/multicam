@@ -8,7 +8,7 @@ gorillagear-studio repo). This page is how Multicam runs them.
 |---|---|
 | `camera` | Cameras > Add camera, under Type |
 | `light` | Lights, with the others: on, brightness, warmth, colour and looks, and the plug-in's own controls below |
-| `slider`, `other` | **Kit**, at the top. The button comes when such a plug-in is on. The main controls and Stop are also under the cameras |
+| `slider`, `gimbal`, `other` | **Kit**, at the top. The button comes when such a plug-in is on. The main controls and Stop are also under the cameras |
 
 ## How it runs
 
@@ -28,7 +28,19 @@ page  <->  Multicam (kit/)  <-- JSON lines -->  Studio's runner: kit.js, closed 
 
 ## Things that move
 
-- **Stop** is always there while a slider is connected, and "Stop everything" when there is more than one.
+A plug-in for a slider or a gimbal says which ways it can move (`axes`), where it is (`at`), and can do two things: go somewhere in so many
+seconds, and stop. Multicam does the rest, the same for all of them (`moves.py`):
+
+- **Speed**, for each one, in % of the fastest it can go. **− and +** move it while they are held.
+- **Moves** are made of keyframes, each with the time to get there and a pause. One move can take several sliders and gimbals along, and they
+  arrive together. Moves that share nothing can play at the same time. **Go** on a keyframe uses it as a place to come back to, as on a PTZ.
+- A move never asks anything to go faster than it can: the time gets longer instead. If one of them is lost or doesn't arrive, all of them stop.
+- Moving one by hand while a move has it stops that move.
+- **Camera on it** (under Set up): while live switching is on and that camera is live, another one is made live about a second before
+  the slider or gimbal changes direction. With the presenter's countdown on, the cut begins early enough for the countdown to finish. A turn
+  nobody could see coming, such as a button, cuts first and then turns. The other camera is the one that was live last and is connected.
+  With none, it turns anyway. Multicam doesn't cut back by itself.
+- **Stop** is always there while a slider is connected, and "Stop everything" when there is more than one. Stopping one stops the whole move it is in.
 - A held button says so twice a second. When that stops (the finger lifts, the page closes, the Wi-Fi drops) Multicam lets go after 1.2 seconds.
 - A slider's position is sent once, where the finger lets go.
 - Whether it stops when Multicam itself is closed is up to the device: Multicam tells it to stop, but can't after a crash or a power cut.
@@ -42,8 +54,13 @@ page  <->  Multicam (kit/)  <-- JSON lines -->  Studio's runner: kit.js, closed 
 | `POST /api/kit` | `{plugin, name, options}`: add one |
 | `POST /api/kit/find` | `{plugin}`: the Bluetooth devices near that fit it |
 | `POST /api/kit/{id}/set` | `{key, value}`: use a control. A `hold` is `true` again every 500 ms, then `false` |
+| `POST /api/kit/{id}/go` | `{to: {axis: where}}`, at its speed |
+| `POST /api/kit/{id}/jog` | `{axis, way: -1 or 1, on}`: `on` is `true` again every 500 ms, then `false` |
+| `POST /api/moves` | `{name, devices}`: a new move. `PATCH` `{name, repeat: "once" or "back", pace}` and `DELETE` on `/api/moves/{id}` |
+| `POST /api/moves/{id}/frame` | `{}` adds a keyframe where everything is. `{frame, here, seconds, hold, remove}` changes one |
+| `POST /api/moves/{id}/play`, `/stop`, `/go` | play it, stop it, or go to `{frame}` |
 | `POST /api/kit/{id}/stop`, `POST /api/kit/stop` | stop one, or everything |
-| `PATCH`, `DELETE /api/kit/{id}` | change it, remove it |
+| `PATCH`, `DELETE /api/kit/{id}` | change it (`name`, `options`, `beside`, `speed`, `camera`), remove it |
 
 They are kept in `kit.json` beside `config.json`. A field marked secret never leaves this computer again.
 
@@ -51,10 +68,10 @@ They are kept in `kit.json` beside `config.json`. A field marked secret never le
 
 Most sliders have only their own phone app. `python tools/ask_kit.py` shows what is near, and `python tools/ask_kit.py <name> --listen 60` what a
 device offers and says, and sends it no commands. What the device's app sends can be recorded on an Android phone (Developer options >
-Bluetooth HCI snoop log). Give both to your AI with the pretend slider: only its `motor` part changes. Never send a slider guessed messages
+Bluetooth HCI snoop log). Give both to your AI with the pretend slider: only its `move`, `stop` and `tick` parts change. Never send a slider guessed messages
 with a camera on it.
 
 ## Checked
 
-With pretend kit and Studio's real runner: `tests/test_kit.py`, and `python tests/e2e_kit.py <Studio, built>` in a browser at computer, phone and
+With pretend kit and Studio's real runner: `tests/test_kit.py`, `tests/test_moves.py`, and `python tests/e2e_kit.py <Studio, built>` in a browser at computer, phone and
 Raspberry Pi sizes. Not yet with a real device, real Bluetooth, Windows, a Mac or a Raspberry Pi.

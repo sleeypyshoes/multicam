@@ -1078,6 +1078,29 @@ html:not(.clean) .badge.held { display: none; }   /* the strip shows it */
 .kit-choice select { min-height: 44px; max-width: 60%; padding: 0 12px; font-size: 16px; color: var(--text); background: var(--raised-2); border: 1px solid var(--line);
   border-radius: var(--radius); }
 #kitAdd p { margin: 0; }
+.axis { display: flex; align-items: end; gap: 10px; }
+.axis .light-slider { flex: 1; min-width: 0; }
+.btn.jog, .light-card .btn.jog { flex: none; width: 48px; min-height: 48px; padding: 0; font-size: 24px; line-height: 1; justify-content: center; }
+.axis.small { flex: none; align-items: center; gap: 6px; }
+.axis.small span { min-width: 3.6em; text-align: center; color: var(--muted); font-size: 14px; }
+.axis.small output { display: block; color: var(--text); font-variant-numeric: tabular-nums; }
+.kit-row .axis { flex: 1 1 260px; align-items: center; }
+.kit-row .axis.small { flex: none; }
+.kit-row .btn.jog { padding: 0; }
+.kit-row.kit-moves { flex: none; min-width: 0; }
+.kit-bar .kit-all { position: sticky; left: 0; z-index: 1; flex: none; height: 100%; white-space: nowrap; box-shadow: 0 0 0 6px var(--bg); }
+#kitCards, #kitMoveCards { align-items: start; }
+.frames { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.frames li { padding: 10px 0; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 8px; }
+.frames li.on .frame-where b { color: var(--accent); }
+.frame-where { display: flex; gap: 10px; overflow-wrap: anywhere; }
+.frame-times { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; color: var(--muted); font-size: 15px; }
+.frame-times label { display: flex; align-items: center; gap: 8px; }
+.frame-times input { width: 5em; min-height: 44px; padding: 0 10px; font: inherit; font-size: 16px; color: var(--text); background: var(--raised-2); border: 1px solid var(--line); border-radius: 8px; }
+.move-with { border: 0; margin: 0; padding: 0; }
+.move-with label { display: flex; flex-direction: row; align-items: center; gap: 12px; min-height: 48px; }
+.move-with input { width: 24px; height: 24px; min-height: 0; accent-color: var(--accent); }
+.kit-card p.hint { margin: 6px 0 0; }
 :root { --kitbar: 72px; }
 .kit-bar { position: absolute; left: 0; right: 0; bottom: 0; height: var(--kitbar); display: flex; gap: 10px; padding: 0 6px 6px; overflow-x: auto; scrollbar-width: none; }
 .kit-row { flex: 1 0 auto; min-width: min(100%, 460px); display: flex; align-items: center; gap: 10px; padding: 0 12px; background: var(--panel); border-radius: var(--radius); }
@@ -1093,9 +1116,15 @@ html:not(.clean) .badge.held { display: none; }   /* the strip shows it */
 @media (max-width: 600px) {      /* a phone upright: the buttons get their own row */
   #app { --kitbar: 128px; }
   .kit-row { flex: 0 0 100%; min-width: 0; flex-wrap: wrap; align-content: center; gap: 6px 12px; }
-  .kit-name { max-width: 7em; }
+  .kit-name { max-width: none; flex: 1; }
   .kit-row .light-slider { flex: 1 1 100px; min-width: 100px; }
   .kit-row .kit-stop { order: 1; }
+  .kit-row .axis:not(.small) { order: 2; flex: 1 0 100%; }
+  .kit-row .axis:not(.small) .light-slider { min-width: 0; }
+  .kit-row.kit-moves { flex: 0 0 auto; max-width: 80%; }
+  .kit-moves .choices .kit-stop { order: 0; }
+  .kit-bar .kit-all { width: 48px; padding: 0; justify-content: center; }
+  .kit-bar .kit-all span { display: none; }
   .kit-row .choices { order: 2; flex: 1 0 100%; gap: 6px; overflow-x: auto; scrollbar-width: none; }
   .kit-row .choices .btn { flex: 1 0 auto; padding: 0 12px; }
 }
