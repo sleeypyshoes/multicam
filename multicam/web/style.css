@@ -93,7 +93,7 @@ button, input, select { font: inherit; color: inherit; }
 .fit-2 .word { display: none; }
 .fit-2 .top-actions .btn:not(.rec-all) { width: var(--bar-btn); padding: 0; }
 .fit-3 #moreBtn { display: inline-flex; }
-.fit-3 #homeBtn, .fit-3 #fullBtn, .fit-3 #layoutBtn, .fit-3 #toolsBtn, .fit-3 #lightsBtn, .fit-3 #kitBtn, .fit-3 #showMeBtn, .fit-3 #camerasBtn { display: none; }
+.fit-3 #homeBtn, .fit-3 #fullBtn, .fit-3 #layoutBtn, .fit-3 #toolsBtn, .fit-3 #lightsBtn, .fit-3 #kitBtn, .fit-3 #scenesBtn, .fit-3 #showMeBtn, .fit-3 #camerasBtn { display: none; }
 .fit-4 .rec-all { width: 8em; }
 .fit-4 .rec-time { display: none; }
 .more-menu { position: absolute; top: var(--top); right: 8px; z-index: 14; min-width: 220px; display: flex; flex-direction: column;
@@ -1166,4 +1166,89 @@ body > .stick-pad, .stick-pad:empty { display: none; }
   .kit-bar .kit-all span { display: none; }
   .kit-row .choices { order: 2; flex: 1 0 100%; gap: 6px; overflow-x: auto; scrollbar-width: none; }
   .kit-row .choices .btn { flex: 1 0 auto; padding: 0 12px; }
+}
+
+/* ---------- scenes (scenes.js) ---------- */
+:root { --scenebar: 140px; }
+.scene-bar { position: absolute; left: 0; right: 0; bottom: 0; height: var(--scenebar); padding: 0 6px 6px; display: grid; gap: 6px 10px;
+  grid-template: "now tools" 48px "now tiles" minmax(0, 1fr) / minmax(260px, 25%) minmax(0, 1fr); }
+#app.scenes-on .grid { bottom: var(--scenebar); }
+#app.kit-on .scene-bar { bottom: var(--kitbar); }
+#app.kit-on.scenes-on .grid { bottom: calc(var(--kitbar) + var(--scenebar)); }
+.scene-now { grid-area: now; min-width: 0; padding: 8px 12px; background: var(--panel); border-radius: var(--radius); display: flex; flex-direction: column; gap: 4px; overflow-y: auto; scrollbar-width: thin; }
+.scene-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex: none; min-height: 36px; }
+.scene-head b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 17px; }
+.scene-head .btn { min-height: 44px; padding: 0 14px; }
+.scene-rows { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 2px 14px; font-size: 14px; line-height: 1.5; }
+.scene-row { display: flex; gap: 6px; color: var(--muted); min-width: 0; }
+.scene-row b { color: var(--text); font-weight: 600; }
+.scene-row i { font-style: normal; font-weight: 800; width: 1em; text-align: center; flex: none; }
+.scene-row.ok i { color: var(--ok); }
+.scene-row.bad, .scene-row.bad i { color: var(--warn); }
+.scene-notes { display: flex; align-items: center; gap: 6px; }
+.scene-notes p { margin: 0; flex: 1; min-width: 0; font-size: 14px; line-height: 1.35; color: var(--warn); }
+.scene-notes .btn { flex: none; min-height: 44px; padding: 0 12px; }
+.scene-notes .btn.square { width: 44px; padding: 0; }
+.scene-tools { grid-area: tools; display: flex; gap: 8px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.scene-tools .btn { flex: none; }
+.scene-tools .scene-next { margin-left: auto; flex: 0 1 auto; min-width: 9em; max-width: 22em; position: sticky; right: 0; }
+.scene-next span { overflow: hidden; text-overflow: ellipsis; }
+.scene-tiles { grid-area: tiles; display: flex; gap: 8px; min-width: 0; overflow-x: auto; scrollbar-width: none; padding: 3px; margin: -3px; }
+.scene-tiles > .hint { margin: auto 0; max-width: 60em; }
+.scene-tile { flex: 0 0 236px; display: flex; align-items: stretch; padding: 0; border: 0; font: inherit; color: var(--text); text-align: left; cursor: pointer; background: var(--panel); border-radius: var(--radius); overflow: hidden; }
+.scene-tile:hover { background: var(--raised); }
+.scene-tile.on { box-shadow: 0 0 0 3px var(--accent-text); }
+.scene-pic { flex: 0 0 44%; position: relative; overflow: hidden; background: var(--picture); display: flex; align-items: center; justify-content: center; color: var(--muted); container-type: size; }
+.scene-pic img { width: 100%; height: 100%; object-fit: cover; }
+.scene-pic.none { background: none; border-right: 1px solid var(--line); }
+img.turned { transform: rotate(var(--turn)); }
+img.sideways { position: absolute; left: 50%; top: 50%; width: 100cqh !important; height: 100cqw !important; max-width: none; transform: translate(-50%, -50%) rotate(var(--turn)); }
+.scene-words { flex: 1; min-width: 0; padding: 6px 10px; display: flex; flex-direction: column; justify-content: center; gap: 2px; }
+.scene-words b { font-size: 15px; line-height: 1.2; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.scene-words small { color: var(--muted); font-size: 13px; line-height: 1.2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.scene-form { max-width: 560px; }
+.scene-keeps { border: 0; margin: 0; padding: 0; min-width: 0; }
+.scene-keeps legend, .scene-field > span:first-child { color: var(--muted); font-size: 15px; padding: 0; }
+.scene-keeps label { display: flex; flex-direction: row; align-items: center; gap: 12px; min-height: 56px; }
+.scene-keeps input { width: 24px; height: 24px; min-height: 0; flex: none; accent-color: var(--accent); }
+.scene-keeps b { display: block; color: var(--text); font-weight: 600; font-size: 16px; }
+.scene-keeps small { color: var(--muted); font-size: 14px; }
+.scene-field { display: flex; flex-direction: column; align-items: start; gap: 8px; }
+.scene-card-head { display: flex; gap: 12px; min-height: 76px; }
+.scene-card-head .scene-pic { flex-basis: 128px; border-radius: 8px; }
+.scene-card-head > div { min-width: 0; }
+.scene-card-head .hint { display: block; font-size: 14px; line-height: 1.35; }
+.scene-rename { display: flex; flex-wrap: wrap; gap: 8px; }
+.scene-rename input { flex: 1 1 110px; min-width: 0; min-height: 48px; padding: 0 12px; font-size: 16px; color: var(--text); background: var(--raised-2); border: 1px solid var(--line); border-radius: var(--radius); }
+.ready { display: grid; grid-template-columns: minmax(220px, 1fr) minmax(0, 2.4fr); gap: 20px; align-items: start; }
+.ready h3 { margin: 0 0 10px; }
+.ready-kit .scene-rows { flex-direction: column; font-size: 16px; gap: 6px; margin-bottom: 12px; }
+.ready figure { margin: 16px 0 0; }
+.ready figcaption { color: var(--muted); font-size: 15px; margin-bottom: 6px; }
+.room-photo { display: block; width: 100%; border-radius: 8px; }
+.ready-match { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.ready-match :is(h3, p) { margin: 0; }
+.ready-pic { position: relative; height: min(38vh, 480px); background: var(--gg-picture); border-radius: var(--radius); overflow: hidden; display: flex; align-items: center; justify-content: center; }
+.ready-pic canvas { display: block; flex: none; }
+.ready-saved { position: absolute; inset: 0; container-type: size; pointer-events: none; }
+.ready-saved img { width: 100%; height: 100%; object-fit: contain; }
+.ready-pic[data-look="both"] .ready-saved { opacity: .5; }
+.ready-pic[data-look="now"] .ready-saved { opacity: 0; }
+.ready-pic[data-look="saved"] canvas { visibility: hidden; }
+.ready-foot { position: sticky; bottom: -22px; margin: 0 -22px -22px; padding: 12px 22px; background: var(--panel); border-top: 1px solid var(--line); display: flex; align-items: center; justify-content: space-between; gap: 12px 20px; flex-wrap: wrap; }
+.ready-foot .btn.big { width: auto; min-width: 14em; }
+.ready-foot .hint { flex: 1; }
+@media (max-width: 1000px), (max-height: 620px) { :root { --scenebar: 116px; } .scene-bar { grid-template-rows: 44px minmax(0, 1fr); } .scene-tools .btn { min-height: 44px; padding: 0 12px; } .scene-tile { flex-basis: 200px; } .scene-words small { font-size: 12px; } }
+@media (max-height: 620px) { #app.scenes-on .kit-bar { display: none; } #app.kit-on.scenes-on .grid { bottom: var(--scenebar); } #app.kit-on.scenes-on .scene-bar { bottom: 0; } }      /* no room for both */
+@media (max-width: 600px) {      /* a phone upright: what is happening, the parts, then the big button */
+  :root { --scenebar: 232px; }
+  .scene-bar { grid-template: "now" minmax(0, 1fr) "tiles" 68px "tools" 48px / minmax(0, 1fr); }
+  .scene-tools .btn { min-height: 48px; }
+  .scene-tools .scene-next { order: -1; margin: 0; min-width: 58%; max-width: 76%; position: static; }
+  #app.scenes-on .kit-bar { display: none; }
+  #app.kit-on.scenes-on .grid { bottom: var(--scenebar); }
+  #app.kit-on.scenes-on .scene-bar { bottom: 0; }
+  .ready { grid-template-columns: minmax(0, 1fr); }
+  .ready-pic { height: 56vw; }
+  .ready-foot .btn.big { width: 100%; }
 }

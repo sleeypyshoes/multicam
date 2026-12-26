@@ -259,6 +259,7 @@ function connectWs() {
       setSwitcher(msg.switcher);
       takeLights(msg.lights);
       takeKit(msg.kit);
+      takeScenes(msg.scenes);
       state.cameras.forEach(trackRec);
       state.cameras.forEach((c) => { setFocusBoxes(c.id, c.state.focus_boxes); setRotation(c.id, c.rotation); takeGuides(c); });
       renderAll();
@@ -270,14 +271,19 @@ function connectWs() {
       toast(msg.text, msg.level);
     } else if (msg.type === "lights") {
       takeLights(msg);
+      renderScenes();
     } else if (msg.type === "kit") {
       takeKit(msg);
+      renderScenes();
+    } else if (msg.type === "scenes") {
+      takeScenes(msg);
     } else if (msg.type === "take") {
       state.take = msg.take?.recording ? msg.take : null;
       if (!$("#logSheet").classList.contains("hidden")) loadLog();
     } else if (msg.type === "switcher") {
       setSwitcher(msg.switcher);
       renderLive();
+      renderScenes();
     } else if (msg.type === "switch") {
       // Tell the PiPrompter (when multicam is in its frame), whichever viewer made the cut
       if (PROMPTER_FILMS) window.parent.postMessage({ type: "multicam-switch", camera_id: msg.camera_id,
@@ -296,6 +302,7 @@ function connectWs() {
       takeGuides(msg.camera);
       trackRec(msg.camera);
       updateCamera(msg.camera);
+      renderScenes();
     }
   };
   ws.onclose = () => {
@@ -830,7 +837,7 @@ let fittedFor = "";
 function fitTopbar() {
   const bar = $(".topbar"), brand = $(".brand"), hidden = (id) => $(id).classList.contains("hidden");
   const what = [bar.clientWidth, getComputedStyle(bar).height, hidden("#homeBtn"), hidden("#fullBtn"), hidden("#layoutBtn"), hidden("#recAllBtn"),
-    hidden("#lightsBtn"), hidden("#kitBtn"), hidden("#showMeBtn"), hidden("#updateBtn"), $("#updateBtn").textContent, state.version].join("|");
+    hidden("#lightsBtn"), hidden("#kitBtn"), hidden("#scenesBtn"), hidden("#showMeBtn"), hidden("#updateBtn"), $("#updateBtn").textContent, state.version].join("|");
   if (what === fittedFor || !bar.clientWidth) return;
   fittedFor = what;
   const summary = $("#summary");
@@ -845,7 +852,7 @@ function fitTopbar() {
 }
 
 const MORE = [["#homeBtn", () => "Back to Studio"], ["#layoutBtn", () => `Layout: ${$("#layoutLabel").textContent}`], ["#toolsBtn", () => "Tools"],
-  ["#lightsBtn", () => "Lights"], ["#kitBtn", () => "Kit"], ["#showMeBtn", () => "Show me how"], ["#camerasBtn", () => "Cameras"], ["#fullBtn", () => $("#fullBtn").title || "Full screen"]];
+  ["#lightsBtn", () => "Lights"], ["#kitBtn", () => "Kit"], ["#scenesBtn", () => "Scenes"], ["#showMeBtn", () => "Show me how"], ["#camerasBtn", () => "Cameras"], ["#fullBtn", () => $("#fullBtn").title || "Full screen"]];
 function openMore() {
   $("#moreMenu").replaceChildren(...MORE.filter(([id]) => !(IN_STUDIO && id === "#fullBtn") && !$(id).classList.contains("hidden")).map(([id, label]) => {
     const text = el("span", {}, label());
@@ -2692,7 +2699,7 @@ async function init() {
       if (moreOpen()) { closeMore(); return; }
       if (state.quick) { e.preventDefault(); closeQuick(true); return; }
       if (focusBar.on && !document.querySelector(".sheet-backdrop:not(.hidden), #focus:not(.hidden)")) { e.preventDefault(); closeFocusBar(true); return; }
-      const open = [["#guideSheet", closeGuides], ["#copySheet", closeCopy], ["#logSheet", closeLog], ["#lightSheet", closeLights], ["#kitSheet", closeKit], ["#toolSheet", closeTools],
+      const open = [["#guideSheet", closeGuides], ["#copySheet", closeCopy], ["#logSheet", closeLog], ["#lightSheet", closeLights], ["#kitSheet", closeKit], ["#sceneSheet", closeScenes], ["#toolSheet", closeTools],
         ["#manager", closeManager], ["#picker", closePicker]].find(([id]) => !$(id).classList.contains("hidden"));
       if (open) open[1](); else if (state.focusId) closeFocus(); else if (clean.cam) hideControls();
       else if (ownWindow.on && e.isTrusted) ownWindowFull({ on: false });   // the key itself, not a controller's B
@@ -2722,6 +2729,7 @@ async function init() {
     el("i", { style: `background:rgb(${c.map((v) => Math.round(v * 255)).join(",")})` }), name)));
   initLights();
   initKit();
+  initScenes();
   initStick();
   initShowMe();
   connectWs();

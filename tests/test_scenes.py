@@ -279,6 +279,11 @@ async def test_the_running_order(room, monkeypatch):
     room.log.clear()
     assert await room.scenes.part("b", tell=False) == {} and len(told) == 1 and not room.log, "no scene: nothing changes"
     assert room.scenes.order["part"] == "b"
+    await room.place(50, 20, 2)
+    await room.place(50, 20, 0)
+    assert await room.scenes.part("a", tell=False) == {"asks": "One"} and room.scenes.order["part"] == "a" and not room.scenes.going
+    with pytest.raises(LiveThere):
+        await room.scenes.part("a")
     with pytest.raises(LightError, match="Garage isn't on this computer"):
         await room.scenes.part("c")
     with pytest.raises(LightError):

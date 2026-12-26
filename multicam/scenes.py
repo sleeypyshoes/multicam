@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING, Any, Callable
 
 from . import suite
 from .kit import Kit, KitError, LiveThere
-from .kit.moves import NEAR, SETTLE, STEP
+from .kit.moves import LATE, SETTLE, STEP
 from .kit.worker import number
 from .lights import LightError, Lights, checked, text
 
@@ -33,6 +33,8 @@ log = logging.getLogger(__name__)
 
 MOST, MOST_PARTS = 200, 200
 FADES = (0.0, 30.0)         # seconds the lights may take
+CLOSE = 0.004               # in its place, of the whole way it can go: finer than for a move, as the picture is compared with the saved one
+STILL = 0.4                 # seconds without moving before its camera goes live
 FRESH = 2.5                 # seconds since a camera's last picture, for it to be kept with a scene
 MOST_PHOTO = 6_000_000      # bytes
 ROOM = "room"
@@ -293,7 +295,7 @@ class Scenes:
                 notes.append(f"{device.entry['name']} isn’t answering, so it stayed where it was")
                 continue
             assert device.worker
-            if d in self._under_way or d in playing or any(abs(to[a["key"]] - device.worker.at[a["key"]]) > NEAR * (a["max"] - a["min"])
+            if d in self._under_way or d in playing or any(abs(to[a["key"]] - device.worker.at[a["key"]]) > CLOSE * (a["max"] - a["min"])
                                                  for a in device.worker.axes if a["key"] in to):
                 out[d] = to
         return out
@@ -406,7 +408,7 @@ class Scenes:
                 self._under_way.add(d)
                 await moves._send({d: to[d]}, seconds)
                 mine = device.order
-                there = asyncio.create_task(moves._arrive({d: to[d]}, seconds, 0, None))
+                there = asyncio.create_task(self._still(d, to[d], seconds))
                 try:
                     while not there.done():
                         if device.order != mine:
@@ -428,6 +430,20 @@ class Scenes:
                 self.notes.append(said if said.startswith(name) else f"{name} didn’t get to its place")
         await asyncio.gather(*(one(d) for d in ready))
         return astray
+
+    async def _still(self, device_id: str, to: dict[str, float], seconds: float) -> None:
+        """Until it is there and has come to rest. A real one goes on a little after it is near."""
+        await self._kit.moves._arrive({device_id: to}, seconds, 0, None)
+        worker = self._kit.get(device_id).worker
+        assert worker
+        ways = {a["key"]: CLOSE * (a["max"] - a["min"]) for a in worker.axes if a["key"] in to}
+        end, rest, was = time.monotonic() + LATE, time.monotonic(), dict(worker.at)
+        while (now := time.monotonic()) < end:
+            if any(abs(worker.at[k] - was[k]) > way / 4 for k, way in ways.items()):
+                rest, was = now, dict(worker.at)
+            if now - rest >= STILL and all(abs(worker.at[k] - to[k]) <= way for k, way in ways.items()):
+                return
+            await asyncio.sleep(STEP)
 
     def _end(self) -> None:
         task, self._task = self._task, None
@@ -464,15 +480,21 @@ class Scenes:
 
     async def part(self, part_id: Any, tell: bool = True) -> dict[str, Any]:
         """The part that is filmed now: its scene, if it has one. ``tell``: Studio too, so that recordings go into that part.
-        Says whether Studio heard it."""
+        Says whether Studio heard it. When it was Studio that asked, nobody is there to be asked about a live camera: ``asks`` names it."""
         part = next((p for p in self.order["parts"] if p["id"] == part_id), None) if self.order else None
         if not self.order or not part:
             raise LightError("That part isn't in the running order any more")
+        out: dict[str, Any] = {}
         if part["scene"]:
             if not any(s["id"] == part["scene"] for s in self.scenes):
                 raise LightError(f"The scene {part['scene_name'] or 'for this part'} isn't on this computer")
-            await self.go(part["scene"])
+            try:
+                await self.go(part["scene"])
+            except LiveThere as exc:
+                if tell:
+                    raise
+                out["asks"] = exc.camera.name
         self.order["part"] = part["id"]
         self.changed()
         await self.save()
-        return {"told": await suite.film(self.order["project"], part["id"])} if tell else {}
+        return {"told": await suite.film(self.order["project"], part["id"])} if tell else out

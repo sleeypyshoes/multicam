@@ -1225,7 +1225,8 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
         @routes.post("/api/scenes/part")
         @light_errors
         async def scene_part(request: web.Request):
-            """{part, tell?}: this part is filmed now, so to its scene. tell false: Studio knows. {told: whether Studio heard}"""
+            """{part, tell?}: this part is filmed now, so to its scene. tell false: Studio asks, and knows. {told: whether Studio heard,
+            asks: the camera that is live and has to move, so nothing did}"""
             data = await fields(request)
             return await scenes.part(data.get("part"), data.get("tell") is not False)
 
