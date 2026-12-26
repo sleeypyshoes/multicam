@@ -34,6 +34,7 @@ from .cameras.sony_remote_api import discover as sony_discover
 from .wifi_list import networks as wifi_networks
 from .copy_settings import COPY_KEYS, copy_settings
 from .grants import KEY_HEADER
+from .lights import LightError, LookThere
 from .manager import ROTATIONS, CameraManager
 from .takes import NEWER, is_newer, to_csv
 
@@ -170,6 +171,7 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
         if not found[0][1].is_file():
             camlink = WEB_DIR.parent / "vendor" / "camlink"
             found = [("Multicam", root / "LICENSE"), ("camlink (Osmo Client)", camlink / "LICENSE"), ("camlink: notices", camlink / "NOTICE.md"),
+                     ("meshlight (Klixa)", camlink.with_name("meshlight") / "LICENSE"), ("meshlight: notices", camlink.with_name("meshlight") / "NOTICE.md"),
                      ("Inter font", WEB_DIR / "gg-LICENSE-Inter.txt"), ("Jost font", WEB_DIR / "gg-LICENSE-Jost.txt")]
         parts = [f"<h2>{name}</h2><pre>{html_escape(p.read_text(encoding='utf-8'))}</pre>" for name, p in found if p.is_file()]
         return web.Response(text=LICENCES_PAGE.replace("PARTS", "".join(parts)), content_type="text/html")
@@ -920,6 +922,114 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
         asyncio.get_running_loop().call_later(1.0, restart)
         return web.json_response({"ok": True, "version": version, "from": __version__})
 
+    # ----- studio lights --------------------------------------------------------
+    lights = manager.lights
+
+    def light_errors(handler):
+        async def answered(request: web.Request) -> web.Response:
+            try:
+                return web.json_response({"ok": True, **(await handler(request) or {})})
+            except LookThere as exc:
+                return web.json_response({"ok": False, "error": str(exc), "exists": True}, status=409)
+            except LightError as exc:
+                return json_error(exc)
+        return answered
+
+    async def fields(request: web.Request) -> dict:
+        data = await body(request)
+        if not isinstance(data, dict):
+            raise LightError("Send a JSON object")
+        return data
+
+    if box is None and not practises:      # a relay box has no lights of its own, and nobody practises on real ones
+        @routes.get("/api/lights")
+        async def lights_state(_request):
+            return web.json_response(lights.to_dict())
+
+        @routes.post("/api/lights/find")
+        @light_errors
+        async def lights_find(_request):
+            """Listens for lights nearby: {found: [{key, name, signal, free}]}. free: false belongs to another app."""
+            return {"found": await lights.find()}
+
+        @routes.post("/api/lights/check")
+        @light_errors
+        async def lights_check(_request):
+            await lights.check()
+
+        @routes.post("/api/lights")
+        @light_errors
+        async def lights_add(request: web.Request):
+            """{key, name, kind: "white" or "colour"}: takes the light into our network. Up to a minute."""
+            data = await fields(request)
+            return {"id": (await lights.add(data.get("key"), data.get("name"), data.get("kind")))["id"]}
+
+        @routes.post("/api/lights/all")
+        @light_errors
+        async def lights_all(request: web.Request):
+            on = (await fields(request)).get("on")
+            if not isinstance(on, bool):
+                raise LightError("on is true or false")
+            lights.set_all(on)
+
+        @routes.post("/api/lights/{light_id}/state")
+        @light_errors
+        async def lights_set(request: web.Request):
+            """Any of {on, mode, brightness, kelvin, hue, saturation}. Answers at once; {type: "lights"} on /ws says how it went."""
+            lights.set(request.match_info["light_id"], await fields(request))
+
+        @routes.patch("/api/lights/{light_id}")
+        @light_errors
+        async def lights_rename(request: web.Request):
+            """{name, kind?}"""
+            data = await fields(request)
+            await lights.rename(request.match_info["light_id"], data.get("name"), data.get("kind"))
+
+        @routes.delete("/api/lights/{light_id}")
+        @light_errors
+        async def lights_remove(request: web.Request):
+            """Frees the light for another app. ?force=1: forget it here even if it can't be reached."""
+            await lights.remove(request.match_info["light_id"], request.query.get("force") == "1")
+
+        @routes.post("/api/batteries/find")
+        @light_errors
+        async def batteries_find(_request):
+            """Keeps every SmallRig battery nearby and reads them: {new: how many weren't here before}."""
+            return {"new": await lights.find_batteries()}
+
+        @routes.post("/api/batteries/check")
+        @light_errors
+        async def batteries_check(_request):
+            await lights.batteries.check()
+
+        @routes.patch("/api/batteries/{battery_id}")
+        @light_errors
+        async def batteries_rename(request: web.Request):
+            """{name}"""
+            await lights.rename_battery(request.match_info["battery_id"], (await fields(request)).get("name"))
+
+        @routes.delete("/api/batteries/{battery_id}")
+        @light_errors
+        async def batteries_remove(request: web.Request):
+            await lights.remove_battery(request.match_info["battery_id"])
+
+        @routes.post("/api/looks")
+        @light_errors
+        async def looks_save(request: web.Request):
+            """{name, project?, replace?}: how every light is set now. 409 with exists: true if there is one of that name."""
+            data = await fields(request)
+            return {"id": (await lights.save_look(data.get("name"), data.get("project"), data.get("replace") is True))["id"]}
+
+        @routes.post("/api/looks/{look_id}/use")
+        @light_errors
+        async def looks_use(request: web.Request):
+            lights.use_look(request.match_info["look_id"])
+
+        @routes.delete("/api/looks/{look_id}")
+        @light_errors
+        async def looks_remove(request: web.Request):
+            await lights.remove_look(request.match_info["look_id"])
+
     @routes.post("/api/layout")
     async def layout(request: web.Request):
         data = await body(request)
@@ -1001,6 +1111,7 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
 
     async def on_startup(_app):
         manager.start()
+        lights.batteries.watch()
         if manager.updater:
             manager.updater.start()
         if lan:

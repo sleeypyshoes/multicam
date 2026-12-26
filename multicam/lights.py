@@ -1,0 +1,562 @@
+"""Studio lights: on and off, brightness, white and colour, and looks (how every light was set) to bring back.
+
+SmallRig lights that work with the SmallGoGo app are Bluetooth Mesh lights. A light belongs to one network at a time, so it must be
+removed from SmallGoGo before it can be added here; removing it here frees it again. One Bluetooth connection reaches all of them.
+The protocol is in vendor/meshlight, and is not SmallRig's own documentation: see docs/lights.md for what was tried on which light.
+
+Two files beside the config: lights.json (names, how they are set, looks) and lights-mesh.json (the keys of our light network: without it
+every light has to be reset). Pretend lights, in a demo, need no Bluetooth.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import math
+import re
+import time
+import uuid
+from pathlib import Path
+from typing import Any, Callable
+
+from .batteries import Batteries
+
+log = logging.getLogger(__name__)
+
+MOST_LIGHTS, MOST_LOOKS = 12, 100
+KELVIN = {"colour": (2700, 10000), "white": (2700, 6500)}      # RC 100C and RC 100B, from SmallRig's pages
+RANGES = {"brightness": (0, 100), "hue": (0, 360), "saturation": (0, 100)}
+START = {"on": True, "mode": "white", "brightness": 50, "kelvin": 5600, "hue": 0, "saturation": 100}
+GAP = 0.08             # seconds between two commands to one light while a slider moves
+SETTLED = 0.5          # ... without a change before the light is asked how it is set
+AFTER_ON = 0.6         # an RC 120B leaves out a command that comes right after "on"
+TRUST = 30.0           # seconds our idea of whether a light is on holds: someone may have pressed its button
+
+ASKING = 2.0           # seconds a light gets to answer
+
+NEEDS = "Lights need two extra parts (bleak and cryptography). For a copy run with Python: pip install bleak cryptography"
+NO_BLUETOOTH = "Bluetooth isn't answering. Check that this computer has Bluetooth and that it is turned on"
+NOT_REACHED = "Not reached. Is it plugged in, close by, and is SmallGoGo closed on your phone?"
+NO_ANSWER = "Sent, but the light didn't answer"
+
+
+class LightError(Exception):
+    pass
+
+
+def text(value: Any, what: str, most: int = 40, empty: bool = False) -> str:
+    out = " ".join(value.split()) if isinstance(value, str) else ""
+    if len(out) > most or (not out and not empty):
+        raise LightError(f"{what} needs 1 to {most} letters" if not empty else f"{what} can be up to {most} letters")
+    return out
+
+
+def known_kind(kind: Any) -> str:
+    if not isinstance(kind, str) or kind not in KELVIN:
+        raise LightError("Choose what the light can do: white, or white and colour")
+    return kind
+
+
+def checked(state: dict[str, Any], change: Any, kind: str) -> dict[str, Any]:
+    """``state`` with ``change`` in it, in range for this kind of light."""
+    if not isinstance(change, dict) or not change or set(change) - set(START):
+        raise LightError(f"Send any of {', '.join(START)}")
+    out = {**START, **state, **change}
+    if not isinstance(out["on"], bool):
+        raise LightError("on is true or false")
+    if out["mode"] not in ("white", "colour"):
+        raise LightError("mode is white or colour")
+    if kind != "colour":
+        out["mode"] = "white"
+    for key, (low, high) in RANGES.items():
+        value = out[key]
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or not low <= value <= high:
+            raise LightError(f"{key} must be from {low} to {high}")
+        out[key] = round(value)
+    value, (low, high) = out["kelvin"], KELVIN[kind]
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        raise LightError("kelvin must be a number")
+    out["kelvin"] = round(min(high, max(low, value)))      # a look made on a wider light still works
+    return out
+
+
+class Pretend:
+    """Lights that aren't there."""
+
+    def __init__(self) -> None:
+        self.around = {"pretend-colour": "Pretend colour light", "pretend-white": "Pretend white light"}
+        self.lights: dict[str, dict[str, Any]] = {}
+        self.away: set[str] = set()
+
+    async def find(self) -> list[dict[str, Any]]:
+        await asyncio.sleep(0.3)
+        return [{"key": k, "name": n, "signal": -50, "free": True} for k, n in self.around.items() if k not in self.lights]
+
+    async def join(self, key: str, name: str) -> str:
+        if key not in self.around or key in self.lights:
+            raise LightError("That light isn't there any more. Look again")
+        self.lights[key] = dict(START)
+        return key
+
+    async def leave(self, address: str, force: bool) -> None:
+        if address in self.away and not force:
+            raise LightError(NOT_REACHED)
+        self.lights.pop(address, None)
+
+    async def send(self, address: str, state: dict[str, Any], switch_on: bool) -> None:
+        if address in self.away:
+            raise LightError(NOT_REACHED)
+        self.lights[address] = dict(state)
+
+    async def read(self, address: str) -> dict[str, Any] | None:
+        if address in self.away:
+            raise LightError(NOT_REACHED)
+        state = self.lights.get(address)
+        return {k: state[k] for k in ("mode", "brightness", "kelvin", "hue", "saturation")} if state else None
+
+    async def kind(self, address: str) -> str | None:
+        return None
+
+    async def close(self) -> None:
+        pass
+
+
+class MeshLights:
+    """SmallRig's Bluetooth lights. ``ble``: the module that has the radio (the tests bring their own)."""
+
+    def __init__(self, keys_file: Path, ble: Any = None) -> None:
+        try:
+            from .vendor.meshlight import state_file, store
+            from .vendor.meshlight.mesh_client import MeshClient
+            if ble is None:
+                import bleak  # noqa: F401
+                from .vendor.meshlight import ble
+        except ImportError as exc:
+            raise LightError(NEEDS) from exc
+        try:
+            self.keys = store.parse_mesh_state(state_file.load_persisted_state(keys_file))
+        except (RuntimeError, ValueError) as exc:      # never replaced by new keys: that would lose every light
+            log.error("%s can't be used: %s", keys_file, exc)
+            raise LightError(f"The lights' keys can't be read ({keys_file}). Put back a copy of it, or remove it and reset each light") from exc
+        write = state_file.make_state_writer(keys_file)
+
+        async def save(keys: dict[str, Any]) -> None:
+            await write(store.serialize_mesh_state(keys))
+
+        # No deadline of its own: Lights sends only the newest setting, so nothing old waits in a queue here
+        self.client = MeshClient(
+            get_state=lambda: self.keys, persist_state=save, command_deadline_s=0,
+            scan_for_lamp_advertisements=ble.scan_for_lamp_advertisements, open_provisioning_connection=ble.open_provisioning_connection,
+            open_proxy_connection=ble.open_proxy_connection, wait_for_proxy_advertisement=ble.wait_for_proxy_advertisement)
+
+    def _known(self, address: str) -> bool:
+        return any(n["uuid"] == address for n in self.client.list_nodes())
+
+    async def find(self) -> list[dict[str, Any]]:
+        """Only listens: nothing is sent to a light, so SmallGoGo keeps the ones it has."""
+        try:
+            found = await self.client.discover()
+        except Exception as exc:
+            log.warning("looking for lights: %s", exc)
+            raise LightError(NO_BLUETOOTH) from exc
+        return [{"key": f["ble_device_id"], "name": f["name"] or "Light", "signal": f["rssi"], "free": f["kind"] == "unprovisioned"}
+                for f in sorted(found, key=lambda f: -(f["rssi"] or -999)) if not f.get("ours")]
+
+    async def join(self, key: str, name: str) -> str:
+        before = {n["uuid"] for n in self.client.list_nodes()}
+        why = None
+        try:
+            done = await self.client.provision(ble_device_id=key, name=name)
+            if done["configured"]:
+                return done["uuid"]
+        except Exception as exc:
+            log.warning("adding a light: %s", exc)
+            why = exc
+        # Half way: the light may have our keys already. Finish it if it answers, or leave nothing of it here
+        for node in [n for n in self.client.list_nodes() if n["uuid"] not in before]:
+            try:
+                await self.client.configure_node(next(n for n in self.keys["nodes"] if n["uuid"] == node["uuid"]))
+                return node["uuid"]
+            except Exception as exc:
+                log.warning("finishing a light: %s", exc)
+                await self.client.forget(node["uuid"], force_local=True)
+        raise LightError("Couldn't add the light. Bring it close, remove it from SmallGoGo and close that app, "
+                         "reset the light's Bluetooth, then look again") from why
+
+    async def leave(self, address: str, force: bool) -> None:
+        if not self._known(address):
+            return
+        try:
+            await self.client.forget(address, force_local=force)
+        except Exception as exc:
+            log.warning("removing light %s: %s", address, exc)
+            raise LightError(NOT_REACHED) from exc
+
+    @staticmethod
+    def _sent(results: list[dict[str, Any]]) -> None:
+        for r in results:
+            if not r["ok"]:
+                raise LightError(r["error"])
+
+    async def send(self, address: str, state: dict[str, Any], switch_on: bool) -> None:
+        try:
+            if not state["on"]:
+                self._sent(await self.client.set_power([address], on=False))
+                return
+            if switch_on:
+                self._sent(await self.client.set_power([address], on=True))
+                await asyncio.sleep(AFTER_ON)
+            if state["mode"] == "colour":
+                self._sent(await self.client.set_hsi([address], state["hue"], state["saturation"], state["brightness"]))
+            else:
+                self._sent(await self.client.set_cct([address], state["kelvin"], state["brightness"]))
+        except Exception as exc:
+            log.warning("light %s: %s", address, exc)
+            raise LightError(NOT_REACHED) from exc
+
+    async def read(self, address: str) -> dict[str, Any] | None:
+        """How the light says it is set, or None if it doesn't say. LightError: no Bluetooth connection to any of our lights."""
+        try:
+            await self.client.connect()
+        except Exception as exc:
+            log.warning("light %s: %s", address, exc)
+            raise LightError(NOT_REACHED) from exc
+        try:
+            said = await self.client.read_status(address, timeout_s=ASKING, close_on_timeout=False)
+        except Exception as exc:
+            log.info("light %s doesn't say how it is set: %s", address, exc)
+            return None
+        if said["type"] == "hsi":
+            return {"mode": "colour", "hue": said["hue"], "saturation": said["sat"], "brightness": said["intensity"]}
+        if said["type"] == "cct":
+            return {"mode": "white", "kelvin": said["kelvin"], "brightness": said["intensity"]}
+        return {}      # an effect, or set in a way we don't know: it answered
+
+    async def kind(self, address: str) -> str | None:
+        """What it can do, by the model it says it is ("2:100B_M01_L01"); None if it doesn't say."""
+        try:
+            model = (await self.client.read_version(address, timeout_s=ASKING, close_on_timeout=False))["type"]
+        except Exception as exc:
+            log.info("light %s doesn't say what it is: %s", address, exc)
+            return None
+        log.info("light %s says it is %s", address, model)
+        found = re.match(r"(?:\d+:)?\d+([BC])(?:_|$)", model)
+        return {"B": "white", "C": "colour"}[found[1]] if found else None
+
+    async def close(self) -> None:
+        await self.client.stop()
+
+
+class Lights:
+    """``folder``: where the files are kept. None: a demo, with pretend lights and nothing saved."""
+
+    def __init__(self, folder: Path | None, emit: Callable[[dict[str, Any]], None], ble: Any = None, radio: Any = None) -> None:
+        self.file = folder / "lights.json" if folder else None
+        self.lights: list[dict[str, Any]] = []
+        self.looks: list[dict[str, Any]] = []
+        self.doing = ""          # "finding" or "adding", for every screen
+        self._emit, self._ble = emit, ble
+        self._driver: Pretend | MeshLights | None = None
+        self._work: dict[str, asyncio.Task] = {}
+        self._want: set[str] = set()
+        self._sent: dict[str, tuple[bool, float]] = {}      # light id -> (on?, when) of the last command that went out
+        self._said: dict[str, tuple[str, str]] = {}         # light id -> (how it is: "" ok away unsure, in words)
+        self._saving = asyncio.Lock()
+        self.batteries = Batteries(folder, self.changed, radio)
+        self._load()
+
+    # ----- the file -------------------------------------------------------------
+    def _load(self) -> None:
+        if not self.file:
+            return
+        try:
+            data = json.loads(self.file.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return
+        except (OSError, ValueError) as exc:
+            self._put_aside(exc)
+            return
+        data = data if isinstance(data, dict) else {}
+        for entry in data.get("lights") or []:
+            try:
+                kind = entry["kind"] if entry["kind"] in KELVIN else "white"
+                self.lights.append({"id": str(entry["id"]), "address": str(entry["address"]), "name": text(entry["name"], "A name"), "kind": kind,
+                                    "state": checked({}, entry["state"], kind)})
+            except (LightError, KeyError, TypeError) as exc:
+                log.error("left out a light that can't be read (%r): %r", exc, entry)
+        for entry in data.get("looks") or []:
+            try:
+                self.looks.append({"id": str(entry["id"]), "name": text(entry["name"], "A name"), "project": text(entry["project"], "A project", empty=True),
+                                   "lights": {str(k): checked({}, v, "colour") for k, v in entry["lights"].items()}})
+            except (LightError, KeyError, TypeError, AttributeError) as exc:
+                log.error("left out a look that can't be read (%r): %r", exc, entry)
+
+    def _put_aside(self, why: Exception) -> None:
+        assert self.file
+        kept = self.file.with_name(f"lights.damaged-{time.strftime('%Y%m%d-%H%M%S')}.json")
+        try:
+            self.file.replace(kept)
+        except OSError:
+            kept = self.file
+        log.error("the lights in %s can't be read (%s): kept as %s", self.file, why, kept)
+
+    async def save(self) -> None:
+        if not self.file:
+            return
+        from .vendor.meshlight.state_file import atomic_write
+
+        async with self._saving:
+            data = json.dumps({"lights": self.lights, "looks": self.looks}, indent=2)
+            try:
+                await asyncio.to_thread(atomic_write, self.file, data)
+            except OSError as exc:
+                log.error("couldn't save the lights: %s", exc)
+                raise LightError("Couldn't save the lights on this computer. Is its disk full?") from exc
+
+    # ----- what screens see -----------------------------------------------------
+    def to_dict(self) -> dict[str, Any]:
+        out = []
+        for light in self.lights:
+            how, words = self._said.get(light["id"], ("", ""))
+            low, high = KELVIN[light["kind"]]
+            out.append({**{k: light[k] for k in ("id", "name", "kind", "state")}, "status": how, "problem": words, "kelvin_range": [low, high]})
+        return {"lights": out, "looks": self.looks, "batteries": self.batteries.to_list(), "doing": self.doing,
+                "pretend": self.file is None}
+
+    def changed(self) -> None:
+        self._emit({"type": "lights", **self.to_dict()})
+
+    # ----- lights ---------------------------------------------------------------
+    def driver(self) -> Pretend | MeshLights:
+        if self._driver is None:
+            self._driver = MeshLights(self.file.with_name("lights-mesh.json"), self._ble) if self.file else Pretend()
+        return self._driver
+
+    def get(self, light_id: str) -> dict[str, Any]:
+        for light in self.lights:
+            if light["id"] == light_id:
+                return light
+        raise LightError("That light isn't here any more")
+
+    def _begin(self, what: str) -> None:
+        if self.doing:
+            raise LightError("Already looking for lights. Wait a moment")
+        self.doing = what
+        self.changed()
+
+    def _end(self) -> None:
+        self.doing = ""
+        self.changed()
+
+    async def find(self) -> list[dict[str, Any]]:
+        driver = self.driver()
+        self._begin("finding")
+        try:
+            return await driver.find()
+        finally:
+            self._end()
+
+    async def add(self, key: Any, name: Any, kind: Any) -> dict[str, Any]:
+        name = text(name, "The name")
+        known_kind(kind)
+        if len(self.lights) >= MOST_LIGHTS:
+            raise LightError(f"Up to {MOST_LIGHTS} lights")
+        driver = self.driver()
+        self._begin("adding")
+        try:
+            address = await driver.join(str(key), name)
+            kind = await driver.kind(address) or kind
+            # One that was reset and is added again takes its old place, so the looks still know it
+            light = next((x for x in self.lights if x["address"] == address), None)
+            if light:
+                light.update(name=name, kind=kind, state=checked(light["state"], {"on": True}, kind))
+            else:
+                light = {"id": uuid.uuid4().hex[:8], "address": address, "name": name, "kind": kind, "state": dict(START)}
+                self.lights.append(light)
+            self._sent.pop(light["id"], None)
+            await self.save()
+            self.set(light["id"], {"on": True})
+            return light
+        finally:
+            self._end()
+
+    async def rename(self, light_id: str, name: Any, kind: Any = None) -> None:
+        """``kind`` too, for one that was added as the wrong kind."""
+        light, name = self.get(light_id), text(name, "The name")
+        if kind is not None:
+            light["state"] = checked(light["state"], {"on": light["state"]["on"]}, known_kind(kind))
+            light["kind"] = kind
+        light["name"] = name
+        await self.save()
+        self.changed()
+
+    async def remove(self, light_id: str, force: bool = False) -> None:
+        """Frees the light, so that SmallGoGo can have it. ``force``: only here, for a light that is lost or was reset."""
+        light = self.get(light_id)
+        task = self._work.pop(light_id, None)
+        self._want.discard(light_id)
+        if task:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        await self.driver().leave(light["address"], force)
+        self.lights = [x for x in self.lights if x["id"] != light_id]
+        for look in self.looks:
+            look["lights"].pop(light_id, None)
+        self.looks = [x for x in self.looks if x["lights"]]
+        self._said.pop(light_id, None)
+        self._sent.pop(light_id, None)
+        await self.save()
+        self.changed()
+
+    def set(self, light_id: str, change: Any) -> None:
+        """Takes effect at once here; the light follows. While a slider moves only the newest setting is sent."""
+        light = self.get(light_id)
+        light["state"] = checked(light["state"], change, light["kind"])
+        self._want.add(light_id)
+        if light_id not in self._work or self._work[light_id].done():
+            self._work[light_id] = asyncio.get_running_loop().create_task(self._follow(light), name=f"light-{light_id}")
+        self.changed()
+
+    def set_all(self, on: bool) -> None:
+        for light in self.lights:
+            self.set(light["id"], {"on": on})
+
+    def _say(self, light: dict[str, Any], how: str, words: str = "") -> None:
+        if self._said.get(light["id"]) != (how, words):
+            self._said[light["id"]] = (how, words)
+            self.changed()
+
+    async def _follow(self, light: dict[str, Any]) -> None:
+        light_id = light["id"]
+        while light_id in self._want:
+            self._want.discard(light_id)
+            state = dict(light["state"])
+            was_on, when = self._sent.get(light_id, (False, -TRUST))
+            try:
+                await self.driver().send(light["address"], state, not was_on or time.monotonic() - when > TRUST)
+                self._sent[light_id] = (state["on"], time.monotonic())
+                if self._said.get(light_id, ("",))[0] != "unsure":
+                    self._say(light, "ok")
+            except LightError as exc:
+                self._sent.pop(light_id, None)
+                self._say(light, "away", str(exc))
+            await asyncio.sleep(GAP)
+            if light_id in self._want:
+                continue
+            await asyncio.sleep(SETTLED - GAP)
+            if light_id in self._want or light_id not in self._sent:
+                continue
+            if state["on"]:      # one that is off may well not answer
+                try:
+                    said = await self.driver().read(light["address"])
+                    self._say(light, *(("unsure", NO_ANSWER) if said is None else ("ok",)))
+                except LightError as exc:
+                    self._say(light, "away", str(exc))
+        try:
+            await self.save()
+        except LightError:
+            pass       # already in the log; the light itself is as asked
+
+    async def check(self) -> None:
+        """Ask every light how it is set: someone may have used its knobs, or it is unplugged."""
+        for light in list(self.lights):
+            if light["id"] in self._work and not self._work[light["id"]].done():
+                continue
+            before = dict(light["state"])
+            try:
+                said = await self.driver().read(light["address"])
+            except LightError as exc:
+                self._say(light, "away", str(exc))
+                continue
+            if said and not before["on"] and not said.get("brightness"):
+                said.pop("brightness", None)      # turned down to nothing and off: "on" must still give light
+            if said and light["state"] == before:
+                try:
+                    light["state"] = checked(before, said, light["kind"])
+                except LightError as exc:
+                    log.warning("light %s says %r: %s", light["name"], said, exc)
+            self._said[light["id"]] = ("unsure", "The light doesn't answer") if said is None and before["on"] else ("ok", "")
+            self.changed()
+
+    # ----- batteries --------------------------------------------------------------
+    async def find_batteries(self) -> int:
+        self._begin("batteries")
+        try:
+            return await self.batteries.find()
+        except LightError:
+            raise
+        except ImportError as exc:
+            raise LightError(NEEDS) from exc
+        except Exception as exc:
+            log.warning("looking for batteries: %s", exc)
+            raise LightError(NO_BLUETOOTH) from exc
+        finally:
+            self._end()
+
+    def _battery(self, battery_id: str) -> dict[str, str]:
+        try:
+            return self.batteries.get(battery_id)
+        except KeyError as exc:
+            raise LightError("That battery isn't here any more") from exc
+
+    async def rename_battery(self, battery_id: str, name: Any) -> None:
+        self._battery(battery_id)["name"] = text(name, "The name")
+        await self.batteries.save()
+
+    async def remove_battery(self, battery_id: str) -> None:
+        self._battery(battery_id)
+        await self.batteries.remove(battery_id)
+
+    # ----- looks ----------------------------------------------------------------
+    def look(self, look_id: str) -> dict[str, Any]:
+        for look in self.looks:
+            if look["id"] == look_id:
+                return look
+        raise LightError("That look isn't here any more")
+
+    async def save_look(self, name: Any, project: Any = "", replace: bool = False) -> dict[str, Any]:
+        name, project = text(name, "The name"), text(project or "", "The project", empty=True)
+        if not self.lights:
+            raise LightError("Add a light first")
+        now = {light["id"]: dict(light["state"]) for light in self.lights}
+        same = next((x for x in self.looks if (x["name"].casefold(), x["project"].casefold()) == (name.casefold(), project.casefold())), None)
+        if same and not replace:
+            raise LookThere(f"There is a look called {same['name']} already")
+        if same:
+            same["lights"] = now
+        elif len(self.looks) >= MOST_LOOKS:
+            raise LightError(f"Up to {MOST_LOOKS} looks")
+        else:
+            same = {"id": uuid.uuid4().hex[:8], "name": name, "project": project, "lights": now}
+            self.looks.append(same)
+        await self.save()
+        self.changed()
+        return same
+
+    def use_look(self, look_id: str) -> None:
+        """Lights added since the look was saved stay as they are."""
+        for light_id, state in self.look(look_id)["lights"].items():
+            if any(x["id"] == light_id for x in self.lights):
+                self.set(light_id, state)
+
+    async def remove_look(self, look_id: str) -> None:
+        self.looks.remove(self.look(look_id))
+        await self.save()
+        self.changed()
+
+    async def close(self) -> None:
+        """The lights stay as they are."""
+        await self.batteries.close()
+        for task in self._work.values():
+            task.cancel()
+        await asyncio.gather(*self._work.values(), return_exceptions=True)
+        if self._driver:
+            try:
+                await asyncio.wait_for(self._driver.close(), 5)
+            except Exception as exc:  # noqa: BLE001
+                log.info("closing the lights: %s", exc)
+
+
+class LookThere(LightError):
+    """Saving would replace a look."""

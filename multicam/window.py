@@ -164,11 +164,11 @@ async def start_site(app: web.Application, host: str, port: int, window: bool = 
 
 async def _serve(app: web.Application, host: str, port: int, window: bool = True) -> None:
     """Serve, and with ``window`` show it in a browser's app window (the fallback window)."""
+    if not window and app.get("presence"):
+        app["presence"].close_on_stop()      # before start_site writes the note, or a stop just after it leaves the note behind
     runner, port = await start_site(app, host, port, window)
     try:
         if not window:
-            if app.get("presence"):
-                app["presence"].close_on_stop()
             await (app.get("quit") or asyncio.Event()).wait()
             return
         write_running(port)
@@ -427,6 +427,15 @@ def load_webview():
         return None
 
 
+def load_dotnet() -> None:
+    """Load what the window is made of (.NET) now, while nothing else runs. Left to pywebview it loads as the window
+    opens, and holds up the whole program for seconds: a server that is already listening answers nobody."""
+    try:
+        import webview.platforms.winforms  # noqa: F401
+    except Exception as exc:  # noqa: BLE001 - run_webview tries again, and has the browser window to fall back on
+        log.info("window: .NET didn't load early: %s", exc)
+
+
 def _on_screen(x: int, y: int, w: int, h: int) -> bool:
     """True if a good part of the window's title bar is on a monitor (one may have gone)."""
     if sys.platform != "win32":
@@ -678,9 +687,10 @@ def run_webview(webview, app: web.Application, host: str, port: int) -> None:
     window.events.loaded += on_loaded
     window.events.closing += on_closing
     window.events.closed += on_closed
+    WEBVIEW_DIR.mkdir(parents=True, exist_ok=True)
+    load_dotnet()
     thread = threading.Thread(target=server_thread, name="server", daemon=True)
     thread.start()
-    WEBVIEW_DIR.mkdir(parents=True, exist_ok=True)
     try:
         webview.start(go_to_viewer, gui="edgechromium", private_mode=False,
                       storage_path=str(WEBVIEW_DIR), debug=bool(os.environ.get("MULTICAM_WEBVIEW_DEBUG")))

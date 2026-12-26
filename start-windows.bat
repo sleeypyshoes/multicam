@@ -13,7 +13,7 @@ if exist "%HOME_DIR%\venv\installed-0.4" goto run
 echo Setting up (first run, or after an update)...
 where py >nul 2>nul && (py -3 -m venv "%HOME_DIR%\venv") || (python -m venv "%HOME_DIR%\venv")
 if errorlevel 1 goto nopython
-"%PY%" -m pip install --quiet --disable-pip-version-check "aiohttp>=3.9" "Pillow>=10" "bleak>=1.0" "av>=14"
+"%PY%" -m pip install --quiet --disable-pip-version-check "aiohttp>=3.9" "Pillow>=10" "bleak>=1.0" "av>=14" "cryptography>=42"
 if errorlevel 1 goto failed
 echo ok> "%HOME_DIR%\venv\installed-0.4"
 :run

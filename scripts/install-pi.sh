@@ -14,7 +14,7 @@ sudo apt-get install -y python3-venv python3-pip chromium unclutter cmake g++
 echo "==> Creating Python environment"
 python3 -m venv "$APP_DIR/.venv"
 "$APP_DIR/.venv/bin/pip" install --upgrade pip
-"$APP_DIR/.venv/bin/pip" install -e "$APP_DIR"
+"$APP_DIR/.venv/bin/pip" install -e "$APP_DIR[lights]"
 
 mkdir -p "$HOME/.config/multicam"
 CONFIG="$HOME/.config/multicam/config.json"

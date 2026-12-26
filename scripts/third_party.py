@@ -129,6 +129,8 @@ def notices(dists: list[metadata.Distribution], ffmpeg: str) -> str:
         ("Jost", "SIL Open Font License 1.1", [(ROOT / "multicam/web/gg-LICENSE-Jost.txt").read_text(encoding="utf-8").strip()]),
         ("camlink (Osmo Client)", "MIT", [(ROOT / "multicam/vendor/camlink" / f).read_text(encoding="utf-8").strip()
                                           for f in ("LICENSE", "NOTICE.md")]),
+        ("meshlight (Klixa)", "Apache License 2.0", [(ROOT / "multicam/vendor/meshlight" / f).read_text(encoding="utf-8").strip()
+                                                     for f in ("LICENSE", "NOTICE.md")]),
     ]
     head = ["Multicam contains the software and fonts below. They belong to their authors and come under their own",
             "licences, which follow. Multicam's own code is under the MIT License (see LICENSE).", ""]
