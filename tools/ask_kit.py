@@ -18,6 +18,8 @@ from bleak import BleakClient, BleakScanner
 STANDARD = {f"0000{n}-0000-1000-8000-00805f9b34fb": name for n, name in (
     ("2a00", "Name"), ("2a19", "Battery"), ("2a24", "Model"), ("2a26", "Firmware"), ("2a27", "Hardware"), ("2a28", "Software"), ("2a29", "Maker"))}
 
+UPDATES = "fe59"        # where new firmware goes in, on many devices. Never touched
+
 
 def short(uuid: str) -> str:
     return uuid[4:8] if uuid.startswith("0000") and uuid.endswith("-0000-1000-8000-00805f9b34fb") else uuid
@@ -43,7 +45,7 @@ async def ask(device, seconds: float) -> None:
                     except Exception as exc:  # noqa: BLE001
                         says = f"  {STANDARD[c.uuid]}: it wouldn't say ({exc})"
                 print(f"    {short(c.uuid)}  {', '.join(c.properties)}{says}")
-                if {"notify", "indicate"} & set(c.properties):
+                if {"notify", "indicate"} & set(c.properties) and short(service.uuid) != UPDATES:
                     talks.append(c)
         if not seconds:
             return
