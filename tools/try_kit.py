@@ -39,7 +39,7 @@ def main() -> int:
                                                       "allowed": {manifest["id"]: plugins.parse(manifest, at).uses()}}), encoding="utf-8")
     config = folder / "config.json"
     if not config.exists():
-        config.write_text(json.dumps({"cameras": [{"name": n, "driver": "simulated", "options": {"index": i}}
+        config.write_text(json.dumps({"cameras": [{"id": f"try{i}", "name": n, "driver": "simulated", "options": {"index": i}}
                                                   for i, n in enumerate(("Main", "On the kit"))]}), encoding="utf-8")
     env = {**os.environ, "GORILLAGEAR_STUDIO_DIR": str(shared), "MULTICAM_INSTANCE": "try-kit",
            "GORILLAGEAR_KIT_RUNNER": json.dumps([str(args.studio.resolve()), "--kit-run"])}
