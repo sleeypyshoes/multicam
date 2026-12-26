@@ -115,6 +115,19 @@ async def studio(show: bool = False) -> dict[str, Any]:
         return {}
 
 
+async def film(project: str, part: str) -> bool:
+    """Tells GORILLAGEAR Studio which part of its running order is filmed from now on. Whether it heard."""
+    port = (await studio()).get("port")
+    if not port:
+        return False
+    try:
+        async with (aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=6, sock_connect=1)) as http,
+                    http.post(f"http://127.0.0.1:{port}/api/filming", json={"project": project, "part": part, "from": APP}, allow_redirects=False) as r):
+            return r.status == 200
+    except (aiohttp.ClientError, asyncio.TimeoutError, OSError):
+        return False
+
+
 WINDOWS = os.name == "nt"
 LOCK_WAIT = 3.0      # seconds; the others hold it for a moment only
 

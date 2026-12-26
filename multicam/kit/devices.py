@@ -144,6 +144,7 @@ class Kit:
         self.devices: list[Device] = []
         self.watchers: list[Callable[[set[str]], None]] = []       # told which plug-ins changed: the cameras
         self.light_changed: Callable[[Device], None] = lambda _device: None
+        self.on_halt: Callable[[], None] = lambda: None      # "stop everything" is more than what moves right now (scenes.py)
         self.busy, self.here_too, self.radio = busy, here_too, radio
         self._emit = emit
         self._signature: tuple | None = None
@@ -374,6 +375,8 @@ class Kit:
         """Stop: this one, or everything that can move, all at once."""
         if device_id and not self.get(device_id).ready:
             raise KitError(self.get(device_id).problem or "Not connected yet")
+        if not device_id:
+            self.on_halt()
         ids = {device_id} if device_id else {d.entry["id"] for d in self.devices if d.ready and d.worker and "stop" in d.worker.can}
         for m in self.moves.moves:      # and whatever moves together with it
             if m["id"] in self.moves.playing and ids & set(m["devices"]):

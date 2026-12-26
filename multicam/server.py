@@ -38,6 +38,7 @@ from .kit import KitError, LiveThere
 from .kit.camera import PREFIX as KIT
 from .lights import LightError, LookThere
 from .manager import ROTATIONS, CameraManager
+from .scenes import SceneThere
 from .takes import NEWER, is_newer, to_csv
 
 log = logging.getLogger(__name__)
@@ -956,7 +957,7 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
         async def answered(request: web.Request) -> web.Response:
             try:
                 return web.json_response({"ok": True, **(await handler(request) or {})})
-            except LookThere as exc:
+            except (LookThere, SceneThere) as exc:
                 return web.json_response({"ok": False, "error": str(exc), "exists": True}, status=409)
             except LiveThere as exc:      # the page asks the person, says so with /api/kit/live, and tries again
                 return web.json_response({"ok": False, "error": str(exc), "live": {"id": exc.camera.id, "name": exc.camera.name},
@@ -1196,6 +1197,78 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
             if kit.get(request.match_info["device_id"]).entry["device"] == "light":
                 raise KitError("Remove a light under Lights")
             await kit.remove(request.match_info["device_id"])
+
+    # ----- scenes (scenes.py) -----------------------------------------------------
+    scenes = manager.scenes
+    if scenes:
+        @routes.get("/api/scenes")
+        async def scenes_state(_request):
+            return web.json_response(scenes.to_dict())
+
+        @routes.post("/api/scenes")
+        @light_errors
+        async def scene_keep(request: web.Request):
+            """{name, project?, lights, kit, live, seconds?, id?, replace?}: how everything is now. id: over that scene."""
+            return {"id": (await scenes.keep(await fields(request)))["id"]}
+
+        @routes.post("/api/scenes/stop")
+        @light_errors
+        async def scene_stop(_request):
+            await scenes.stop()
+
+        @routes.put("/api/scenes/order")
+        @light_errors
+        async def scene_order(request: web.Request):
+            """From Studio: {project, name, parts: [{id, name, scene, scene_name}], part}, or {} for none."""
+            await scenes.set_order(await fields(request))
+
+        @routes.post("/api/scenes/part")
+        @light_errors
+        async def scene_part(request: web.Request):
+            """{part, tell?}: this part is filmed now, so to its scene. tell false: Studio knows. {told: whether Studio heard}"""
+            data = await fields(request)
+            return await scenes.part(data.get("part"), data.get("tell") is not False)
+
+        @routes.post("/api/scenes/{scene_id}/go")
+        @light_errors
+        async def scene_go(request: web.Request):
+            """Sets off. {type: "scenes"} on /ws says how it goes. 409 with live: ask, answer with /api/kit/live, and try again."""
+            await scenes.go(request.match_info["scene_id"])
+
+        @routes.post("/api/scenes/{scene_id}/line_up")
+        @light_errors
+        async def scene_line_up(request: web.Request):
+            """{device, others?}: where it is now is right. others: shift it by as much in the other scenes. {changed: how many scenes}"""
+            data = await fields(request)
+            return {"changed": await scenes.line_up(request.match_info["scene_id"], data.get("device"), data.get("others"))}
+
+        @routes.post("/api/scenes/{scene_id}/room")
+        @light_errors
+        async def scene_room(request: web.Request):
+            """A JPEG: a photo of the room."""
+            await scenes.photo(request.match_info["scene_id"], await request.read())
+
+        @routes.get("/api/scenes/{scene_id}/pictures/{what}.jpg")
+        async def scene_picture(request: web.Request):
+            """What a camera saw when it was saved, or "room"."""
+            try:
+                path = scenes.picture(request.match_info["scene_id"], request.match_info["what"])
+            except LightError:
+                path = None
+            if path is None or not path.is_file():
+                raise web.HTTPNotFound(text="No picture")
+            return web.FileResponse(path, headers={"Cache-Control": "private, max-age=86400"})
+
+        @routes.patch("/api/scenes/{scene_id}")
+        @light_errors
+        async def scene_change(request: web.Request):
+            """{name?, project?, seconds?}"""
+            await scenes.change(request.match_info["scene_id"], await fields(request))
+
+        @routes.delete("/api/scenes/{scene_id}")
+        @light_errors
+        async def scene_remove(request: web.Request):
+            await scenes.remove(request.match_info["scene_id"])
 
     @routes.post("/api/layout")
     async def layout(request: web.Request):

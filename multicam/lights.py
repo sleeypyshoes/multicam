@@ -283,6 +283,31 @@ class KitLights:
 
 
 KIT = "kit:"
+FADE = 0.1             # seconds between two steps of a fade
+
+
+def part_way(a: dict[str, Any], b: dict[str, Any], x: float) -> dict[str, Any]:
+    """How a light is set at ``x`` (0 to 1) of a fade from ``a`` to ``b``. White and colour meet where the colour has no strength."""
+    if x >= 1:
+        return dict(b)
+    if not b["on"]:
+        return {**a, "brightness": round(a["brightness"] * (1 - x))} if a["on"] else dict(b)
+    if not a["on"]:
+        a = {**b, "brightness": 0}
+
+    def at(frm: float, to: float, y: float = x) -> int:
+        return round(frm + (to - frm) * y)
+    out = {**b, "brightness": at(a["brightness"], b["brightness"])}
+    if a["mode"] == b["mode"]:
+        turn = (b["hue"] - a["hue"] + 180) % 360 - 180      # the short way round
+        out.update(kelvin=at(a["kelvin"], b["kelvin"]), saturation=at(a["saturation"], b["saturation"]),
+                   hue=round(a["hue"] + turn * x) % 360)
+    elif a["mode"] == "colour":
+        out = {**a, "brightness": out["brightness"], "saturation": at(a["saturation"], 0, x * 2)} if x < 0.5 else out
+    else:
+        out = ({**out, "saturation": at(0, b["saturation"], x * 2 - 1)} if x >= 0.5 else
+               {**a, "brightness": out["brightness"]})
+    return out
 
 
 class Lights:
@@ -302,6 +327,7 @@ class Lights:
         self._driver: Pretend | MeshLights | None = None
         self._work: dict[str, asyncio.Task] = {}
         self._want: set[str] = set()
+        self._by_hand: dict[str, int] = {}      # light id -> how often anybody set it, so a fade leaves alone what a person took over
         self._sent: dict[str, tuple[bool, float]] = {}      # light id -> (on?, when) of the last command that went out
         self._said: dict[str, tuple[str, str]] = {}         # light id -> (how it is: "" ok away unsure, in words)
         self._saving = asyncio.Lock()
@@ -513,17 +539,42 @@ class Lights:
         self.looks = [x for x in self.looks if x["lights"]]
         self._said.pop(light_id, None)
         self._sent.pop(light_id, None)
+        self._by_hand.pop(light_id, None)
         await self.save()
         self.changed()
 
     def set(self, light_id: str, change: Any) -> None:
         """Takes effect at once here; the light follows. While a slider moves only the newest setting is sent."""
-        light = self.get(light_id)
+        self._put(self.get(light_id), change)
+        self._by_hand[light_id] = self._by_hand.get(light_id, 0) + 1
+        self.changed()
+
+    def _put(self, light: dict[str, Any], change: Any) -> None:
+        light_id = light["id"]
         light["state"] = checked(light["state"], change, light["kind"], light.get("kelvin"))
         self._want.add(light_id)
         if light_id not in self._work or self._work[light_id].done():
             self._work[light_id] = asyncio.get_running_loop().create_task(self._follow(light), name=f"light-{light_id}")
-        self.changed()
+
+    async def fade(self, to: dict[str, dict[str, Any]], seconds: float) -> None:
+        """All of these to how they should be, together. Cancelled, they stay as they are. One that a person changes meanwhile is theirs,
+        and one that isn't here any more is left out."""
+        frm = {x["id"]: dict(x["state"]) for x in self.lights if x["id"] in to and x["state"] != checked(x["state"], to[x["id"]], x["kind"], x.get("kelvin"))}
+        for light_id in frm:
+            self._by_hand[light_id] = self._by_hand.get(light_id, 0) + 1      # another fade that has it lets go
+        mine = {i: self._by_hand[i] for i in frm}
+        began = time.monotonic()
+        while frm:
+            x = min(1.0, (time.monotonic() - began) / seconds) if seconds > 0 else 1.0
+            here = {light["id"]: light for light in self.lights}
+            frm = {i: s for i, s in frm.items() if i in here and self._by_hand.get(i) == mine[i]}
+            for light_id, was in frm.items():
+                light = here[light_id]
+                self._put(light, part_way(was, checked(was, to[light_id], light["kind"], light.get("kelvin")), x))
+            self.changed()
+            if x >= 1:
+                return
+            await asyncio.sleep(min(FADE, max(0.01, seconds * (1 - x))))
 
     def set_all(self, on: bool) -> None:
         for light in self.lights:
