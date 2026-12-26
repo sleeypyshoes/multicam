@@ -23,6 +23,9 @@ function stickCurve(x, y) {
   return [(x / size) * fast, (y / size) * fast];
 }
 
+/** The move of just these devices that was made last: the one that the buttons beside the joystick add to and play. */
+const stickMove = (movers) => kit.moves.findLast((m) => m.devices.length === movers.length && movers.every((d) => m.devices.includes(d.id)));
+
 // ----- open and closed
 function openStick(camId) {
   if (stick.on === camId) return closeStick();
@@ -45,7 +48,7 @@ function closeStick() {
   lendStick(false);
   renderAll();
 }
-let stickBox = null, stickShape = "";
+let stickBox = null, stickShape = "", stickProblem = "";
 /** Puts it over the picture of its camera, wherever that is now, with what the camera stands on now. */
 function placeStick() {
   if (!stick.on) return;
@@ -61,12 +64,34 @@ function showStick(movers) {
   const { x, y, rest } = stickAxes(movers);
   setText(stickBox.querySelector(".stick-at"), [x, y, ...rest].filter(Boolean).map(([d, a]) => `${a.label} ${axisSays(a, d.at[a.key])}`).join("  "));
   setText(stickBox.querySelector(".stick-speed output"), `${movers[0].speed}%`);
+  const m = stickMove(movers);
+  fill(stickBox.querySelector(".stick-moves"), [movers.map((d) => d.id), m && [m.id, m.name, m.playing, m.frames.length]], () => stickMoveRow(movers).filter(Boolean));
+  if (m?.problem && m.problem !== stickProblem) toast(`${m.name}: ${m.problem}`, "error");
+  stickProblem = m?.problem || "";
   stickBox.querySelectorAll(".stick-spot").forEach((b, i) => {
     const kept = movers.some((d) => d.spots[i]);
     b.classList.toggle("kept", kept);
     b.title = kept ? `Go to place ${i + 1}. Hold it to keep another place there` : `Keep this place as ${i + 1}`;
     b.setAttribute("aria-label", b.title);
   });
+}
+
+/** Another keyframe where it is now, in a new move if there is none yet. */
+async function stickFrame(movers) {
+  const cam = state.cameras.find((c) => c.id === stick.on);
+  const id = stickMove(movers)?.id || (await moveApi("POST", "", { name: `Move for ${cam.name}`.slice(0, 40), devices: movers.map((d) => d.id) }))?.id;
+  if (id && await moveApi("POST", `/${id}/frame`, {}) && kit.moves.find((m) => m.id === id)?.frames.length <= 1) toast("Kept as the first keyframe. Move it somewhere else and add another");
+}
+async function stickClear(m) {
+  if (await ask(`Remove ${m.name} and its ${m.frames.length === 1 ? "keyframe" : `${m.frames.length} keyframes`}?`, "Remove")) moveApi("DELETE", `/${m.id}`);
+}
+function stickMoveRow(movers) {
+  const m = stickMove(movers), plays = m && m.playing !== null, count = m ? m.frames.length : 0;
+  return [el("button", { class: "btn stick-frame", disabled: plays ? "" : null, title: "Add a keyframe where it is now", onclick: () => stickFrame(movers) }, icon("plus"), "Keyframe"),
+    count ? plays ? el("button", { class: "btn kit-stop stick-play", onclick: () => moveApi("POST", `/${m.id}/stop`, {}) }, `Stop ${m.playing + 1}/${count}`)
+      : el("button", { class: "btn stick-play", disabled: count < 2 ? "" : null, title: count < 2 ? "It needs two keyframes or more" : `Play ${m.name}. Its times are under Kit`,
+        onclick: () => moveApi("POST", `/${m.id}/play`, {}) }, `Play ${count}`) : null,
+    count && !plays ? el("button", { class: "btn", title: "Remove its keyframes and start again", "aria-label": `Remove ${m.name}`, onclick: () => stickClear(m) }, "Clear") : null];
 }
 
 // ----- moving
@@ -154,7 +179,8 @@ function stickParts(movers) {
       el("div", { class: "stick-speed", role: "group", "aria-label": "Speed" }, el("button", { class: "btn", "aria-label": "Slower", onclick: () => faster(-1) }, "−"), el("output", { title: "The speed when it is pushed all the way" }),
         el("button", { class: "btn", "aria-label": "Faster", onclick: () => faster(1) }, "+"))),
     el("div", { class: "stick-row" }, [0, 1, 2, 3].map(spot), level.length ? el("button", { class: "btn stick-centre", title: "Straight ahead and level",
-      onclick: () => level.forEach((d) => kitApi("POST", `/${d.id}/go`, { to: Object.fromEntries(d.axes.map((a) => [a.key, 0])) })) }, "Centre") : null)),
+      onclick: () => level.forEach((d) => kitApi("POST", `/${d.id}/go`, { to: Object.fromEntries(d.axes.map((a) => [a.key, 0])) })) }, "Centre") : null),
+    el("div", { class: "stick-row stick-moves" })),
   el("div", { class: "stick-main" }, stickHandle(`stick-base${y ? "" : " flat"}`, movers.map((d) => d.name).join(" and "), null, !!y),
     rest.map(([d, a], i) => stickHandle("stick-lever", `${d.name}: ${a.label}`, i, false)))];
 }

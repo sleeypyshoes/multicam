@@ -35,7 +35,7 @@ seconds, and stop. Multicam does the rest, the same for all of them (`moves.py`)
 - **Joystick**: a camera that is on one of them ("Camera on it", under Set up) gets a joystick button on its picture. How far the stick is pushed is
   how fast it goes, up to the speed that is set, on both axes at once. With a slider under a gimbal, the slider gets a stick of its own below it. A
   controller's right stick and the arrow keys do the same while it is open. **1 to 4** keep places to come back to (hold one to change it), and
-  **Centre** is straight ahead and level. While live switching is on it opens in the camera's own view, as the live picture may leave that camera.
+  **Centre** is straight ahead and level. **Keyframe** adds one where everything is now, and **Play** plays them (times and repeats are under Kit). While live switching is on it opens in the camera's own view, as the live picture may leave that camera.
 - **Moves** are made of keyframes, each with the time to get there and a pause. One move can take several sliders and gimbals along, and they
   arrive together. Moves that share nothing can play at the same time. **Go** on a keyframe uses it as a place to come back to, as on a PTZ.
 - A move never asks anything to go faster than it can: the time gets longer instead. If one of them is lost or doesn't arrive, all of them stop.
