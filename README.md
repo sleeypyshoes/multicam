@@ -32,8 +32,8 @@ for a slim Raspberry Pi touchscreen monitor (Pi 5 / CM5 with a ~7" screen).
 - Add, edit, reorder and remove cameras on the device; settings are saved
 - A simulated camera so you can try everything without a camera
 - **Kit from plug-ins**: add your own cameras, lights, sliders and other devices with
-  plug-ins you can make with your own AI in GORILLAGEAR Studio. New, and not yet tried
-  on a real device: see [docs/kit.md](docs/kit.md)
+  plug-ins you can make with your own AI in GORILLAGEAR Studio. New, and tried
+  on one real gimbal so far, a DJI RS 4: see [docs/kit.md](docs/kit.md)
 
 | Camera | How it connects | Status |
 |---|---|---|

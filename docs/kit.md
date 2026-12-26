@@ -91,4 +91,5 @@ http://127.0.0.1:8390 --far 10` moves what is on it a little and says how well t
 ## Checked
 
 With pretend kit and Studio's real runner: `tests/test_kit.py`, `tests/test_moves.py`, and `python tests/e2e_kit.py <Studio, built>` in a browser at computer, phone and
-Raspberry Pi sizes. Not yet with a real device, real Bluetooth, Windows, a Mac or a Raspberry Pi.
+Raspberry Pi sizes. On real kit: one DJI RS 4 over Bluetooth from a Windows laptop, moved with the buttons, the joystick and the saved places.
+Not yet on real kit: keyframe moves, the choice for live cameras, a slider, a light or a camera, or anything from a Mac or a Raspberry Pi.
