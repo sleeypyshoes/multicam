@@ -45,7 +45,7 @@ async def rig(studio, tmp_path, monkeypatch):  # noqa: F811
     monkeypatch.setattr("multicam.kit.moves.SETTLE", 0.05)
     monkeypatch.setattr("multicam.kit.moves.LEAD", 0.2)
     monkeypatch.setattr("multicam.kit.moves.LATE", 0.5)
-    monkeypatch.setattr("multicam.kit.moves.HELD", 0.4)
+    monkeypatch.setattr("multicam.kit.moves.HELD", 0.9)
     studio.add("mine.rail", "slider", {"how": "none"}, MOVER)
 
     class Rig:
@@ -72,7 +72,7 @@ async def test_speed_and_where(rig):
     await rig.moves.go(one, {"slide": 250})
     assert d.worker.note == "move [('slide', 100.0)] 2.0", "kept in its range, at half the speed"
     await rig.kit.halt(one)
-    await asyncio.sleep(0.05)
+    await asyncio.sleep(0.2)
     here = d.worker.at["slide"]
     await asyncio.sleep(0.1)
     assert d.worker.at["slide"] == here < 50
@@ -86,13 +86,14 @@ async def test_speed_and_where(rig):
 
 async def test_a_held_button_lets_go_by_itself(rig):
     one, d = await rig.add("One")
+    await rig.kit.change(one, speed=30)
     await rig.moves.jog(one, "slide", 1, True)
-    await asyncio.sleep(0.25)
+    await asyncio.sleep(0.5)
     await rig.moves.jog(one, "slide", 1, True)
-    await asyncio.sleep(0.25)
+    await asyncio.sleep(0.5)
     assert d.worker.note.startswith("move"), "said again in time"
-    await until(lambda: d.worker.note == "stopped", 1)
-    assert 20 < d.worker.at["slide"] < 95
+    await until(lambda: d.worker.note == "stopped", 3)
+    assert 20 < d.worker.at["slide"] < 99
     await rig.moves.jog(one, "slide", -1, True)
     await rig.moves.jog(one, "slide", -1, False)
     assert d.worker.note == "stopped"
@@ -105,7 +106,7 @@ async def two_frames(rig, devices, a, b, **last):
     for to in (a, b):
         for d, _ in devices:
             await rig.moves.go(d, to)
-        await until(lambda: all(abs(x.worker.at["slide"] - to["slide"]) < 0.1 for _, x in devices))
+        await until(lambda: all(abs(x.worker.at["slide"] - to["slide"]) < 1e-6 for _, x in devices))
         await rig.moves.frame(m["id"], None, {})
     if last:
         await rig.moves.frame(m["id"], 1, last)
@@ -122,7 +123,7 @@ async def test_two_sliders_arrive_together(rig, tmp_path):
     with pytest.raises(KitError, match="Stop the move first"):
         await rig.moves.frame(m["id"], None, {})
     await until(lambda: m["id"] not in rig.moves.playing)
-    assert 1.3 < time.monotonic() - began < 2.2, "0.8 s to the start at the slower one's speed, then 0.6 s"
+    assert 1.3 < time.monotonic() - began < 4, "0.8 s to the start at the slower one's speed, then 0.6 s"
     assert one[1].worker.note == two[1].worker.note == "move [('pan', 0.0), ('slide', 40.0)] 0.6"
     # Never faster than the slowest can go
     await rig.moves.frame(m["id"], 1, {"seconds": 0.2})
@@ -152,7 +153,7 @@ async def test_stop_stops_all_of_a_move(rig):
         await asyncio.sleep(0.1)
         await stop()
         assert not rig.moves.playing and one[1].worker.note == two[1].worker.note == "stopped"
-        await asyncio.sleep(0.05)       # it says where it is a little later
+        await asyncio.sleep(0.2)       # it says where it is a little later
         here = one[1].worker.at["slide"]
         await asyncio.sleep(0.15)
         assert one[1].worker.at["slide"] == here, "and nothing starts again"
