@@ -362,6 +362,8 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
         desktop = request.app.get("desktop", {})
         own = 1 if on_this_computer(request) else 0
         desktop["pages"] = desktop.get("pages", 0) + own      # window.py: whether the window is there still, on a Mac
+        page = 1 if "Origin" in request.headers else 0      # a browser's, not the PiPrompter's own line
+        desktop["viewers"] = desktop.get("viewers", 0) + page
         await ws.send_json(manager.snapshot())
 
         async def pump():
@@ -380,6 +382,7 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
             pump_task.cancel()
             manager.remove_listener(listener)
             desktop["pages"] -= own
+            desktop["viewers"] -= page
         return ws
 
     # ----- control --------------------------------------------------------------
@@ -738,6 +741,23 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
         found = await suite.studio(show=here and request.method == "POST")
         port = found.get("port", 0) if here or found.get("open") else 0
         return web.json_response({"port": port, "shown": found.get("shown") is True}, headers={"Cache-Control": "no-store"})
+
+    @routes.get("/api/quit")
+    @routes.post("/api/quit")
+    async def quit_for_studio(request: web.Request):
+        """For Studio on this same computer, before an update or when its window is closed. GET: {busy}, what is under way.
+        POST: close, but never while a camera records or may be, nor, asked gently, while a page of it is open on any device
+        (Studio's window was closed: a phone may still be looking). A web page can't ask: its browser says where it is from."""
+        if not on_this_computer(request) or "Origin" in request.headers:
+            return json_error("Only Studio on this computer can do that", 403)
+        busy = "recording" if manager.busy() or manager.unsure() else ""
+        if request.method == "POST":
+            if not busy and request.app.get("desktop", {}).get("viewers") and (await body(request)).get("gently"):
+                busy = "in use"
+            if busy:
+                return web.json_response({"error": "Multicam is busy", "busy": busy}, status=409)
+            asyncio.get_running_loop().call_later(0.3, request.app["quit"].set)
+        return web.json_response({"busy": busy}, headers={"Cache-Control": "no-store"})
 
     @routes.get("/api/ask")
     async def ask_instead(_request):
