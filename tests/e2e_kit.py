@@ -79,7 +79,8 @@ with tempfile.TemporaryDirectory() as folder, sync_playwright() as p:
 
         pc, phone, pi = screen(1280, 800), screen(390, 844), screen(800, 480)
         check("no Kit button without a plug-in", not pc.is_visible("#kitBtn"))
-        add(ask("/api/build/example", {}))
+        for example in ("pretend-slider", "pretend-gimbal"):
+            add(ask("/api/build/example", {"id": f"gorillagear.{example}"}))
         for code in (LAMP, CAMERA):
             add(ask("/api/build/check", {"app": "multicam", "answer": code}))
         pc.wait_for_selector("#kitBtn:visible", timeout=15000)
@@ -91,44 +92,105 @@ with tempfile.TemporaryDirectory() as folder, sync_playwright() as p:
         pc.fill(".light-form [name=called]", "Slider <b>1</b>")
         shot(pc, "kit-add")
         pc.click(".light-form [type=submit]")
-        card = pc.locator("#kitCards .kit-card")
-        card.locator("[data-key=position]").wait_for()
+        card = pc.locator("#kitCards .kit-card").first
+        card.locator("[data-axis]").first.wait_for()
         check("its name is only words", card.locator("b b").count() == 0)
-        at = lambda page=pc: page.evaluate("kit.devices[0].values.position")
+        AT, still = "Object.values(kit.devices[0].at)[0]", "(() => { const v = Object.values(kit.devices[0].at)[0], w = window.was; window.was = v; return v === w; })()"
 
-        card.locator("text=Go to B").click()
-        pc.wait_for_function("kit.devices[0].values.position > 20")
-        shot(pc, "kit-moving")
-        card.locator(".kit-stop").click()
-        pc.wait_for_function("kit.devices[0].values.moving === 'Standing still'")
-        stopped = at()
-        pc.wait_for_timeout(500)
-        check("Stop stops it", at() == stopped < 90, (at(), stopped))
+        def at(page=pc):
+            return page.evaluate(AT)
 
-        box = card.locator("text=Move left").bounding_box()
-        pc.mouse.move(box["x"] + 20, box["y"] + 20)
-        pc.mouse.down()
-        pc.wait_for_timeout(1700)       # longer than Multicam waits for the next "still held"
-        moving = pc.evaluate("kit.devices[0].values.moving")
-        pc.mouse.up()
-        pc.wait_for_function("kit.devices[0].values.moving === 'Standing still'")
-        check("it moves while the button is held, and stands still after", moving.startswith("Going") or at() == 0, moving)
+        def speed(value, n=0):
+            pc.locator("#kitCards .kit-card").nth(n).locator("[data-speed]").fill(str(value))
+            pc.wait_for_function(f"kit.devices[{n}].speed === {value}")
 
-        slider = card.locator("[data-key=position]")
+        def stands(page=pc):
+            page.wait_for_function(still, polling=400)
+        speed(100)
+        slider = card.locator("[data-axis]").first
         box, sent = slider.bounding_box(), []
-        pc.on("request", lambda r: sent.append(r.url) if r.url.endswith("/set") else None)
+        pc.on("request", lambda r: sent.append(r.url) if r.url.endswith("/go") else None)
         pc.mouse.move(box["x"] + 10, box["y"] + box["height"] / 2)
         pc.mouse.down()
         for i in range(30):
-            pc.mouse.move(box["x"] + 10 + box["width"] * i / 50, box["y"] + box["height"] / 2)
+            pc.mouse.move(box["x"] + 10 + box["width"] * i / 32, box["y"] + box["height"] / 2)
         check("a drag moves nothing yet", not sent, sent)
         pc.mouse.up()
-        pc.wait_for_function("kit.devices[0].values.moving !== 'Standing still'")
-        pc.wait_for_function("kit.devices[0].values.moving === 'Standing still' && kit.devices[0].values.position > 40", timeout=15000)
+        pc.wait_for_function(f"{AT} > 15")
         check("letting go sends it there, once", len(sent) == 1, sent)
+        shot(pc, "kit-moving")
+        card.locator(".kit-stop").click()
+        stands()
+        check("Stop stops it", 15 < at() < 80, at())
 
-        card.locator("[data-key=speed]").fill("5")
-        pc.wait_for_function("kit.devices[0].values.speed === 5")
+        speed(20)
+        before, box = at(), card.locator("[data-jog$=' -1']").first.bounding_box()
+        pc.mouse.move(box["x"] + 20, box["y"] + 20)
+        pc.mouse.down()
+        pc.wait_for_timeout(1700)       # longer than Multicam waits for the next "still held"
+        a = at()
+        pc.wait_for_timeout(300)
+        b = at()
+        pc.mouse.up()
+        stands()
+        check("it moves while the button is held, and stands still after", before > a > b >= at() > 0, (before, a, b, at()))
+
+        # A second slider and a gimbal, and a move with all three
+        for example, name in (("Pretend slider", "Slider 2"), ("Pretend gimbal", "Gimbal")):
+            pc.click("#kitTop >> text=Set up")
+            pc.click(f"text=Add with {example}")
+            pc.fill(".light-form [name=called]", name)
+            pc.click(".light-form [type=submit]")
+            pc.wait_for_function(f"kit.devices.some((d) => d.name === '{name}' && d.status === 'ready')")
+            pc.click("#kitTop >> text=Set up")
+        for n in range(3):
+            speed(100, n)
+        pc.click("text=New move")
+        pc.fill("#kitMoveAdd [name=move]", "Slow slide")
+        for box in pc.locator("#kitMoveAdd [type=checkbox]").all():
+            box.check()
+        shot(pc, "move-new")
+        pc.click("#kitMoveAdd [type=submit]")
+        move = pc.locator(".move-card")
+        ids = pc.evaluate("kit.devices.map((d) => [d.id, d.axes[0].key])")
+
+        def go(*where):
+            for (d, axis), v in zip(ids, where):
+                ask(f"/api/kit/{d}/go", {"to": {axis: v}}, BASE)
+            pc.wait_for_function(f"{json.dumps(where)}.every((v, i) => Math.abs(kit.devices[i].at[kit.devices[i].axes[0].key] - v) < .2)", timeout=20000)
+        go(10, 20, -30)
+        move.locator("text=Keyframe here").click()
+        pc.wait_for_selector(".frames li")
+        go(40, 60, 30)
+        move.locator("text=Keyframe here").click()
+        pc.locator(".frames li").nth(1).locator("[data-frame=seconds]").fill("5")
+        pc.keyboard.press("Tab")
+        pc.wait_for_function("kit.moves[0].frames[1].seconds === 5")
+        check("two keyframes, with where everything is", "Slider 2: 60" in pc.locator(".frames li").nth(1).inner_text(), pc.locator(".frames").inner_text())
+        move.locator("text=There and back").click()
+
+        # The first camera is on the first slider, and live
+        pc.click("#kitTop >> text=Set up")
+        cam = pc.evaluate("state.cameras[0].id")
+        card.locator("select").select_option(cam)
+        pc.wait_for_function(f"kit.devices[0].camera === '{cam}'")
+        shot(pc, "kit-camera")
+        pc.click("#kitTop >> text=Set up")
+        ask("/api/switcher", {"on": True, "countdown": False}, BASE)
+        move.locator("text=Play").click()
+        pc.wait_for_function("kit.moves[0].playing === 1", timeout=15000)
+        ask("/api/switch", {"camera_id": cam}, BASE)
+        shot(pc, "move-playing")
+        pc.wait_for_function(f"state.switcher.camera_id === '{cam}'")
+        pc.wait_for_function(f"state.switcher.camera_id !== '{cam}'", timeout=8000)
+        live = ask("/api/state", base=BASE)["switcher"]["camera_id"]
+        check("another camera is live before the slider turns round", live != cam and pc.evaluate("kit.moves[0].playing") == 1 and at() < 40, (live, at()))
+        pc.wait_for_function("kit.moves[0].playing === 0")
+        move.locator(".kit-stop").click()
+        pc.wait_for_function("kit.moves[0].playing === null")
+        stands()
+        check("stopping a move stops all of it", True)
+        speed(5)
         pc.click("#kitClose")
         overlap = "(() => { const g = document.querySelector('#grid').getBoundingClientRect(), b = document.querySelector('#kitBar').getBoundingClientRect(); return b.height > 40 && g.bottom <= b.top + 1; })()"
         for name, page in (("pc", pc), ("phone", phone), ("pi", pi)):
@@ -141,12 +203,13 @@ with tempfile.TemporaryDirectory() as folder, sync_playwright() as p:
         inside.goto(HUB + "/api/ping")
         inside.set_content(f'<body style="margin:0"><iframe name="studio" src="{BASE}" style="border:0;width:100vw;height:100vh"></iframe>')
         framed = inside.frame_locator("iframe")
-        framed.locator("#kitBar .kit-stop").wait_for()
+        framed.locator("#kitBar .kit-stop").first.wait_for()
         check("it is in Studio's Cameras section too", framed.locator("html.in-studio #kitBtn").is_visible())
-        pc.locator("#kitBar >> text=A to B and back").click()
-        phone.wait_for_function("kit.devices[0].values.moving !== 'Standing still'")
-        phone.click("#kitBar .kit-stop")
-        pc.wait_for_function("kit.devices[0].values.moving === 'Standing still'")
+        pc.click("#kitBar [aria-label='Play Slow slide']")
+        phone.wait_for_function("kit.moves[0].playing !== null")
+        phone.locator("#kitBar .kit-stop").first.click()
+        pc.wait_for_function("kit.moves[0].playing === null")
+        stands()
         check("the phone can stop what the computer started", True)
         for name, page in (("phone", phone), ("pi", pi)):
             page.evaluate("openKit()")
@@ -180,16 +243,17 @@ with tempfile.TemporaryDirectory() as folder, sync_playwright() as p:
         pc.click("#kitBtn")
         pc.click("#kitTop >> text=Set up")
         shot(pc, "kit-setup")
-        card.locator("text=Show under the cameras").click()
+        for button in pc.locator("text=Show under the cameras").all():
+            button.click()
         pc.wait_for_selector("#kitBar", state="hidden")
         check("the pictures get the room back", pc.evaluate("!document.querySelector('#app').classList.contains('kit-on')"))
-        card.locator("text=Change").click()
+        card.locator("text='Change'").click()
         pc.fill(".light-form [name=called]", "Slider")
         pc.click(".light-form [type=submit]")
         card.locator("text=Slider").first.wait_for()
         card.locator("text=Remove").click()
         pc.click("#askYes")
-        pc.wait_for_function("kit.devices.length === 0")
+        pc.wait_for_function("kit.devices.length === 2 && kit.moves[0].devices.length === 2")
         check("changed and removed", True)
         check("no errors in the page", not errors, errors)
     except Exception:

@@ -15,7 +15,7 @@ from typing import Any
 
 from .. import suite
 
-DEVICES = ("camera", "light", "slider", "other")
+DEVICES = ("camera", "light", "slider", "gimbal", "other")
 NETWORK = ("http", "tcp", "udp")
 MOST_CODE = 1 << 20
 ID = re.compile(r"[a-z0-9][a-z0-9-]{0,38}\.[a-z0-9][a-z0-9-]{0,48}")

@@ -12,7 +12,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Callable
 
-from . import link, plugins
+from . import link, moves, plugins
 from .plugins import NOT_ON, KitError, Plugin
 from .worker import Worker, words
 
@@ -56,7 +56,19 @@ class Device:
         self.worker: Worker | None = None
         self.problem = ""
         self.trying = False
+        self.order = 0                       # goes up with each thing it is told to do: an older one that still waits is dropped
+        self.heading: dict[str, int] = {}    # which way each axis last went
         self._task: asyncio.Task | None = None
+
+    @property
+    def speed(self) -> float:
+        """% of the fastest it can go."""
+        return self.entry.get("speed") or moves.SPEED
+
+    @property
+    def camera(self) -> str:
+        """The camera that is on it."""
+        return self.entry.get("camera") or ""
 
     @property
     def ready(self) -> bool:
@@ -115,7 +127,8 @@ class Device:
                 "status": "ready" if self.ready else "off" if not plugin else "starting" if self.trying else "away",
                 "problem": "" if self.ready else self.problem, "note": w.note if w else "", "battery": w.battery if w else None,
                 "can": w.can if w else [], "controls": w.controls if w else [], "values": w.values if w else {},
-                "beside": self.entry.get("beside") is True,
+                "beside": self.entry.get("beside") is True, "axes": w.axes if w else [],
+                "at": {k: round(v, 1) for k, v in w.at.items()} if w else {}, "speed": self.speed, "camera": self.camera,
                 "options": {k: v for k, v in self.entry["options"].items() if k not in secrets}}
 
 
@@ -138,6 +151,8 @@ class Kit:
         self._save: asyncio.Task | None = None
         self._saving = asyncio.Lock()
         self._finding = False
+        self._tasks: set[asyncio.Task] = set()
+        self.moves = moves.Moves(self)
         self._load()
 
     # ----- the file -----------------------------------------------------------------
@@ -160,10 +175,16 @@ class Kit:
         for e in entries:
             try:
                 entry = {"id": str(e["id"]), "plugin": str(e["plugin"]), "device": str(e["device"]), "name": name_of(e["name"]),
-                         "options": {str(k): str(v) for k, v in e["options"].items()}, "kept": e.get("kept"), "beside": e.get("beside") is True}
+                         "options": {str(k): str(v) for k, v in e["options"].items()}, "kept": e.get("kept"), "beside": e.get("beside") is True,
+                         "camera": str(e.get("camera") or ""), "speed": moves.between(e.get("speed") or moves.SPEED, moves.SPEEDS, "The speed")}
                 self.devices.append(Device(self, entry))
             except (KeyError, TypeError, AttributeError, KitError) as exc:
                 log.error("left out a device that can't be read (%r)", exc)
+        for m in data.get("moves") or []:
+            try:
+                self.moves.moves.append(moves.read_move(m))
+            except (KeyError, TypeError, AttributeError, KitError) as exc:
+                log.error("left out a move that can't be read (%r)", exc)
 
     async def save(self) -> None:
         if not self.file:
@@ -171,12 +192,17 @@ class Kit:
         from ..vendor.meshlight.state_file import atomic_write
 
         async with self._saving:
-            data = json.dumps({"devices": [d.entry for d in self.devices]}, indent=2)
+            data = json.dumps({"devices": [d.entry for d in self.devices], "moves": self.moves.moves}, indent=2)
             try:
                 await asyncio.to_thread(atomic_write, self.file, data)
             except OSError as exc:
                 log.error("couldn't save the kit: %s", exc)
                 raise KitError("Couldn't save this on the computer. Is its disk full?") from exc
+
+    def keep_task(self, coro: Any) -> None:
+        task = asyncio.create_task(coro)
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
 
     def save_soon(self) -> None:
         """What plug-ins want kept, at most once a second."""
@@ -245,7 +271,8 @@ class Kit:
     # ----- what screens see ---------------------------------------------------------
     def to_dict(self) -> dict[str, Any]:
         return {"plugins": [p.shown() for p in self.on.values() if p.device != "camera"],
-                "devices": [d.shown() for d in self.devices if d.entry["device"] != "light"], "pretend": self.file is None}
+                "devices": [d.shown() for d in self.devices if d.entry["device"] != "light"],
+                "moves": self.moves.to_list(), "pretend": self.file is None}
 
     def changed(self, device: Device | None = None) -> None:
         if device and device.entry["device"] == "light":
@@ -285,7 +312,7 @@ class Kit:
         if len(self.devices) >= MOST:
             raise KitError(f"Up to {MOST} of these")
         entry = {"id": uuid.uuid4().hex[:8], "plugin": plugin.id, "device": plugin.device, "name": name, "options": filled_in(plugin, options),
-                 "kept": None, "beside": plugin.device == "slider"}
+                 "kept": None, "beside": plugin.device in ("slider", "gimbal"), "camera": "", "speed": moves.SPEED}
         device = Device(self, entry)
         self.devices.append(device)
         try:
@@ -297,15 +324,21 @@ class Kit:
         self.changed(device)
         return device
 
-    async def change(self, device_id: str, name: Any = None, options: Any = None, beside: Any = None) -> None:
+    async def change(self, device_id: str, name: Any = None, options: Any = None, beside: Any = None, camera: Any = None,
+                     speed: Any = None) -> None:
+        """camera: the id of the one that is on it, or "" for none. speed: % of the fastest it can go."""
         device = self.get(device_id)
         entry = device.entry
         new = name_of(name) if name is not None else entry["name"]
         filled = filled_in(self.plugin(entry["plugin"]), options, entry["options"]) if options is not None else entry["options"]
         again = filled != entry["options"]
+        quick = moves.between(speed, moves.SPEEDS, "The speed") if speed is not None else entry.get("speed")
+        if camera is not None and (not isinstance(camera, str) or len(camera) > 100):
+            raise KitError("There is no such camera")
         if again and filled.get("address") != entry["options"].get("address"):
             entry["kept"] = None       # what it kept was about another device
-        entry.update(name=new, options=filled, beside=beside if isinstance(beside, bool) else entry["beside"])
+        entry.update(name=new, options=filled, beside=beside if isinstance(beside, bool) else entry["beside"], speed=quick,
+                     camera=camera if camera is not None else entry.get("camera", ""))
         await self.save()
         if again:
             await device.stop()
@@ -314,6 +347,7 @@ class Kit:
 
     async def remove(self, device_id: str) -> None:
         device = self.get(device_id)
+        await self.moves.forget(device_id)
         await device.stop()
         self.devices.remove(device)
         await self.save()
@@ -327,12 +361,18 @@ class Kit:
 
     async def halt(self, device_id: str | None = None) -> None:
         """Stop: this one, or everything that can move, all at once."""
-        some = [self.get(device_id)] if device_id else [d for d in self.devices if d.ready and d.worker and "stop" in d.worker.can]
-        failed = [r for r in await asyncio.gather(*(d.do("stop") for d in some), return_exceptions=True) if isinstance(r, BaseException)]
-        if failed:
-            raise failed[0]
+        if device_id and not self.get(device_id).ready:
+            raise KitError(self.get(device_id).problem or "Not connected yet")
+        ids = {device_id} if device_id else {d.entry["id"] for d in self.devices if d.ready and d.worker and "stop" in d.worker.can}
+        for m in self.moves.moves:      # and whatever moves together with it
+            if m["id"] in self.moves.playing and ids & set(m["devices"]):
+                self.moves.playing.pop(m["id"]).cancel()
+                ids |= set(m["devices"])
+        self.changed()
+        await self.moves.stop(ids)
 
     async def close(self) -> None:
+        await self.moves.close()
         watch, self._watch = self._watch, None
         if watch:
             watch.cancel()

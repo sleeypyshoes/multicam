@@ -105,6 +105,7 @@ class CameraManager:
         if self.has_kit:
             self.kit = Kit(config_path.parent if config_path else None, self._emit, busy=lambda: bool(self.busy()))
             self.kit.watchers.append(self._kit_changed)
+            self.kit.moves.switcher = self.switcher
         self.lights = Lights(config_path.parent if config_path else None, self._emit, kit=self.kit)
 
     def no_kit(self) -> None:
@@ -597,7 +598,7 @@ class CameraManager:
             "take": summary(self.takes.current, recording=True) if self.takes.current else None,
             "switcher": self.switcher.to_dict(),
             "lights": self.lights.to_dict(),
-            "kit": self.kit.to_dict() if self.kit else {"plugins": [], "devices": [], "pretend": False},
+            "kit": self.kit.to_dict() if self.kit else {"plugins": [], "devices": [], "moves": [], "pretend": False},
             "cameras": [c.to_dict() for c in self.cameras],
         }
 
