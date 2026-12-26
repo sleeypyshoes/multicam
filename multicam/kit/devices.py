@@ -182,6 +182,8 @@ class Kit:
                 self.devices.append(Device(self, entry))
             except (KeyError, TypeError, AttributeError, KitError) as exc:
                 log.error("left out a device that can't be read (%r)", exc)
+        if data.get("live") in moves.LIVE:
+            self.moves.live = data["live"]
         for m in data.get("moves") or []:
             try:
                 self.moves.moves.append(moves.read_move(m))
@@ -194,7 +196,7 @@ class Kit:
         from ..vendor.meshlight.state_file import atomic_write
 
         async with self._saving:
-            data = json.dumps({"devices": [d.entry for d in self.devices], "moves": self.moves.moves}, indent=2)
+            data = json.dumps({"devices": [d.entry for d in self.devices], "moves": self.moves.moves, "live": self.moves.live}, indent=2)
             try:
                 await asyncio.to_thread(atomic_write, self.file, data)
             except OSError as exc:
@@ -274,7 +276,7 @@ class Kit:
     def to_dict(self) -> dict[str, Any]:
         return {"plugins": [p.shown() for p in self.on.values() if p.device != "camera"],
                 "devices": [d.shown() for d in self.devices if d.entry["device"] != "light"],
-                "moves": self.moves.to_list(), "pretend": self.file is None}
+                "moves": self.moves.to_list(), "live": self.moves.live, "pretend": self.file is None}
 
     def changed(self, device: Device | None = None) -> None:
         if device and device.entry["device"] == "light":
@@ -347,6 +349,12 @@ class Kit:
             await device.stop()
             device.start()
         self.changed(device)
+
+    async def when_live(self, how: Any) -> None:
+        """What happens when a person moves a camera that is live: moves.LIVE."""
+        self.moves.set_live(how)
+        await self.save()
+        self.changed()
 
     async def remove(self, device_id: str) -> None:
         device = self.get(device_id)

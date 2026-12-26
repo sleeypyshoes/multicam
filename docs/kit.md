@@ -44,6 +44,9 @@ seconds, and stop. Multicam does the rest, the same for all of them (`moves.py`)
   the slider or gimbal changes direction. With the presenter's countdown on, the cut begins early enough for the countdown to finish. A turn
   nobody could see coming, such as a button, cuts first and then turns. The other camera is the one that was live last and is connected.
   With none, it turns anyway. Multicam doesn't cut back by itself.
+- **Moving a camera that's live** (under Set up), for when a person moves it by hand, sends it somewhere or starts a move: ask first (the
+  setting it comes with, with a choice of camera to go to), go to another camera first, don't move it, or just move it. "Move it live" in the question
+  counts until the next cut. Nothing that already moves is stopped when somebody makes its camera live.
 - **Stop** is always there while a slider is connected, and "Stop everything" when there is more than one. Stopping one stops the whole move it is in.
 - A held button says so twice a second. When that stops (the finger lifts, the page closes, the Wi-Fi drops) Multicam lets go after 1.2 seconds.
 - The joystick says so eight times a second, and Multicam lets go after 0.6 seconds without it.
@@ -57,6 +60,8 @@ seconds, and stop. Multicam does the rest, the same for all of them (`moves.py`)
 | | |
 |---|---|
 | `POST /api/kit` | `{plugin, name, options}`: add one |
+| `PATCH /api/kit` | `{live: "ask", "cut", "never" or "move"}`: moving a camera that's live |
+| `POST /api/kit/live` | `{camera, to}`: the answer to a 409 with `live` and `cameras`. `to`: the camera to go to, or `null` to move it live. Then ask again |
 | `POST /api/kit/find` | `{plugin}`: the Bluetooth devices near that fit it |
 | `POST /api/kit/{id}/set` | `{key, value}`: use a control. A `hold` is `true` again every 500 ms, then `false` |
 | `POST /api/kit/{id}/go` | `{to: {axis: where}}`, at its speed |

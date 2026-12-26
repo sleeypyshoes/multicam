@@ -62,6 +62,7 @@ async def rig(studio, tmp_path, monkeypatch):  # noqa: F811
         cam = await r.manager.add({"driver": "simulated", "name": name})
         cam.state.connected = True
     r.cams = [c.id for c in r.manager.cameras]
+    r.moves.set_live("move")
     yield r
     await r.manager.stop()
 
@@ -253,6 +254,83 @@ async def test_the_picture_leaves_before_a_turn(rig):
     await asyncio.sleep(1.5)
     assert len(turned) == 2
     await rig.moves.end(m["id"])
+
+
+async def test_moving_a_camera_that_is_live(rig, tmp_path):
+    from multicam.kit import Kit, LiveThere
+    one, d = await rig.add("One")
+    await rig.kit.change(one, camera=rig.cams[0])
+    m = await two_frames(rig, [(one, d)], {"slide": 0}, {"slide": 50})
+    s, live = rig.switcher, lambda: rig.switcher.live().id
+    s.configure(on=True)
+    by_hand = [lambda: rig.moves.go(one, {"slide": 20}), lambda: rig.moves.jog(one, "slide", -1, True), lambda: rig.moves.drive(one, {"slide": -1}),
+               lambda: rig.moves.go_to(m["id"], 0), lambda: rig.moves.play(m["id"])]
+
+    async def calm(camera=rig.cams[0]):
+        await rig.kit.halt()
+        s.cut(rig.cams[1], countdown=False)
+        s.cut(camera, countdown=False)
+        d.worker.note = ""
+    # Asked first, and nothing moves until there is an answer. Stop needs none
+    await rig.kit.when_live("ask")
+    for do in by_hand:
+        await calm()
+        with pytest.raises(LiveThere) as asked:
+            await do()
+        assert asked.value.camera.id == rig.cams[0] and [c.id for c in asked.value.cameras] == rig.cams[1:]
+        assert not d.worker.note and live() == rig.cams[0] and not rig.moves.playing
+        await rig.kit.halt()
+        assert d.worker.note == "stopped"
+    # Another camera, or all the same: then it may turn round too, until the next cut
+    rig.moves.answer(rig.cams[0], rig.cams[2])
+    await rig.moves.go(one, {"slide": 20})
+    assert live() == rig.cams[2] and d.worker.note.startswith("move")
+    await calm()
+    rig.moves.answer(rig.cams[0], None)
+    for to in (90, 10, 60):
+        await rig.moves.go(one, {"slide": to})
+        await asyncio.sleep(0.05)
+        assert live() == rig.cams[0]
+    await calm()
+    with pytest.raises(LiveThere):
+        await rig.moves.go(one, {"slide": 20})
+    # Not at all
+    await rig.kit.when_live("never")
+    for do in by_hand:
+        with pytest.raises(KitError, match="is live"):
+            await do()
+    assert not d.worker.note
+    # Another camera by itself, and then it moves
+    await rig.kit.when_live("cut")
+    for do in by_hand:
+        await calm()
+        await do()
+        await until(lambda: d.worker.note.startswith("move"))
+        assert live() == rig.cams[1]
+    # Stopped while the picture changes: it doesn't set off after that
+    await calm()
+    going = asyncio.create_task(rig.moves.go(one, {"slide": 90}))
+    await asyncio.sleep(0.01)
+    await rig.kit.halt(one)
+    await going
+    assert d.worker.note == "stopped"
+    # One that is about to be live counts too. And with no other camera it stays
+    await calm(rig.cams[1])
+    s.configure(countdown=True, countdown_seconds=30)
+    s.cut(rig.cams[0])
+    await rig.moves.go(one, {"slide": 20})
+    assert not s.pending and live() == rig.cams[1]
+    await calm()
+    for c in rig.manager.cameras[1:]:
+        c.state.connected = False
+    with pytest.raises(KitError, match="no other camera"):
+        await rig.moves.go(one, {"slide": 20})
+    # Live switching off: nobody is asked
+    s.configure(on=False)
+    await rig.moves.go(one, {"slide": 20})
+    with pytest.raises(KitError):
+        await rig.kit.when_live("maybe")
+    assert Kit(tmp_path, lambda _m: None).moves.live == "cut"
 
 
 async def test_the_picture_with_a_countdown_and_with_no_other_camera(rig):

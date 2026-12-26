@@ -348,12 +348,15 @@ const recLocked = (cam) => !!cam.held && state.holdRec;
 // A question in the page itself: a browser drops its own without a word inside another site's page, as in the PiPrompter.
 // (test_asking.py keeps those out.) Red is for what stops a recording
 let answer = null;
-function ask(text, yes, red = false) {
+// more: [[label, answer]], other answers than yes and no, above those two
+function ask(text, yes, red = false, more = []) {
   answer?.(false);
   const from = document.activeElement;
   $("#askYes").classList.toggle("recording", red);
   setText($("#askText"), text);
   setText($("#askYes"), yes);
+  $("#askYes").classList.toggle("primary", !more.length);
+  $("#askMore").replaceChildren(...more.map(([label, value]) => el("button", { class: "btn big primary", onclick: () => answer?.(value) }, label)));
   $("#ask").classList.remove("hidden");
   $("#askNo").focus({ preventScroll: true });
   return new Promise((done) => { answer = (ok) => { answer = null; $("#ask").classList.add("hidden"); from?.focus?.({ preventScroll: true }); done(ok); }; });

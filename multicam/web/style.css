@@ -1006,6 +1006,8 @@ html:not(.clean) .badge.held { display: none; }   /* the strip shows it */
 #ask { z-index: 40; }
 #ask:not(.hidden) ~ .toasts { top: 12px; bottom: auto; }   /* never over the question */
 .ask-text { margin: 0; padding: 22px 22px 8px; font-size: 20px; line-height: 1.4; }
+.ask-more:not(:empty) { display: flex; flex-wrap: wrap; gap: 10px; padding: 14px 22px 0; }
+.ask-more .btn { flex: 1 1 40%; justify-content: center; }
 .ask-buttons { display: flex; gap: 10px; padding: 14px 22px 22px; }
 .ask-buttons .btn { flex: 1; justify-content: center; }
 
