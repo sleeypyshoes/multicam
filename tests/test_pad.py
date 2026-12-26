@@ -67,3 +67,10 @@ def test_the_top_bar_keeps_its_layout_while_recording():
     assert ".top-actions .rec-all { margin-left: 6px; width: 12em; padding: 0; }" in css
     assert "font-variant-numeric: tabular-nums" in css
     assert 'class="btn mark-btn off" id="markBtn"' in PAGE
+
+
+def test_the_highlight_is_inside_a_picture_in_the_clean_view():
+    css = (Path(__file__).parents[1] / "multicam" / "web" / "style.css").read_text(encoding="utf-8")
+    # Nothing may come after these for a tile's border in the clean view: recording's red alone would hide the highlight
+    assert ".clean .tile.pad-on::after { box-shadow: inset 0 0 0 4px var(--focus-ring); }" in css
+    assert ".clean .tile.pad-on.recording::after { box-shadow: inset 0 0 0 4px var(--focus-ring), inset 0 0 0 7px var(--rec); }" in css
