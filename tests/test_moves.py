@@ -230,6 +230,24 @@ async def test_one_that_is_lost(rig):
     assert rig.kit.to_dict()["moves"][0]["problem"].startswith("Two") and one[1].worker.note == "stopped"
 
 
+async def test_a_take_says_when_a_camera_turned(rig):
+    one, d = await rig.add("One")
+    await rig.kit.change(one, camera=rig.cams[0])
+    await rig.moves.go(one, {"slide": 30})
+    await until(lambda: d.worker.at["slide"] == 30)
+    await rig.moves.go(one, {"slide": 20})       # no take: nowhere to note it
+    await until(lambda: d.worker.at["slide"] == 20)
+    take = rig.manager.takes.start([])
+    await rig.moves.go(one, {"slide": 10})       # the way it went before
+    await until(lambda: d.worker.at["slide"] == 10)
+    assert not [e for e in take["events"] if e["kind"] == "turn"]
+    before = time.time() * 1000
+    await rig.moves.go(one, {"slide": 40})
+    turn, = [e for e in take["events"] if e["kind"] == "turn"]
+    assert turn["camera_id"] == rig.cams[0] and turn["camera_name"] == "One" and before <= turn["ts"] + 1 and turn["at"]
+    assert not rig.switcher.on, "live switching needn't be on"
+
+
 async def test_the_picture_leaves_before_a_turn(rig):
     one, d = await rig.add("One")
     await rig.kit.change(one, camera=rig.cams[0])

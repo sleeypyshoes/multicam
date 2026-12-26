@@ -185,6 +185,12 @@ class Switcher:
             self.m.takes.add("switch", {**stamp(), "camera_id": live.id, "camera_name": live.name,
                                         "countdown": False, "source": source})
 
+    def turned(self, cameras: set[str]) -> None:
+        """What these stand on turns round now. Noted in the take, live or not, so that an edit can leave the moment out."""
+        for cam in map(self._camera, sorted(cameras)):
+            if cam:
+                self.m.takes.add("turn", {**stamp(), "camera_id": cam.id, "camera_name": cam.name, "source": "kit"})
+
     def take_started(self) -> None:
         self._log_live("start")
 

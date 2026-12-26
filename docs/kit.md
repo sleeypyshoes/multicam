@@ -44,6 +44,8 @@ seconds, and stop. Multicam does the rest, the same for all of them (`moves.py`)
   the slider or gimbal changes direction. With the presenter's countdown on, the cut begins early enough for the countdown to finish. A turn
   nobody could see coming, such as a button, cuts first and then turns. The other camera is the one that was live last and is connected.
   With none, it turns anyway. Multicam doesn't cut back by itself.
+- **For the edit:** while a take records, each turn of something with a camera on it is noted in the take, whether that camera is live or not:
+  `{"kind": "turn", "at", "ts", "camera_id", "camera_name", "source": "kit"}`, where `ts` is in ms, on the same clock as the cuts.
 - **Moving a camera that's live** (under Set up), for when a person moves it by hand, sends it somewhere or starts a move: ask first (the
   setting it comes with, with a choice of camera to go to), go to another camera first, don't move it, or just move it. "Move it live" in the question
   counts until the next cut. Nothing that already moves is stopped when somebody makes its camera live.

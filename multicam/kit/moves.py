@@ -253,6 +253,7 @@ class Moves:
         now = {d: dict(device.worker.at) for d, device in devices.items() if device.worker}
         orders = {d: device.order for d, device in devices.items()}
         turning = self._turning(now, to, {d: device.heading for d, device in devices.items()}, ways)
+        turned = turning
         if not played and self._agreed_to(turning):      # a person moves it by hand, and wants that seen
             turning = set()
         if self._cut_away(turning, now=True):
@@ -262,6 +263,8 @@ class Moves:
         for d, device in devices.items():
             device.order += 1
             device.heading.update(ways[d] if ways else self._headings(device, now[d], to[d]))
+        if self.switcher:
+            self.switcher.turned(turned)
 
         async def set_off(d: str) -> None:
             try:
