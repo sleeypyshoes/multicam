@@ -101,6 +101,61 @@ async def test_a_held_button_lets_go_by_itself(rig):
         await rig.moves.jog(one, "slide", 5, True)
 
 
+async def test_a_joystick(rig, monkeypatch):
+    monkeypatch.setattr("multicam.kit.moves.STICK", 0.4)
+    one, d = await rig.add("One")
+    await rig.kit.change(one, speed=40)
+    began = time.monotonic()
+    while time.monotonic() - began < 0.8:
+        await rig.moves.drive(one, {"slide": 1, "pan": 0.5})
+        await asyncio.sleep(0.1)
+    await rig.moves.drive(one, {"slide": 0, "pan": 0})
+    assert d.worker.note == "stopped"
+    await asyncio.sleep(0.1)
+    slide, pan = d.worker.at["slide"], d.worker.at["pan"]
+    assert 20 < slide < 45 and 0.4 < pan / slide < 0.6, "both at once, each as fast as it is pushed"
+    # A screen that goes away: it stops by itself
+    await rig.moves.drive(one, {"slide": -1})
+    await until(lambda: d.worker.note == "stopped", 2)
+    await asyncio.sleep(0.1)
+    assert 0 < d.worker.at["slide"] < slide
+    for bad in (None, {}, {"up": 1}, {"slide": "far"}):
+        with pytest.raises(KitError):
+            await rig.moves.drive(one, bad)
+
+
+async def test_a_joystick_on_the_live_camera(rig):
+    one, d = await rig.add("One")
+    await rig.moves.go(one, {"slide": 50})
+    await until(lambda: d.worker.at["slide"] == 50)
+    await rig.kit.change(one, camera=rig.cams[0], speed=5)
+    rig.switcher.configure(on=True)
+    rig.switcher.cut(rig.cams[0])
+    await rig.moves.drive(one, {"slide": 0.2})
+    assert rig.switcher.live().id == rig.cams[0], "the way it went before"
+    await rig.moves.drive(one, {"slide": -0.2})      # hardly moves, and still sets off
+    assert rig.switcher.live().id != rig.cams[0], "another camera is live before it sets off"
+
+
+async def test_places_to_come_back_to(rig, tmp_path):
+    one, d = await rig.add("One")
+    with pytest.raises(KitError, match="Nothing is kept"):
+        await rig.moves.spot(one, 0, False)
+    await rig.moves.go(one, {"slide": 20, "pan": 10})
+    await until(lambda: d.worker.at == {"slide": 20, "pan": 10})
+    await rig.moves.spot(one, 1, True)
+    await rig.moves.go(one, {"slide": 0})
+    await until(lambda: d.worker.at["slide"] == 0)
+    await rig.moves.spot(one, 1, False)
+    await until(lambda: d.worker.at["slide"] == 20)
+    assert rig.kit.to_dict()["devices"][0]["spots"] == [False, True, False, False]
+    from multicam.kit import Kit
+    assert Kit(tmp_path, lambda _m: None).devices[0].entry["spots"][1] == {"slide": 20, "pan": 10}
+    for bad in (4, -1, True, "1", None):
+        with pytest.raises(KitError):
+            await rig.moves.spot(one, bad, True)
+
+
 async def two_frames(rig, devices, a, b, **last):
     m = await rig.moves.add("Slide", [d for d, _ in devices])
     for to in (a, b):

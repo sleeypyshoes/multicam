@@ -1101,6 +1101,40 @@ html:not(.clean) .badge.held { display: none; }   /* the strip shows it */
 .move-with label { display: flex; flex-direction: row; align-items: center; gap: 12px; min-height: 48px; }
 .move-with input { width: 24px; height: 24px; min-height: 0; accent-color: var(--accent); }
 .kit-card p.hint { margin: 6px 0 0; }
+/* The joystick over a camera's picture (stick.js) */
+.stick-pad { position: absolute; inset: 0; z-index: 2; display: flex; align-items: end; justify-content: space-between; gap: 8px; padding: 10px; pointer-events: none;
+  --size: clamp(92px, 24cqw, 190px); --reach: calc(var(--size) * .32); }
+body > .stick-pad, .stick-pad:empty { display: none; }
+.stick-pad :is(button, .stick-base, .stick-lever) { pointer-events: auto; }
+.stick-pad .btn { min-height: 44px; min-width: 44px; padding: 0 8px; justify-content: center; color: var(--gg-text); background: color-mix(in srgb, var(--gg-picture) 72%, transparent); }
+.stick-pad .btn.kit-stop { background: var(--text); color: var(--bg); }
+.stick-side { display: flex; flex-direction: column; align-items: start; gap: 6px; min-width: 0; }
+.stick-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.stick-at { padding: 3px 8px; border-radius: 6px; font-size: 14px; font-weight: 600; white-space: pre-wrap; font-variant-numeric: tabular-nums; color: var(--gg-text);
+  background: color-mix(in srgb, var(--gg-picture) 72%, transparent); }
+.stick-speed { display: flex; align-items: center; border-radius: var(--radius); background: color-mix(in srgb, var(--gg-picture) 72%, transparent); }
+.stick-pad .stick-speed .btn { background: none; font-size: 22px; }
+.stick-speed output { min-width: 3.2em; text-align: center; font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--gg-text); }
+.stick-spot:not(.kept) { opacity: .62; }
+.stick-spot.kept { box-shadow: inset 0 0 0 2px var(--accent); }
+.stick-main { flex: none; display: flex; flex-direction: column; align-items: end; gap: 8px; }
+.stick-base, .stick-lever { position: relative; width: var(--size); touch-action: none; cursor: grab; user-select: none; -webkit-user-select: none;
+  background: color-mix(in srgb, var(--gg-picture) 55%, transparent); box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--gg-text) 45%, transparent); }
+.stick-base { height: var(--size); border-radius: 50%; }
+.stick-base.flat, .stick-lever { height: 44px; border-radius: 22px; }
+.stick-base.on, .stick-lever.on { cursor: grabbing; box-shadow: inset 0 0 0 2px var(--accent); }
+.stick-knob { position: absolute; left: 50%; top: 50%; width: 40%; aspect-ratio: 1; border-radius: 50%; transform: translate(-50%, -50%); pointer-events: none;
+  background: color-mix(in srgb, var(--gg-text) 88%, transparent); }
+.stick-base.flat .stick-knob, .stick-lever .stick-knob { width: 36px; }
+.stick-base.on .stick-knob, .stick-lever.on .stick-knob { background: var(--accent); }
+:is(.pic, .focus-view):has(.stick-pad) > :is(.fps-badge, .turn-off, .focus-reset) { visibility: hidden; }
+.chip.stick { padding: 0 8px; }
+.stick-open { position: absolute; right: 60px; bottom: 8px; z-index: 1; width: 44px; min-height: 44px; padding: 0; border-radius: 12px; justify-content: center;
+  color: var(--gg-text); background: color-mix(in srgb, var(--gg-picture) 72%, transparent); }
+.focus-view .stick-open { right: 10px; bottom: 10px; }
+.stick-open.hidden { display: none; }
+.glass .tile .stick-open { right: 72px; width: 56px; min-height: 56px; }
+.offline:not(.hidden) ~ .stick-open { display: none; }
 :root { --kitbar: 72px; }
 .kit-bar { position: absolute; left: 0; right: 0; bottom: 0; height: var(--kitbar); display: flex; gap: 10px; padding: 0 6px 6px; overflow-x: auto; scrollbar-width: none; }
 .kit-row { flex: 1 0 auto; min-width: min(100%, 460px); display: flex; align-items: center; gap: 10px; padding: 0 12px; background: var(--panel); border-radius: var(--radius); }

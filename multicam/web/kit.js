@@ -14,12 +14,16 @@ function closeKit() {
   $("#kitSheet").classList.add("hidden");
   Object.assign(kit, { setup: false, adding: "", changing: "", planning: false });
 }
+const onStick = () => JSON.stringify(kit.devices.map((d) => [d.camera, kitMoves(d)]));      // which cameras have a joystick
 function takeKit(msg) {
+  const before = onStick();
   Object.assign(kit, { plugins: msg.plugins, devices: msg.devices, moves: msg.moves || [], pretend: msg.pretend });
   $("#kitBtn").classList.toggle("hidden", PRACTICE || !(kit.plugins.length || kit.devices.length));
   fitTopbar();
   renderKitBar();
   if (kitOpen()) renderKit();
+  if (onStick() !== before) renderAll();
+  placeStick();
 }
 async function kitApi(method, path, body) {
   try { return await api(method, `/api/kit${path}`, body); } catch (e) { toast(e.message, "error"); return null; }
@@ -159,7 +163,7 @@ function kitCamera(d) {
     onchange: (e) => kitApi("PATCH", `/${d.id}`, { camera: e.target.value }) }, el("option", { value: "" }, "None"), cams);
   select.value = state.cameras.some((c) => c.id === d.camera) ? d.camera : "";
   return el("div", {}, el("label", { class: "kit-choice" }, el("span", {}, "Camera on it"), select),
-    el("p", { class: "hint" }, "While live switching is on, another camera goes live before this one changes direction."));
+    el("p", { class: "hint" }, "It gets a joystick button under its picture. While live switching is on, another camera goes live before this one changes direction."));
 }
 async function removeKit(d) {
   if (await ask(`Remove ${d.name}?`, "Remove")) kitApi("DELETE", `/${d.id}`);

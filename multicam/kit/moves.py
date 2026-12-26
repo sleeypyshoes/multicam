@@ -31,6 +31,8 @@ SETTLE = 0.3                # ... when there was no telling in advance: the pict
 NEAR = 0.015                # how close is there, of the whole way it can go
 LATE = 3.0                  # seconds it may take longer than it should
 STEP = 0.05
+STICK, AHEAD = 0.6, 1.5     # seconds a joystick counts as held after a screen last said so, and that each move from it goes on for
+SPOTS = 4                   # places kept for each device, to come back to
 
 Places = dict[str, dict[str, float]]       # {device id: {axis: where}}
 
@@ -43,6 +45,13 @@ def between(value: Any, limits: tuple[float, float], what: str) -> float:
 
 def places(value: Any, devices: list[str]) -> Places:
     return {d: {k: float(v) for k, v in value[d].items() if KEY.fullmatch(k) and number(v)} for d in devices if isinstance(value.get(d), dict)}
+
+
+def read_spots(value: Any) -> list[dict[str, float] | None]:
+    """The places kept for a device, from the file. One that isn't right is empty."""
+    given = (value if isinstance(value, list) else [])[:SPOTS]
+    out = [places({"": s}, [""]).get("") or None for s in given]
+    return out + [None] * (SPOTS - len(out))
 
 
 def read_move(m: dict[str, Any]) -> dict[str, Any]:
@@ -135,6 +144,45 @@ class Moves:
         to = self._within(device, {axis: a["max"] if way > 0 else a["min"]})
         await self._send({device_id: to}, self._seconds(device, to))
 
+    async def drive(self, device_id: str, ways: Any) -> None:
+        """A joystick: how far it is pushed on each axis, -1 to 1 of the speed that is set. A screen says so again several times a second:
+        when it doesn't, the device stops by itself. Each time is a new short move, so a plug-in needs nothing more for it."""
+        device = self._movers([device_id])[device_id]
+        assert device.worker
+        ways = ways if isinstance(ways, dict) else {}
+        axes = [a for a in device.worker.axes if number(ways.get(a["key"]))]
+        if not axes:
+            raise KitError("It can't go that way")
+        pushed = {a["key"]: min(1.0, max(-1.0, ways[a["key"]])) for a in axes}
+        if not any(pushed.values()):
+            if device_id in self._held:
+                self._let_go(device_id)
+                await self.stop([device_id])
+            return
+        await self._leave(device_id)
+        self._let_go(device_id)
+        self._held[device_id] = ("", 0, asyncio.get_running_loop().call_later(STICK, self._forgotten, device_id))
+        at = device.worker.at
+        to = self._within(device, {a["key"]: at.get(a["key"], 0) + pushed[a["key"]] * a["fastest"] * device.speed / 100 * AHEAD
+                                   for a in axes if pushed[a["key"]]})
+        # Gently pushed it goes a short way each time, which is still a way
+        await self._send({device_id: to}, AHEAD, {device_id: {k: 1 if way > 0 else -1 for k, way in pushed.items() if way}})
+
+    async def spot(self, device_id: str, index: Any, keep: Any) -> None:
+        """A place of one device. keep: where it is now. Otherwise it goes there, at the speed that is set."""
+        device = self._movers([device_id])[device_id]
+        assert device.worker
+        if not isinstance(index, int) or isinstance(index, bool) or not 0 <= index < SPOTS:
+            raise KitError("There is no such place")
+        spots = device.entry.setdefault("spots", [None] * SPOTS)
+        if keep is True:
+            spots[index] = {k: round(v, 2) for k, v in device.worker.at.items()}
+            await self._saved()
+        elif spots[index] is None:
+            raise KitError("Nothing is kept there yet")
+        else:
+            await self.go(device_id, spots[index])
+
     def _let_go(self, device_id: str) -> None:
         if held := self._held.pop(device_id, None):
             held[2].cancel()
@@ -171,27 +219,27 @@ class Moves:
                 out[k] = 1 if to[k] > frm[k] else -1
         return out
 
-    def _turning(self, frm: Places, to: Places, headings: dict[str, dict[str, int]]) -> set[str]:
-        """The cameras on whatever turns round."""
+    def _turning(self, frm: Places, to: Places, headings: dict[str, dict[str, int]], ways: dict[str, dict[str, int]] | None = None) -> set[str]:
+        """The cameras on whatever turns round. ways: which way each goes, if that is known."""
         out = set()
         for d, there in to.items():
             device = self.kit.get(d)
             if device.worker and device.camera and any(
-                    headings.get(d, {}).get(k, way) != way for k, way in self._headings(device, frm.get(d, {}), there).items()):
+                    headings.get(d, {}).get(k, way) != way for k, way in (ways[d] if ways else self._headings(device, frm.get(d, {}), there)).items()):
                 out.add(device.camera)
         return out
 
-    async def _send(self, to: Places, seconds: float) -> None:
+    async def _send(self, to: Places, seconds: float, ways: dict[str, dict[str, int]] | None = None) -> None:
         devices = self._movers(to)
         now = {d: dict(device.worker.at) for d, device in devices.items() if device.worker}
         orders = {d: device.order for d, device in devices.items()}
-        if self._cut_away(self._turning(now, to, {d: device.heading for d, device in devices.items()}), now=True):
+        if self._cut_away(self._turning(now, to, {d: device.heading for d, device in devices.items()}, ways), now=True):
             await asyncio.sleep(SETTLE)
             if any(device.order != orders[d] for d, device in devices.items()):
                 return      # stopped, or sent somewhere else, in the meantime
         for d, device in devices.items():
             device.order += 1
-            device.heading.update(self._headings(device, now[d], to[d]))
+            device.heading.update(ways[d] if ways else self._headings(device, now[d], to[d]))
 
         async def set_off(d: str) -> None:
             try:

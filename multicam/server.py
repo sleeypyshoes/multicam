@@ -1111,6 +1111,19 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
             data = await fields(request)
             await kit.moves.jog(request.match_info["device_id"], data.get("axis"), data.get("way"), data.get("on"))
 
+        @routes.post("/api/kit/{device_id}/drive")
+        @light_errors
+        async def kit_drive(request: web.Request):
+            """{ways: {axis: -1 to 1}}: a joystick. Needs saying again several times a second, and all 0 when it is let go of."""
+            await kit.moves.drive(request.match_info["device_id"], (await fields(request)).get("ways"))
+
+        @routes.post("/api/kit/{device_id}/spot")
+        @light_errors
+        async def kit_spot(request: web.Request):
+            """{spot: 0 to 3, keep?: true}: goes to that place, or keeps where it is now there."""
+            data = await fields(request)
+            await kit.moves.spot(request.match_info["device_id"], data.get("spot"), data.get("keep"))
+
         # Moves made of keyframes, for any of them together (kit/moves.py)
         @routes.post("/api/moves")
         @light_errors

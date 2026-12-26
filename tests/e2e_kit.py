@@ -169,6 +169,44 @@ with tempfile.TemporaryDirectory() as folder, sync_playwright() as p:
         check("two keyframes, with where everything is", "Slider 2: 60" in pc.locator(".frames li").nth(1).inner_text(), pc.locator(".frames").inner_text())
         move.locator("text=There and back").click()
 
+        # The joystick over the picture of a camera that is on the gimbal, and on the second slider
+        gimbal, slider = (next(d["id"] for d in ask("/api/kit", base=BASE)["devices"] if d["name"] == n) for n in ("Gimbal", "Slider 2"))
+        on = pc.evaluate("state.cameras[1].id")
+        pc.keyboard.press("Escape")
+        for d in (gimbal, slider):
+            pc.evaluate("([d, c]) => kitApi('PATCH', `/${d}`, { camera: c, speed: 30 })", [d, on])
+        pc.click(".stick-open:visible")
+        where = lambda d: pc.evaluate("(id) => ({ ...kit.devices.find((d) => d.id === id).at })", d)      # noqa: E731
+        was, r = where(gimbal), pc.locator(".stick-base").bounding_box()
+        x, y = r["x"] + r["width"] / 2, r["y"] + r["height"] / 2
+        pc.mouse.move(x, y)
+        pc.mouse.down()
+        pc.mouse.move(x + r["width"] * .3, y - r["height"] * .2)
+        pc.wait_for_timeout(1200)
+        shot(pc, "kit-stick")
+        pc.mouse.up()
+        pc.wait_for_timeout(400)
+        now = where(gimbal)
+        check("the joystick moves both ways at once", now["pan"] > was["pan"] + 3 and now["tilt"] > was["tilt"] + 1, (was, now))
+        pc.wait_for_timeout(500)
+        check("letting go stops it", where(gimbal) == now, (now, where(gimbal)))
+        check("the slider under it stood still", abs(where(slider)["slide"] - 60) < 1, where(slider))
+        pc.locator(".stick-spot").first.click()
+        pc.wait_for_selector(".stick-spot.kept")
+        pc.locator(".stick-base").focus()
+        pc.keyboard.down("ArrowLeft")
+        pc.wait_for_timeout(800)
+        pc.keyboard.up("ArrowLeft")
+        pc.wait_for_timeout(300)
+        check("the arrow keys move it", where(gimbal)["pan"] < now["pan"] - 1, where(gimbal))
+        pc.locator(".stick-spot").first.click()
+        pc.wait_for_function("([id, pan]) => Math.abs(kit.devices.find((d) => d.id === id).at.pan - pan) < .2", arg=[gimbal, now["pan"]])
+        check("a place it comes back to", True)
+        pc.click(".stick-close")
+        for d in (gimbal, slider):
+            pc.evaluate("(d) => kitApi('PATCH', `/${d}`, { camera: '', speed: 100 })", d)
+        pc.click("#kitBtn")
+
         # The first camera is on the first slider, and live
         pc.click("#kitTop >> text=Set up")
         cam = pc.evaluate("state.cameras[0].id")
