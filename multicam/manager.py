@@ -21,6 +21,7 @@ from .guides import saved as saved_guides
 from .kit import Kit, KitError
 from .kit.camera import KEPT as KIT_KEPT, PREFIX as KIT, KitCamera
 from .lights import Lights
+from .scenes import Scenes
 from .switcher import Switcher
 from .proxies import TakePictures
 from .takes import TakeLog, now_iso, stamp, summary
@@ -107,10 +108,11 @@ class CameraManager:
             self.kit.watchers.append(self._kit_changed)
             self.kit.moves.switcher = self.switcher
         self.lights = Lights(config_path.parent if config_path else None, self._emit, kit=self.kit)
+        self.scenes = Scenes(config_path.parent if config_path else None, self._emit, self, self.lights, self.kit) if self.kit else None
 
     def no_kit(self) -> None:
         """A relay box: nothing that plug-ins control."""
-        self.kit = self.lights.kit = None
+        self.kit = self.lights.kit = self.scenes = None
 
     # ----- config ---------------------------------------------------------
     def load(self) -> None:
@@ -280,6 +282,8 @@ class CameraManager:
                 task.cancel()
         self._ticker = self._roll_ticker = None
         await self.pictures.close()
+        if self.scenes:
+            await self.scenes.close()
         await self.lights.close()
         if self.kit:
             await self.kit.close()
@@ -599,6 +603,7 @@ class CameraManager:
             "switcher": self.switcher.to_dict(),
             "lights": self.lights.to_dict(),
             "kit": self.kit.to_dict() if self.kit else {"plugins": [], "devices": [], "moves": [], "pretend": False},
+            "scenes": self.scenes.to_dict() if self.scenes else None,
             "cameras": [c.to_dict() for c in self.cameras],
         }
 

@@ -9,7 +9,10 @@
   document.documentElement.classList.add("in-studio");
   const really = (name) => Object.getOwnPropertyDescriptor(Document.prototype, name).get.bind(document);
   const hidden = really("hidden"), state = really("visibilityState"), pads = navigator.getGamepads?.bind(navigator);
-  let away = false;
+  let away = false, ready = false, waiting = "";
+  const shows = (go) => document.dispatchEvent(new CustomEvent("studio-shows", { detail: go }));
+  // Studio can say what to show before the page has started. It is kept until this is called, at the end of init() in app.js.
+  window.studioReady = () => { ready = true; if (waiting && !away) shows(waiting); waiting = ""; };
   Object.defineProperty(document, "hidden", { get: () => away || hidden() });
   Object.defineProperty(document, "visibilityState", { get: () => (away ? "hidden" : state()) });
   if (pads) navigator.getGamepads = () => (away ? [] : pads());
@@ -18,6 +21,7 @@
     const was = away;
     away = e.data.shown === false;
     if (was !== away) document.dispatchEvent(new Event("visibilitychange"));
-    if (!away) document.dispatchEvent(new CustomEvent("studio-shows", { detail: String(e.data.go || "") }));
+    const go = String(e.data.go || "");
+    if (away) waiting = ""; else if (ready) shows(go); else waiting = go || waiting;
   });
 })();
