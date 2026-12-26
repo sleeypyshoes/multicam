@@ -857,6 +857,10 @@ html:-webkit-full-screen { background: var(--bg); }
 #cleanFloat { display: none; }
 html:not(.clean) .badge.held { display: none; }   /* the strip shows it */
 .clean .tile { border-radius: 0; }
+/* Pictures touch here, so a highlight around one would be hidden: it goes inside, with recording's red next to it */
+.clean .tile.pad-on { outline: none !important; }
+.clean .tile.pad-on::after { box-shadow: inset 0 0 0 4px var(--focus-ring); }
+.clean .tile.pad-on.recording::after { box-shadow: inset 0 0 0 4px var(--focus-ring), inset 0 0 0 7px var(--rec); }
 .clean .tile > .bottom { position: absolute; left: 0; right: 0; bottom: 0; z-index: 2; opacity: 0; visibility: hidden;
   transform: translateY(12px); transition: opacity .15s, transform .15s, visibility .15s; }
 .clean .tile.ctl > .bottom { opacity: 1; visibility: visible; transform: none; transition: opacity .15s, transform .15s; }
