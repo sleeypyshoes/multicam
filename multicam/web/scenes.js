@@ -10,6 +10,8 @@ const sceneApi = (method, path, body) => kitAsk(method, `/api/scenes${path}`, bo
 const scenesHere = () => !!scenes.all && !IN_FRAME && !PRACTICE;
 const scenesShown = () => scenesHere() && (localStorage.getItem(SCENES_KEY) ?? (scenes.all.length || scenes.order ? "1" : "0")) === "1";
 
+let studioWants = "";                    // what Studio asked to see before there was anything to show it with
+
 function takeScenes(msg) {
   if (!msg) return;
   if (!scenes.order && msg.order) scenes.tab = "order";
@@ -18,6 +20,23 @@ function takeScenes(msg) {
   $("#scenesBtn").classList.toggle("hidden", !scenesHere());
   fitTopbar();
   renderScenes();
+  const wants = studioWants;
+  scenes.known = true;
+  studioWants = "";
+  if (wants) studioShows(wants);
+}
+
+/** Studio shows this page for a reason: a part whose scene has a question, Get ready, or the scenes themselves. */
+function studioShows(what) {
+  if (!["part", "ready", "scenes", "lights"].includes(what)) return;
+  if (!scenes.known) { studioWants = what; return; }
+  closeScenes();
+  if (what === "lights") return;
+  localStorage.setItem(SCENES_KEY, "1");
+  renderScenes();
+  const part = scenes.order?.parts[orderPart()];
+  if (what === "part" && part) goPart(part);
+  if (what === "ready") openReady();
 }
 function renderScenes() {
   if (!scenes.all) return;
@@ -305,7 +324,5 @@ function initScenes() {
   $("#scenesBtn").onclick = toggleScenes;
   $("#sceneClose").onclick = closeScenes;
   $("#sceneSheet").onclick = (e) => { if (e.target.id === "sceneSheet") closeScenes(); };
-  document.addEventListener("studio-shows", (e) => {
-    if (e.detail === "part") { closeScenes(); const part = scenes.order?.parts[orderPart()]; if (part) goPart(part); } else if (e.detail === "ready") { closeScenes(); openReady(); } else if (e.detail === "scenes") { localStorage.setItem(SCENES_KEY, "1"); closeScenes(); renderScenes(); } else if (e.detail === "lights") closeScenes();
-  });
+  document.addEventListener("studio-shows", (e) => studioShows(e.detail));
 }

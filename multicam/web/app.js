@@ -2733,6 +2733,7 @@ async function init() {
   initStick();
   initShowMe();
   connectWs();
+  window.studioReady?.();
 }
 
 // Once every script of the page is there: they use each other's functions, and one can come late over Wi-Fi

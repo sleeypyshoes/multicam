@@ -41,6 +41,9 @@ def until(what, seconds=15):
 
 with tempfile.TemporaryDirectory() as folder, sync_playwright() as p:
     env = {**os.environ, "GORILLAGEAR_STUDIO_DIR": folder}
+    os.mkdir(os.path.join(folder, "apps"))      # a demo doesn't tell Studio about itself
+    with open(os.path.join(folder, "apps", "multicam.json"), "w") as f:
+        json.dump({"id": "multicam", "name": "Multicam", "kind": "app", "window": {"desktop": True, "none": True}, "serves": {"port": 8374, "page": "/"}, "launch": []}, f)
     running = [subprocess.Popen([STUDIO, "--service", "--installed", "--port", "8373", "--dir", folder], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL),
                subprocess.Popen([sys.executable, "-m", "multicam", "--demo", "4", "--port", "8374"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)]
     try:
@@ -173,6 +176,47 @@ with tempfile.TemporaryDirectory() as folder, sync_playwright() as p:
         phone.click(".scene-tools >> text=Get ready")
         phone.wait_for_timeout(800)
         shot(phone, "scenes-ready-phone")
+        # The same scenes from Studio's own page, with Multicam inside it.
+        studio = browser.new_page(viewport={"width": 1366, "height": 820})
+        studio.set_default_timeout(12000)
+        studio.on("pageerror", lambda e: errors.append(str(e)))
+        studio.add_init_script("localStorage.setItem('showMeSeen', '1')")
+        studio.goto(HUB)
+        project = ask("/api/projects", {"name": "Espresso machine review"}, HUB)["id"]
+        parts = [ask(f"/api/projects/{project}/parts", {"name": n}, HUB)["id"] for n in ("Intro", "Close shots", "Outside")]
+        studio.click(".nav [data-to=projects]")
+        studio.click(".pj-project")
+        for part, scene in ((parts[0], "At the desk"), (parts[1], next(n for n in by if n != "At the desk"))):
+            studio.click(f"[data-do=pjpart][data-part='{part}'].pj-name")
+            studio.click(f".pj-scene[data-id='{by[scene]['id']}']")
+            studio.wait_for_selector(f".pj-scene[data-id='{by[scene]['id']}'][aria-pressed=true]")
+        studio.wait_for_function("[...document.querySelectorAll('.pj-scene img')].every((i) => i.naturalWidth)")
+        shot(studio, "studio-part")
+        studio.set_viewport_size({"width": 390, "height": 844})
+        shot(studio, "studio-part-phone")
+        studio.set_viewport_size({"width": 1366, "height": 820})
+        studio.click("[data-do=pjready]")
+        inside = studio.frame_locator("#frames iframe")
+        inside.locator("#readySum").wait_for(timeout=20000)
+        until(lambda: (ask("/api/scenes")["order"] or {}).get("project") == project)
+        check("Get ready opens in Studio, on this project", inside.locator("#readyStart").inner_text() == "Start with Intro")
+        until(lambda: ask("/api/scenes")["now"] == by["At the desk"]["id"] and not ask("/api/scenes")["going"])
+        shot(studio, "studio-ready")
+        studio.click(".nav [data-to=projects]")
+        studio.click(".pj-project")
+        studio.click(f"[data-do=pjfilm][data-part='{parts[1]}']")
+        until(lambda: ask("/api/scenes")["order"]["part"] == parts[1])
+        inside.locator("#sceneBar").wait_for()
+        until(lambda: ask("/api/scenes")["now"] != by["At the desk"]["id"] and not ask("/api/scenes")["going"], 30)
+        check("Film this goes to the part's scene", ask("/api/projects", base=HUB)["filming"]["part"] == parts[1])
+        studio.wait_for_timeout(500)
+        shot(studio, "studio-filming")
+        inside.locator("#sceneBar >> text=Outside").first.click()
+        until(lambda: ask("/api/projects", base=HUB)["filming"]["part"] == parts[2])
+        check("a part chosen in Multicam is the one Studio films", True)
+        ask(f"/api/projects/{project}/parts/{parts[2]}", {"name": "In the garden"}, HUB)
+        until(lambda: ask("/api/scenes")["order"]["parts"][2]["name"] == "In the garden")
+        check("a new name reaches Multicam", True)
         check("no errors on the page", not errors, errors)
         browser.close()
     finally:
