@@ -40,7 +40,7 @@
   const LAYERS = ["#ask", "#showMe", "#moreMenu", "#quick", "#guideSheet", "#copySheet", "#logSheet", "#lightSheet", "#toolSheet", "#picker", "#manager", "#focus", "#focusBar"];
   const DIRS = ["up", "down", "left", "right"];
   const SLACK = 6;   // px two controls may overlap and still count as one beyond the other
-  const inFrame = window.parent !== window;
+  const inFrame = window.parent !== window && !window.IN_STUDIO;
   let cur = null;
   const lastIn = new Map();     // part of the page -> where the highlight was in it
   const lastLayer = new Map();  // layer -> where the highlight was in it
