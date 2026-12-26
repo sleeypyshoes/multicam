@@ -65,6 +65,8 @@ Ask `GET /api/ping`. It answers without the PIN:
   removed by the Windows uninstaller. A copy run from source doesn't write it.
 - **`running/multicam.json`**: `{"port": 8080, "pid": 1062}`, from when multicam answers until it closes.
 
+- Multicam also reads `plugins/`, `switches.json` and `kit_runner` in `apps/hub.json`, which Studio writes: see [kit.md](kit.md).
+
 Every app changes a shared file the same way: it holds a lock on `<file>.lock` beside it (`multicam.json.lock`) while it reads, writes or removes the
 file, and writes in one step (a temporary file, then a rename). The lock is `fcntl.flock`, exclusive, on the Pi and the Mac (`fcntl.lockf` doesn't see
 the others), and `msvcrt.locking` on the first byte on Windows. The `.lock` files stay. Only reading a file needs no lock. Multicam waits up to 3
