@@ -238,8 +238,10 @@ function renderLights() {
 }
 
 function initLights() {
-  $("#lightsBtn").classList.toggle("hidden", PRACTICE);
+  $("#lightsBtn").classList.toggle("hidden", PRACTICE || IN_STUDIO);
   $("#lightsBtn").onclick = openLights;
   $("#lightClose").onclick = closeLights;
+  // Studio's menu has Lights and Cameras: what it asks for is what shows, and the sheet is then a whole page (style.css)
+  document.addEventListener("studio-shows", (e) => { if (e.detail === "lights") { if (!lightsOpen()) openLights(); } else if (lightsOpen()) closeLights(); });
   $("#lightSheet").onclick = (e) => { if (e.target.id === "lightSheet") closeLights(); };
 }

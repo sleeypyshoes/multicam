@@ -61,7 +61,15 @@ def manifest() -> dict[str, Any]:
     # On a Pi the PiPrompter's release brings the multicam it was tested with
     if machine() == "pi" and (shared_folder() / "apps" / "piprompter.json").is_file():
         out["updates"] = "piprompter"
+    if held_by_studio():
+        out["updates"] = "hub"
     return out
+
+
+def held_by_studio() -> bool:
+    """Whether this copy came with GORILLAGEAR Studio, which then updates all its parts together."""
+    holds = _read(shared_folder() / "apps" / "hub.json").get("holds")
+    return isinstance(holds, list) and APP in holds
 
 
 def ping_fields(busy: list[str], unsure: list[str]) -> dict[str, Any]:

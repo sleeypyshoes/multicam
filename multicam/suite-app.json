@@ -4,6 +4,7 @@
   "kind": "app",
   "name": "Multicam Viewer",
   "api": 7,
+  "window": {"desktop": true, "fullscreen": true, "none": true},
   "serves": {"port": 8080, "page": "/"},
   "provides": {
     "record.all": 1,

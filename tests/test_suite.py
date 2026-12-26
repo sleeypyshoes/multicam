@@ -517,3 +517,35 @@ async def test_the_way_back_to_studio(tmp_path, folder, aiohttp_client, open_to_
         doors = (await (await client.get("/api/lan")).json())["studio_urls"]
         assert all(u.endswith(f":{running.port}/") for u in doors) and len(doors) == (len(lan.urls()) if open_to_all else 0)
     assert await (await client.get("/api/studio")).json() == {"port": 0, "shown": False}      # closed since
+
+
+# ----- a section of Studio's own page ------------------------------------------------
+async def test_it_closes_for_studio_but_never_while_recording(tmp_path, aiohttp_client, monkeypatch):
+    manager, lan = app_for(tmp_path)
+    client = await aiohttp_client(make_app(manager, lan=lan))
+    recording = ["recording"]
+    monkeypatch.setattr(manager, "busy", lambda: recording)
+    assert await (await client.get("/api/quit")).json() == {"busy": "recording"}
+    assert (await client.post("/api/quit", json={})).status == 409
+    recording.clear()
+    assert (await client.post("/api/quit", json={}, headers={"Origin": "http://evil.example"})).status == 403
+    async with client.ws_connect("/ws", headers={"Origin": str(client.make_url("/")).rstrip("/")}) as page:      # a phone looks on
+        await page.receive_json()
+        assert (await (await client.post("/api/quit", json={"gently": True})).json())["busy"] == "in use"
+    assert not client.app["quit"].is_set()
+    assert (await client.post("/api/quit", json={})).status == 200
+    await asyncio.wait_for(client.app["quit"].wait(), 3)
+
+
+def test_studio_may_show_it_in_its_page():
+    assert suite.manifest()["window"]["none"] is True
+    page = (ROOT / "multicam/web/index.html").read_text(encoding="utf-8")
+    assert page.index("/static/in-studio.js") < min(page.index(f"/static/{n}.js") for n in ("practice", "app", "pad"))
+
+
+def test_studio_updates_a_copy_that_came_with_it(folder):
+    (folder / "apps").mkdir(parents=True)
+    (folder / "apps" / "hub.json").write_text('{"holds": ["piprompter"]}')
+    assert not suite.held_by_studio()
+    (folder / "apps" / "hub.json").write_text('{"holds": ["piprompter", "multicam"]}')
+    assert suite.held_by_studio() and suite.manifest()["updates"] == "hub"

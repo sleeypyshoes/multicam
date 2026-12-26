@@ -40,7 +40,7 @@ from typing import Any, Callable
 
 import aiohttp
 
-from . import __version__, selfupdate
+from . import __version__, selfupdate, suite
 
 log = logging.getLogger(__name__)
 
@@ -197,7 +197,7 @@ class Updater:
     async def _loop(self) -> None:
         await asyncio.sleep(FIRST_CHECK)
         while True:
-            if self.repo:
+            if self.repo and not suite.held_by_studio():        # Studio updates all its parts together
                 try:
                     await self.check()
                 except Exception:  # noqa: BLE001 - never let a check stop the loop
@@ -207,6 +207,8 @@ class Updater:
     async def check(self) -> dict[str, Any]:
         if not REPO_RE.match(self.repo):
             raise selfupdate.UpdateError("Set update_repo to the GitHub repository, like owner/name")
+        if suite.held_by_studio():
+            raise selfupdate.UpdateError("This copy came with GORILLAGEAR Studio, which updates it")
         if self.status in ("downloading",):
             return self.state()
         self.status, self.error = "checking", None

@@ -151,7 +151,7 @@ const state = {
   cutDue: 0,      // Date.now() when a counting-down cut happens (from the server's remaining_ms)
   logOpen: null,  // the take whose events the cut log shows
 };
-const IN_FRAME = window.parent !== window;   // shown inside the PiPrompter
+const IN_FRAME = window.parent !== window && !IN_STUDIO;   // shown inside the PiPrompter (in-studio.js: a section of Studio is a page of its own)
 const PROMPTER_FILMS = IN_FRAME && !PRACTICE;   // its button records, and it logs the marks and cuts: never those of the practice
 document.documentElement.classList.toggle("in-frame", IN_FRAME);
 // How big things are. "glass": the prompter's own screen, read from metres away. "remote": any window or phone.
@@ -839,7 +839,7 @@ function fitTopbar() {
 const MORE = [["#homeBtn", () => "Back to Studio"], ["#layoutBtn", () => `Layout: ${$("#layoutLabel").textContent}`], ["#toolsBtn", () => "Tools"],
   ["#lightsBtn", () => "Lights"], ["#showMeBtn", () => "Show me how"], ["#camerasBtn", () => "Cameras"], ["#fullBtn", () => $("#fullBtn").title || "Full screen"]];
 function openMore() {
-  $("#moreMenu").replaceChildren(...MORE.filter(([id]) => !$(id).classList.contains("hidden")).map(([id, label]) => {
+  $("#moreMenu").replaceChildren(...MORE.filter(([id]) => !(IN_STUDIO && id === "#fullBtn") && !$(id).classList.contains("hidden")).map(([id, label]) => {
     const text = el("span", {}, label());
     return el("button", { class: "btn quiet", role: "menuitem", id: `more-${id.slice(1)}`, onclick: () => {
       if (id !== "#layoutBtn") closeMore();   // the layout has several steps to go through
@@ -2228,7 +2228,7 @@ function needSwitch(lan) {
 
 // Back to GORILLAGEAR Studio, while it is running and this device can reach it. Not inside the PiPrompter, which has its own.
 async function lookForStudio() {
-  if (IN_FRAME || PRACTICE || document.hidden) return;
+  if (IN_FRAME || IN_STUDIO || PRACTICE || document.hidden) return;
   const found = await api("GET", "/api/studio").catch(() => ({}));
   if ($("#homeBtn").classList.toggle("hidden", !found.port) !== !lookForStudio.there) { lookForStudio.there = !!found.port; fitTopbar(); }
 }
@@ -2454,7 +2454,7 @@ async function cycleLayout() {
 // iPad Safari (iPadOS 12+, prefixed before 16.4) can; iPhone Safari can't, so there's no button.
 const FS_KEY = "multicam.fullscreen";
 // The desktop app's own window (WebView2) goes full screen itself: the button, F11, and --fullscreen at the start
-const ownWindow = { is: ON_THIS_COMPUTER && !IN_FRAME && !!window.chrome?.webview, on: false, asked: 0 };
+const ownWindow = { is: ON_THIS_COMPUTER && !IN_FRAME && !IN_STUDIO && !!window.chrome?.webview, on: false, asked: 0 };
 async function ownWindowFull(change) {
   const nr = ++ownWindow.asked, was = ownWindow.on;
   if (change) ownWindow.on = change.on;      // at once: a second press before the answer means the opposite
@@ -2479,10 +2479,10 @@ const standalone = () => matchMedia("(display-mode: standalone), (display-mode: 
 // told only by its display-mode. Asking for a size brings such a window back, as nothing else a page can do does.
 const onPhoneHome = () => standalone() && (navigator.standalone !== undefined || /Android/.test(navigator.userAgent));
 const LOCKED = new URLSearchParams(location.search).has("kiosk");      // kiosk.sh with no way out
-const windowIsFull = () => !IN_FRAME && !LOCKED && !fsElement() && !ownWindow.is && !onPhoneHome() && matchMedia("(display-mode: fullscreen)").matches;
+const windowIsFull = () => !IN_FRAME && !IN_STUDIO && !LOCKED && !fsElement() && !ownWindow.is && !onPhoneHome() && matchMedia("(display-mode: fullscreen)").matches;
 const WIN_KEY = "multicam.windowSize";
 function keepWindowSize() {
-  if (!IN_FRAME && !fsElement() && matchMedia("(display-mode: standalone)").matches) localStorage.setItem(WIN_KEY, `${outerWidth}x${outerHeight}`);
+  if (!IN_FRAME && !IN_STUDIO && !fsElement() && matchMedia("(display-mode: standalone)").matches) localStorage.setItem(WIN_KEY, `${outerWidth}x${outerHeight}`);
 }
 const keptWindowSize = () => (localStorage.getItem(WIN_KEY) || "").split("x").map(Number);
 function leaveWindowFull() {

@@ -109,6 +109,11 @@ button, input, select { font: inherit; color: inherit; }
 /* Inside the PiPrompter its own bar already says Multicam */
 .in-frame .brand-word, .in-frame .app-version { display: none; }
 .mark-btn:hover { background: var(--warn-hover); }
+/* A section of Studio's page (in-studio.js), which has the name, Home, full screen and updates. Its Lights is the lights sheet as a page */
+.in-studio :is(.brand-name, #homeBtn, #fullBtn, #updateBtn, #lightClose) { display: none !important; }
+.in-studio #lightSheet { background: var(--bg); padding: 0; align-items: stretch; }
+.in-studio #lightSheet .sheet { width: 100%; height: 100%; max-height: none; border-radius: 0; background: var(--bg); transform: none; }
+.in-studio #lightSheet .sheet-body > * { width: min(1100px, 100%); margin-inline: auto; }
 
 /* ---------- grid ---------- */
 .grid { position: absolute; top: var(--top); left: 0; right: 0; bottom: 0; display: grid; gap: 6px;
