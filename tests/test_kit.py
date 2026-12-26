@@ -277,8 +277,10 @@ async def on_set(m):
     tcp, udp = [await kit.add(p, p, {"address": "127.0.0.1"}) for p in ("mine.tcp", "mine.udp")]
     await until(lambda: tcp.ready and udp.ready and tcp.worker.values.get("got") == "helloABC" and udp.worker.values.get("got") == "ABC")
     first = tcp.worker
-    with pytest.raises(KitError, match="closed"):
+    try:      # the device closes at once: whether that or the plug-in's answer comes first is up to the computer
         await kit.set(tcp.entry["id"], "go", "bye")
+    except KitError as exc:
+        assert "closed" in str(exc)
     await until(lambda: tcp.ready and tcp.worker is not first)      # closed by the device, and tried again
     await kit.close()
     server.close()
