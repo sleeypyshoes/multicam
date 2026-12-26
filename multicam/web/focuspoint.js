@@ -60,6 +60,7 @@ function openAim(camId, place) {
   if (cam.held) return heldToast(cam);
   if (lock) return toast(`${cam.name}: ${lock}`, "warning");
   if (aim.on) closeAim();
+  closeStick();
   closeQuick(); closeFocusBar();
   aim.on = { camId, place };
   const canvas = aimCanvas(), r = canvas?.getBoundingClientRect();
@@ -139,7 +140,7 @@ function aimAct(action) {
 // (listening from the start: the prompter answers {ready}, which goes out before the page is set up)
 addEventListener("message", (e) => {
   if (fromParent(e, "multicam-host") && typeof e.data.padStick === "boolean") { aim.stick = e.data.padStick; if (aim.on) aimHint(); }
-  if (fromParent(e, "multicam-pad-capture") && e.data.on === false) closeAim();   // the prompter takes its stick back
+  if (fromParent(e, "multicam-pad-capture") && e.data.on === false) { closeAim(); closeStick(); }   // the prompter takes its stick back
 });
 
 function initAim() {

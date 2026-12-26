@@ -129,6 +129,7 @@ class Device:
                 "can": w.can if w else [], "controls": w.controls if w else [], "values": w.values if w else {},
                 "beside": self.entry.get("beside") is True, "axes": w.axes if w else [],
                 "at": {k: round(v, 1) for k, v in w.at.items()} if w else {}, "speed": self.speed, "camera": self.camera,
+                "spots": [s is not None for s in self.entry.get("spots") or [None] * moves.SPOTS],
                 "options": {k: v for k, v in self.entry["options"].items() if k not in secrets}}
 
 
@@ -176,10 +177,13 @@ class Kit:
             try:
                 entry = {"id": str(e["id"]), "plugin": str(e["plugin"]), "device": str(e["device"]), "name": name_of(e["name"]),
                          "options": {str(k): str(v) for k, v in e["options"].items()}, "kept": e.get("kept"), "beside": e.get("beside") is True,
-                         "camera": str(e.get("camera") or ""), "speed": moves.between(e.get("speed") or moves.SPEED, moves.SPEEDS, "The speed")}
+                         "camera": str(e.get("camera") or ""), "speed": moves.between(e.get("speed") or moves.SPEED, moves.SPEEDS, "The speed"),
+                         "spots": moves.read_spots(e.get("spots"))}
                 self.devices.append(Device(self, entry))
             except (KeyError, TypeError, AttributeError, KitError) as exc:
                 log.error("left out a device that can't be read (%r)", exc)
+        if data.get("live") in moves.LIVE:
+            self.moves.live = data["live"]
         for m in data.get("moves") or []:
             try:
                 self.moves.moves.append(moves.read_move(m))
@@ -192,7 +196,7 @@ class Kit:
         from ..vendor.meshlight.state_file import atomic_write
 
         async with self._saving:
-            data = json.dumps({"devices": [d.entry for d in self.devices], "moves": self.moves.moves}, indent=2)
+            data = json.dumps({"devices": [d.entry for d in self.devices], "moves": self.moves.moves, "live": self.moves.live}, indent=2)
             try:
                 await asyncio.to_thread(atomic_write, self.file, data)
             except OSError as exc:
@@ -272,7 +276,7 @@ class Kit:
     def to_dict(self) -> dict[str, Any]:
         return {"plugins": [p.shown() for p in self.on.values() if p.device != "camera"],
                 "devices": [d.shown() for d in self.devices if d.entry["device"] != "light"],
-                "moves": self.moves.to_list(), "pretend": self.file is None}
+                "moves": self.moves.to_list(), "live": self.moves.live, "pretend": self.file is None}
 
     def changed(self, device: Device | None = None) -> None:
         if device and device.entry["device"] == "light":
@@ -337,6 +341,7 @@ class Kit:
             raise KitError("There is no such camera")
         if again and filled.get("address") != entry["options"].get("address"):
             entry["kept"] = None       # what it kept was about another device
+            entry.pop("spots", None)
         entry.update(name=new, options=filled, beside=beside if isinstance(beside, bool) else entry["beside"], speed=quick,
                      camera=camera if camera is not None else entry.get("camera", ""))
         await self.save()
@@ -344,6 +349,12 @@ class Kit:
             await device.stop()
             device.start()
         self.changed(device)
+
+    async def when_live(self, how: Any) -> None:
+        """What happens when a person moves a camera that is live: moves.LIVE."""
+        self.moves.set_live(how)
+        await self.save()
+        self.changed()
 
     async def remove(self, device_id: str) -> None:
         device = self.get(device_id)

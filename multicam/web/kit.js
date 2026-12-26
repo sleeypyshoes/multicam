@@ -14,18 +14,46 @@ function closeKit() {
   $("#kitSheet").classList.add("hidden");
   Object.assign(kit, { setup: false, adding: "", changing: "", planning: false });
 }
+const onStick = () => JSON.stringify(kit.devices.map((d) => [d.camera, kitMoves(d)]));      // which cameras have a joystick
 function takeKit(msg) {
-  Object.assign(kit, { plugins: msg.plugins, devices: msg.devices, moves: msg.moves || [], pretend: msg.pretend });
+  const before = onStick();
+  Object.assign(kit, { plugins: msg.plugins, devices: msg.devices, moves: msg.moves || [], live: msg.live, pretend: msg.pretend });
   $("#kitBtn").classList.toggle("hidden", PRACTICE || !(kit.plugins.length || kit.devices.length));
   fitTopbar();
   renderKitBar();
   if (kitOpen()) renderKit();
+  if (onStick() !== before) renderAll();
+  placeStick();
 }
-async function kitApi(method, path, body) {
-  try { return await api(method, `/api/kit${path}`, body); } catch (e) { toast(e.message, "error"); return null; }
+const kitApi = (method, path, body) => kitAsk(method, `/api/kit${path}`, body);
+const moveApi = (method, path, body) => kitAsk(method, `/api/moves${path}`, body);
+async function kitAsk(method, path, body) {
+  try { return await api(method, path, body); } catch (e) {
+    if (!e.data?.live) { toast(e.message, "error"); return null; }
+    // What is held (a button, the joystick) was let go of to answer, so that is for the person to press again
+    return await liveQuestion(e.data) && !/\/(jog|drive)$/.test(path) ? kitAsk(method, path, body) : null;
+  }
 }
-async function moveApi(method, path, body) {
-  try { return await api(method, `/api/moves${path}`, body); } catch (e) { toast(e.message, "error"); return null; }
+/** "This camera is live": to another one first, or move it all the same. False: neither. */
+let liveAsking = false;
+async function liveQuestion({ live, cameras }) {
+  if (liveAsking) return false;
+  liveAsking = true;
+  try {
+    const to = await ask(`${live.name} is live. ${cameras.length ? "Go to another camera before it moves?" : "Move it all the same?"}`, "Move it live", false,
+      cameras.map((c) => [`Go to ${c.name}`, c.id]));
+    if (to === false) return false;
+    await api("POST", "/api/kit/live", { camera: live.id, to: to === true ? null : to });
+    return true;
+  } catch (e) { toast(e.message, "error"); return false; } finally { liveAsking = false; }
+}
+const LIVE_CHOICES = [["ask", "Ask me first"], ["cut", "Go to another camera first"], ["never", "Don’t move it"], ["move", "Just move it"]];
+function kitLive() {
+  const select = el("select", { "aria-label": "Moving a camera that is live", onchange: (e) => kitApi("PATCH", "", { live: e.target.value }) },
+    LIVE_CHOICES.map(([value, label]) => el("option", { value }, label)));
+  select.value = kit.live;
+  return el("section", { class: "light-card kit-live" }, el("label", { class: "kit-choice" }, el("span", {}, "Moving a camera that’s live"), select),
+    el("p", { class: "hint" }, "For when live switching is on. Stop always works. A move with keyframes still goes to another camera just before it turns round."));
 }
 
 // ----- controls. A light's own ones use them too (lights.js)
@@ -159,7 +187,7 @@ function kitCamera(d) {
     onchange: (e) => kitApi("PATCH", `/${d.id}`, { camera: e.target.value }) }, el("option", { value: "" }, "None"), cams);
   select.value = state.cameras.some((c) => c.id === d.camera) ? d.camera : "";
   return el("div", {}, el("label", { class: "kit-choice" }, el("span", {}, "Camera on it"), select),
-    el("p", { class: "hint" }, "While live switching is on, another camera goes live before this one changes direction."));
+    el("p", { class: "hint" }, "It gets a joystick button on its picture."));
 }
 async function removeKit(d) {
   if (await ask(`Remove ${d.name}?`, "Remove")) kitApi("DELETE", `/${d.id}`);
@@ -275,11 +303,12 @@ function renderMoves() {
 const kitShape = (d) => [d.id, d.name, d.status, d.problem, d.note, d.battery, d.can, d.controls, d.beside, d.axes, d.camera, kit.setup && state.cameras.map((c) => [c.id, c.name])];
 function renderKit() {
   const any = kit.devices.length > 0, moving = kit.devices.filter((d) => d.status === "ready" && d.can.includes("stop"));
-  fill($("#kitTop"), [any, kit.setup, kit.pretend, moving.length], () => any ? [el("div", { class: "choices" },
+  const lives = kit.setup && kit.devices.some((d) => d.axes.length);
+  fill($("#kitTop"), [any, kit.setup, kit.pretend, moving.length, lives && kit.live], () => any ? [el("div", { class: "choices" },
     moving.length > 1 ? el("button", { class: "btn kit-stop", onclick: () => kitApi("POST", "/stop", {}) }, icon("stop"), "Stop everything") : null,
     el("button", { class: `btn toggle${kit.setup ? " on" : ""}`, "aria-pressed": String(kit.setup),
       onclick: () => { Object.assign(kit, { setup: !kit.setup, changing: "", adding: "" }); renderKit(); } }, "Set up"),
-    kit.pretend ? el("span", { class: "hint" }, "A demo: nothing is really connected") : null)] : []);
+    kit.pretend ? el("span", { class: "hint" }, "A demo: nothing is really connected") : null), lives ? kitLive() : null].filter(Boolean) : []);
   const cards = $("#kitCards");
   kitEach(cards, kit.devices, (d) => [kitShape(d), kit.setup, kit.changing === d.id], (d) => (kit.setup && kit.changing === d.id ? kitChange(d) : kitCard(d)));
   fill($("#kitAdd"), [any, kit.setup, kit.adding, kit.plugins], () => !any || kit.setup ? kitAdd() : []);

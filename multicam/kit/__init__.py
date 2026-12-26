@@ -12,6 +12,7 @@ person agreed to in Studio, and checks every message, since the code behind them
 """
 
 from .devices import Kit
+from .moves import LiveThere
 from .plugins import KitError
 
-__all__ = ["Kit", "KitError"]
+__all__ = ["Kit", "KitError", "LiveThere"]

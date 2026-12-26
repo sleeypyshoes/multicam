@@ -353,7 +353,7 @@
   // From the page that holds multicam in a frame
   window.addEventListener("message", (e) => {
     if (e.source !== window.parent || !e.data || e.data.type !== "multicam-pad") return;
-    if (e.data.action === "stick") { aimStick(e.data.x, e.data.y); return; }
+    if (e.data.action === "stick") { if (stick.on && !aim.on) stickPad(Number(e.data.x) || 0, Number(e.data.y) || 0); else aimStick(e.data.x, e.data.y); return; }
     if (e.data.action === "enter") { const scope = layer(), list = items(scope); mark(cur && list.includes(cur) ? cur : first(scope, list)); return; }
     if (e.data.action === "leave") { closeAim(); mark(null); return; }
     act(String(e.data.action || ""), Number(e.data.amount) || 0);
@@ -384,6 +384,7 @@
       else if (dir && ts - heldAt > 350) { heldAt = ts - 200; act(dir); }
       const [, , rx = 0, ry = 0] = pad.axes;
       if (aim.on) { const [sx, sy] = aimStickOf(rx, ry); if (sx || sy || steers === pad.index) { aimStick(sx, sy); steers = sx || sy ? pad.index : null; } }
+      else if (stick.on) { const [sx, sy] = aimStickOf(rx, ry); if (sx || sy || steers === pad.index) { stickPad(sx, sy); steers = sx || sy ? pad.index : null; } }
       else if (Math.abs(ry) > 0.2) act("scroll", ry * 18);
     }
     requestAnimationFrame(poll);

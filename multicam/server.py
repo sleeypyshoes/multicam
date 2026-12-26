@@ -34,7 +34,7 @@ from .cameras.sony_remote_api import discover as sony_discover
 from .wifi_list import networks as wifi_networks
 from .copy_settings import COPY_KEYS, copy_settings
 from .grants import KEY_HEADER
-from .kit import KitError
+from .kit import KitError, LiveThere
 from .kit.camera import PREFIX as KIT
 from .lights import LightError, LookThere
 from .manager import ROTATIONS, CameraManager
@@ -958,6 +958,9 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
                 return web.json_response({"ok": True, **(await handler(request) or {})})
             except LookThere as exc:
                 return web.json_response({"ok": False, "error": str(exc), "exists": True}, status=409)
+            except LiveThere as exc:      # the page asks the person, says so with /api/kit/live, and tries again
+                return web.json_response({"ok": False, "error": str(exc), "live": {"id": exc.camera.id, "name": exc.camera.name},
+                                          "cameras": [{"id": c.id, "name": c.name} for c in exc.cameras]}, status=409)
             except (LightError, KitError) as exc:
                 return json_error(exc)
         return answered
@@ -1070,6 +1073,19 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
             """{plugin}: the Bluetooth devices nearby that this plug-in may have: {found: [{address, name, signal}]}."""
             return {"found": await kit.find((await fields(request)).get("plugin"))}
 
+        @routes.patch("/api/kit")
+        @light_errors
+        async def kit_settings(request: web.Request):
+            """{live: "ask" | "cut" | "never" | "move"}: what happens when a person moves a camera that is live."""
+            await kit.when_live((await fields(request)).get("live"))
+
+        @routes.post("/api/kit/live")
+        @light_errors
+        async def kit_live(request: web.Request):
+            """{camera, to}: the answer to a 409 that has ``live``. to: the camera that goes live instead, or null to move this one live."""
+            data = await fields(request)
+            kit.moves.answer(data.get("camera"), data.get("to"))
+
         @routes.post("/api/kit/stop")
         @light_errors
         async def kit_stop_all(_request):
@@ -1110,6 +1126,19 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
             """{axis, way: -1 | 1, on}: while a button is held. True needs saying again twice a second."""
             data = await fields(request)
             await kit.moves.jog(request.match_info["device_id"], data.get("axis"), data.get("way"), data.get("on"))
+
+        @routes.post("/api/kit/{device_id}/drive")
+        @light_errors
+        async def kit_drive(request: web.Request):
+            """{ways: {axis: -1 to 1}}: a joystick. Needs saying again several times a second, and all 0 when it is let go of."""
+            await kit.moves.drive(request.match_info["device_id"], (await fields(request)).get("ways"))
+
+        @routes.post("/api/kit/{device_id}/spot")
+        @light_errors
+        async def kit_spot(request: web.Request):
+            """{spot: 0 to 3, keep?: true}: goes to that place, or keeps where it is now there."""
+            data = await fields(request)
+            await kit.moves.spot(request.match_info["device_id"], data.get("spot"), data.get("keep"))
 
         # Moves made of keyframes, for any of them together (kit/moves.py)
         @routes.post("/api/moves")

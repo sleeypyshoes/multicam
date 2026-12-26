@@ -32,6 +32,10 @@ A plug-in for a slider or a gimbal says which ways it can move (`axes`), where i
 seconds, and stop. Multicam does the rest, the same for all of them (`moves.py`):
 
 - **Speed**, for each one, in % of the fastest it can go. **− and +** move it while they are held.
+- **Joystick**: a camera that is on one of them ("Camera on it", under Set up) gets a joystick button on its picture. How far the stick is pushed is
+  how fast it goes, up to the speed that is set, on both axes at once. With a slider under a gimbal, the slider gets a stick of its own below it. A
+  controller's right stick and the arrow keys do the same while it is open. **1 to 4** keep places to come back to (hold one to change it), and
+  **Centre** is straight ahead and level. **Keyframe** adds one where everything is now, and **Play** plays them (times and repeats are under Kit). While live switching is on it opens in the camera's own view, as the live picture may leave that camera.
 - **Moves** are made of keyframes, each with the time to get there and a pause. One move can take several sliders and gimbals along, and they
   arrive together. Moves that share nothing can play at the same time. **Go** on a keyframe uses it as a place to come back to, as on a PTZ.
 - A move never asks anything to go faster than it can: the time gets longer instead. If one of them is lost or doesn't arrive, all of them stop.
@@ -40,8 +44,12 @@ seconds, and stop. Multicam does the rest, the same for all of them (`moves.py`)
   the slider or gimbal changes direction. With the presenter's countdown on, the cut begins early enough for the countdown to finish. A turn
   nobody could see coming, such as a button, cuts first and then turns. The other camera is the one that was live last and is connected.
   With none, it turns anyway. Multicam doesn't cut back by itself.
+- **Moving a camera that's live** (under Set up), for when a person moves it by hand, sends it somewhere or starts a move: ask first (the
+  setting it comes with, with a choice of camera to go to), go to another camera first, don't move it, or just move it. "Move it live" in the question
+  counts until the next cut. Nothing that already moves is stopped when somebody makes its camera live.
 - **Stop** is always there while a slider is connected, and "Stop everything" when there is more than one. Stopping one stops the whole move it is in.
 - A held button says so twice a second. When that stops (the finger lifts, the page closes, the Wi-Fi drops) Multicam lets go after 1.2 seconds.
+- The joystick says so eight times a second, and Multicam lets go after 0.6 seconds without it.
 - A slider's position is sent once, where the finger lets go.
 - Whether it stops when Multicam itself is closed is up to the device: Multicam tells it to stop, but can't after a crash or a power cut.
 
@@ -52,10 +60,14 @@ seconds, and stop. Multicam does the rest, the same for all of them (`moves.py`)
 | | |
 |---|---|
 | `POST /api/kit` | `{plugin, name, options}`: add one |
+| `PATCH /api/kit` | `{live: "ask", "cut", "never" or "move"}`: moving a camera that's live |
+| `POST /api/kit/live` | `{camera, to}`: the answer to a 409 with `live` and `cameras`. `to`: the camera to go to, or `null` to move it live. Then ask again |
 | `POST /api/kit/find` | `{plugin}`: the Bluetooth devices near that fit it |
 | `POST /api/kit/{id}/set` | `{key, value}`: use a control. A `hold` is `true` again every 500 ms, then `false` |
 | `POST /api/kit/{id}/go` | `{to: {axis: where}}`, at its speed |
 | `POST /api/kit/{id}/jog` | `{axis, way: -1 or 1, on}`: `on` is `true` again every 500 ms, then `false` |
+| `POST /api/kit/{id}/drive` | `{ways: {axis: -1 to 1}}`: the joystick. Again several times a second, and all 0 to let go |
+| `POST /api/kit/{id}/spot` | `{spot: 0 to 3, keep}`: go to that place, or with `keep: true` keep where it is now there |
 | `POST /api/moves` | `{name, devices}`: a new move. `PATCH` `{name, repeat: "once" or "back", pace}` and `DELETE` on `/api/moves/{id}` |
 | `POST /api/moves/{id}/frame` | `{}` adds a keyframe where everything is. `{frame, here, seconds, hold, remove}` changes one |
 | `POST /api/moves/{id}/play`, `/stop`, `/go` | play it, stop it, or go to `{frame}` |
@@ -71,7 +83,13 @@ device offers and says, and sends it no commands. What the device's app sends ca
 Bluetooth HCI snoop log). Give both to your AI with the pretend slider: only its `move`, `stop` and `tick` parts change. Never send a slider guessed messages
 with a camera on it.
 
+## Trying one with its real device
+
+`python tools/try_kit.py <kit.js> <Studio's program>` starts a second Multicam beside yours with only that plug-in, and `python tools/check_moves.py
+http://127.0.0.1:8390 --far 10` moves what is on it a little and says how well that went. Stay beside it.
+
 ## Checked
 
 With pretend kit and Studio's real runner: `tests/test_kit.py`, `tests/test_moves.py`, and `python tests/e2e_kit.py <Studio, built>` in a browser at computer, phone and
-Raspberry Pi sizes. Not yet with a real device, real Bluetooth, Windows, a Mac or a Raspberry Pi.
+Raspberry Pi sizes. On real kit: one DJI RS 4 over Bluetooth from a Windows laptop, moved with the buttons, the joystick and the saved places.
+Not yet on real kit: keyframe moves, the choice for live cameras, a slider, a light or a camera, or anything from a Mac or a Raspberry Pi.

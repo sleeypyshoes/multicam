@@ -348,12 +348,15 @@ const recLocked = (cam) => !!cam.held && state.holdRec;
 // A question in the page itself: a browser drops its own without a word inside another site's page, as in the PiPrompter.
 // (test_asking.py keeps those out.) Red is for what stops a recording
 let answer = null;
-function ask(text, yes, red = false) {
+// more: [[label, answer]], other answers than yes and no, above those two
+function ask(text, yes, red = false, more = []) {
   answer?.(false);
   const from = document.activeElement;
   $("#askYes").classList.toggle("recording", red);
   setText($("#askText"), text);
   setText($("#askYes"), yes);
+  $("#askYes").classList.toggle("primary", !more.length);
+  $("#askMore").replaceChildren(...more.map(([label, value]) => el("button", { class: "btn big primary", onclick: () => answer?.(value) }, label)));
   $("#ask").classList.remove("hidden");
   $("#askNo").focus({ preventScroll: true });
   return new Promise((done) => { answer = (ok) => { answer = null; $("#ask").classList.add("hidden"); from?.focus?.({ preventScroll: true }); done(ok); }; });
@@ -699,6 +702,7 @@ function buildTile(cam) {
           const now = state.cameras.find((c) => c.id === cam.id);
           if (now) now.held ? heldToast(now) : turnCamera(now, false);
         } }, icon("power"), el("span", { class: "word" }, "Turn off")),
+      stickButton(cam.id, "btn stick-open hidden"),
       el("div", { class: "top-left" },
         el("span", { class: "badge tally hidden" }, "LIVE"),
         el("span", { class: "badge name" }, el("span", { class: "status" }), el("span", { class: "label" })),
@@ -728,6 +732,7 @@ function fillTile(tile, cam) {
   off.classList.toggle("hidden", hasPicture(cam));
   fill(off, [cam.name, text], () => [el("b", {}, cam.name), el("span", {}, text)]);
   tile.querySelector(".turn-off").setAttribute("aria-label", `Turn off ${cam.name}`);
+  tile.querySelector(".stick-open").classList.toggle("hidden", !stickMovers(cam.id).length || stick.on === cam.id);
   markFrozen(tile.querySelector(".pic"), cam);
   fillTouch(tile.querySelector(".pic canvas"), tile.querySelector(".focus-reset"), cam);
   const batt = tile.querySelector(".badge.batt");
@@ -888,6 +893,7 @@ function openFocus(id) {
   $(".panel-body").scrollTop = 0;
   renderFocus();
   tabInView();
+  placeStick();
 }
 
 function closeFocus() {
@@ -896,6 +902,7 @@ function closeFocus() {
   detachView($("#focusImg"));
   $("#focus").classList.add("hidden");
   renderGrid();
+  if (liveOn()) closeStick(); else placeStick();
 }
 
 function stepFocus(dir) {
@@ -908,6 +915,7 @@ function stepFocus(dir) {
 }
 
 function renderFocus() {
+  fillStickOpen();
   const cam = focusCam();
   if (!cam) return closeFocus();
   const s = cam.state;
@@ -1888,7 +1896,7 @@ function fillStrip(bottom, cam, pane = false) {
   const shows = [items.map((i) => [i.key, i.shown, i.pending, i.lock]), focus && [focus.shown, focus.pending, focus.lock],
     area && area.shown,
     af && [afBusy, afLock], back, distance, s.connected, s.recording, s.recording_unsure, armed, open, state.recBusy[cam.id], cam.held, recLocked(cam), cam.rotation,
-    aimShown() && s.connected && [aimLock(cam)]];
+    aimShown() && s.connected && [aimLock(cam)], stickMovers(cam.id).length > 0, stick.on === cam.id];
   fill(bottom, shows, () => {
     const readouts = items.map((it) => {
       const text = it.key === "exposure_comp" ? evText(it.shown) : String(it.shown);
@@ -1913,6 +1921,7 @@ function fillStrip(bottom, cam, pane = false) {
         "aria-label": `Focus point on ${cam.name}`, ...(lock ? { "aria-disabled": "true" } : {}),
         onclick: (e) => { e.stopPropagation(); if (pane && !cam.held && !lock) openFocus(cam.id); openAim(cam.id, pane ? "focus" : "tile"); } }, icon("aim")));
     }
+    if (pane && stickMovers(cam.id).length) actions.push(stickButton(cam.id, "chip stick"));      // a tile has it on its picture
     if (af && back) actions.push(el("button", { class: "chip af back", "data-key": "autofocus",
       title: cam.held ? HELD : `Autofocus is off. Tap to go back to ${back}`, "aria-label": `Back to ${back}`, ...(cam.held ? { "aria-disabled": "true" } : {}),
       onclick: (e) => { e.stopPropagation(); backToAutofocus(cam.id); } }, focusShort(back)));
@@ -2713,6 +2722,7 @@ async function init() {
     el("i", { style: `background:rgb(${c.map((v) => Math.round(v * 255)).join(",")})` }), name)));
   initLights();
   initKit();
+  initStick();
   initShowMe();
   connectWs();
 }

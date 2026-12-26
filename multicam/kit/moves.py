@@ -31,8 +31,21 @@ SETTLE = 0.3                # ... when there was no telling in advance: the pict
 NEAR = 0.015                # how close is there, of the whole way it can go
 LATE = 3.0                  # seconds it may take longer than it should
 STEP = 0.05
+STICK, AHEAD = 0.6, 1.5     # seconds a joystick counts as held after a screen last said so, and that each move from it goes on for
+SPOTS = 4                   # places kept for each device, to come back to
+
+# What happens when a person moves a camera that is live. In all of them another camera goes live before a move with keyframes turns it round
+LIVE = ("ask", "cut", "never", "move")
 
 Places = dict[str, dict[str, float]]       # {device id: {axis: where}}
+
+
+class LiveThere(KitError):
+    """The camera on it is live, and the person is asked first. ``cameras``: the others that can be live."""
+
+    def __init__(self, camera: Any, cameras: list[Any]) -> None:
+        super().__init__(f"{camera.name} is live")
+        self.camera, self.cameras = camera, cameras
 
 
 def between(value: Any, limits: tuple[float, float], what: str) -> float:
@@ -43,6 +56,13 @@ def between(value: Any, limits: tuple[float, float], what: str) -> float:
 
 def places(value: Any, devices: list[str]) -> Places:
     return {d: {k: float(v) for k, v in value[d].items() if KEY.fullmatch(k) and number(v)} for d in devices if isinstance(value.get(d), dict)}
+
+
+def read_spots(value: Any) -> list[dict[str, float] | None]:
+    """The places kept for a device, from the file. One that isn't right is empty."""
+    given = (value if isinstance(value, list) else [])[:SPOTS]
+    out = [places({"": s}, [""]).get("") or None for s in given]
+    return out + [None] * (SPOTS - len(out))
 
 
 def read_move(m: dict[str, Any]) -> dict[str, Any]:
@@ -65,6 +85,8 @@ class Moves:
     def __init__(self, kit: "Kit") -> None:
         self.kit = kit
         self.switcher: Switcher | None = None
+        self.live = LIVE[0]
+        self._agreed: tuple[str, Any] | None = None      # the camera that may be moved while it is live, and the cut it became live with
         self.moves: list[dict[str, Any]] = []
         self.playing: dict[str, asyncio.Task] = {}
         self.next: dict[str, int] = {}            # which keyframe each one that plays is on its way to
@@ -111,6 +133,8 @@ class Moves:
     async def go(self, device_id: str, to: Any) -> None:
         device = self._movers([device_id])[device_id]
         to = self._within(device, to if isinstance(to, dict) else {})
+        if not await self._may([device_id]):
+            return
         await self._leave(device_id)
         self._let_go(device_id)
         await self._send({device_id: to}, self._seconds(device, to))
@@ -126,6 +150,8 @@ class Moves:
         a = next((a for a in device.worker.axes if a["key"] == axis), None) if device.worker else None
         if a is None or way not in (-1, 1):
             raise KitError("It can't go that way")
+        if device_id not in self._held and not await self._may([device_id]):
+            return
         await self._leave(device_id)
         was = self._held.get(device_id)
         self._let_go(device_id)
@@ -134,6 +160,47 @@ class Moves:
             return
         to = self._within(device, {axis: a["max"] if way > 0 else a["min"]})
         await self._send({device_id: to}, self._seconds(device, to))
+
+    async def drive(self, device_id: str, ways: Any) -> None:
+        """A joystick: how far it is pushed on each axis, -1 to 1 of the speed that is set. A screen says so again several times a second:
+        when it doesn't, the device stops by itself. Each time is a new short move, so a plug-in needs nothing more for it."""
+        device = self._movers([device_id])[device_id]
+        assert device.worker
+        ways = ways if isinstance(ways, dict) else {}
+        axes = [a for a in device.worker.axes if number(ways.get(a["key"]))]
+        if not axes:
+            raise KitError("It can't go that way")
+        pushed = {a["key"]: min(1.0, max(-1.0, ways[a["key"]])) for a in axes}
+        if not any(pushed.values()):
+            if device_id in self._held:
+                self._let_go(device_id)
+                await self.stop([device_id])
+            return
+        if device_id not in self._held and not await self._may([device_id]):
+            return
+        await self._leave(device_id)
+        self._let_go(device_id)
+        self._held[device_id] = ("", 0, asyncio.get_running_loop().call_later(STICK, self._forgotten, device_id))
+        at = device.worker.at
+        to = self._within(device, {a["key"]: at.get(a["key"], 0) + pushed[a["key"]] * a["fastest"] * device.speed / 100 * AHEAD
+                                   for a in axes if pushed[a["key"]]})
+        # Gently pushed it goes a short way each time, which is still a way
+        await self._send({device_id: to}, AHEAD, {device_id: {k: 1 if way > 0 else -1 for k, way in pushed.items() if way}})
+
+    async def spot(self, device_id: str, index: Any, keep: Any) -> None:
+        """A place of one device. keep: where it is now. Otherwise it goes there, at the speed that is set."""
+        device = self._movers([device_id])[device_id]
+        assert device.worker
+        if not isinstance(index, int) or isinstance(index, bool) or not 0 <= index < SPOTS:
+            raise KitError("There is no such place")
+        spots = device.entry.setdefault("spots", [None] * SPOTS)
+        if keep is True:
+            spots[index] = {k: round(v, 2) for k, v in device.worker.at.items()}
+            await self._saved()
+        elif spots[index] is None:
+            raise KitError("Nothing is kept there yet")
+        else:
+            await self.go(device_id, spots[index])
 
     def _let_go(self, device_id: str) -> None:
         if held := self._held.pop(device_id, None):
@@ -171,27 +238,30 @@ class Moves:
                 out[k] = 1 if to[k] > frm[k] else -1
         return out
 
-    def _turning(self, frm: Places, to: Places, headings: dict[str, dict[str, int]]) -> set[str]:
-        """The cameras on whatever turns round."""
+    def _turning(self, frm: Places, to: Places, headings: dict[str, dict[str, int]], ways: dict[str, dict[str, int]] | None = None) -> set[str]:
+        """The cameras on whatever turns round. ways: which way each goes, if that is known."""
         out = set()
         for d, there in to.items():
             device = self.kit.get(d)
             if device.worker and device.camera and any(
-                    headings.get(d, {}).get(k, way) != way for k, way in self._headings(device, frm.get(d, {}), there).items()):
+                    headings.get(d, {}).get(k, way) != way for k, way in (ways[d] if ways else self._headings(device, frm.get(d, {}), there)).items()):
                 out.add(device.camera)
         return out
 
-    async def _send(self, to: Places, seconds: float) -> None:
+    async def _send(self, to: Places, seconds: float, ways: dict[str, dict[str, int]] | None = None, played: bool = False) -> None:
         devices = self._movers(to)
         now = {d: dict(device.worker.at) for d, device in devices.items() if device.worker}
         orders = {d: device.order for d, device in devices.items()}
-        if self._cut_away(self._turning(now, to, {d: device.heading for d, device in devices.items()}), now=True):
+        turning = self._turning(now, to, {d: device.heading for d, device in devices.items()}, ways)
+        if not played and self._agreed_to(turning):      # a person moves it by hand, and wants that seen
+            turning = set()
+        if self._cut_away(turning, now=True):
             await asyncio.sleep(SETTLE)
             if any(device.order != orders[d] for d, device in devices.items()):
                 return      # stopped, or sent somewhere else, in the meantime
         for d, device in devices.items():
             device.order += 1
-            device.heading.update(self._headings(device, now[d], to[d]))
+            device.heading.update(ways[d] if ways else self._headings(device, now[d], to[d]))
 
         async def set_off(d: str) -> None:
             try:
@@ -203,6 +273,56 @@ class Moves:
                 raise r
 
     # ----- the live picture -----------------------------------------------------------
+    def set_live(self, how: Any) -> None:
+        if how not in LIVE:
+            raise KitError("There is no such choice")
+        self.live, self._agreed = how, None
+
+    def _last_cut(self) -> Any:
+        return self.switcher.recent[-1] if self.switcher and self.switcher.recent else None
+
+    def _agreed_to(self, cameras: set[str]) -> bool:
+        """Whether a person said that this one may move while it is live. It counts until the next cut."""
+        return self._agreed is not None and cameras == {self._agreed[0]} and self._agreed[1] is self._last_cut()
+
+    def answer(self, camera: Any, to: Any) -> None:
+        """What a person says when asked (LiveThere). to: the camera that goes live instead, or None to move this one live."""
+        s = self.switcher
+        if not s or not s.on:
+            return
+        if to is None:
+            self._agreed = (str(camera), self._last_cut())
+            return
+        if not any(c.id == to for c in s.cameras):
+            raise KitError("That camera isn't here any more")
+        if s.pending:
+            s.cut(source="kit")       # asking again while it counts down stops it
+        s.cut(to, countdown=False, source="kit")
+
+    async def _may(self, ids: Iterable[str]) -> bool:
+        """Before a person moves these: what they chose for a camera that is live, or about to be. False if they were stopped, or told
+        something else, while the picture changed."""
+        s = self.switcher
+        if not s or not s.on or self.live == "move":
+            return True
+        devices = [self.kit.get(d) for d in ids]
+        live, coming = s.live(), s.pending["camera_id"] if s.pending else None
+        on = {d.camera for d in devices if d.camera} & {live.id if live else "", coming}
+        if not on or self._agreed_to(on):
+            return True
+        camera = next(c for c in s.cameras if c.id in on)
+        others = [c for c in s.cameras if c.id not in {d.camera for d in devices} and c.state.connected]
+        if self.live == "never":
+            raise KitError(f"{camera.name} is live, so it isn't moved. You can change that under Kit, Set up")
+        if self.live == "ask":
+            raise LiveThere(camera, others)
+        if not others and live and live.id in on:
+            raise KitError(f"{camera.name} is live, and there is no other camera to go to first")
+        orders = [d.order for d in devices]
+        if self._cut_away({d.camera for d in devices if d.camera}, now=True):
+            await asyncio.sleep(SETTLE)
+        return orders == [d.order for d in devices]
+
     def _lead(self) -> float:
         s = self.switcher
         return s.countdown_seconds + 0.5 if s and s.countdown else LEAD
@@ -334,6 +454,8 @@ class Moves:
         if not isinstance(index, int) or not 0 <= index < len(m["frames"]):
             raise KitError("That keyframe isn't here any more")
         to = self._places(m, index)
+        if not await self._may(to):
+            return
         for d in to:
             await self._leave(d)
         await self._send(to, self._together(to))
@@ -355,6 +477,8 @@ class Moves:
         for other in self.moves:
             if other["id"] in self.playing and (both := set(other["devices"]) & set(m["devices"])):
                 raise KitError(f"{self.kit.get(both.pop()).entry['name']} is in {other['name']}, which is playing. Stop that first")
+        if not await self._may(m["devices"]) or move_id in self.playing:
+            return
         for d in m["devices"]:
             self._let_go(d)
         self.problems.pop(move_id, None)
@@ -393,7 +517,7 @@ class Moves:
                     seconds = max(self._least(m["frames"][before]["at"], frame["at"]), m["frames"][max(index, before)]["seconds"] * 100 / m["pace"])
                 self.next[m["id"]] = index
                 self.kit.changed()
-                await self._send(to, seconds)
+                await self._send(to, seconds, played=True)
                 last = index == len(m["frames"]) - 1 if way > 0 else index == 0
                 after = None if last and m["repeat"] == "once" else index + (-way if last else way)
                 await self._arrive(to, seconds, frame["hold"], self._places(m, after) if after is not None else None)
