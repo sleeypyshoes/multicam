@@ -136,6 +136,48 @@ def test_window_opens_only_once_serving():
     asyncio.run(run())
 
 
+def test_dotnet_loads_before_the_server_listens(monkeypatch, tmp_path):
+    """Loading .NET holds up the whole program, so nobody may be waiting for an answer yet."""
+    from aiohttp import web
+
+    order = []
+
+    class Hook:
+        def __iadd__(self, _f):
+            return self
+
+    class FakeWindow:
+        class events:
+            loaded = closing = closed = shown = Hook()
+
+        def destroy(self):
+            pass
+
+    class FakeWebview:
+        def create_window(self, *_a, **_k):
+            return FakeWindow()
+
+        def start(self, *_a, **_k):
+            order.append("window")
+
+    async def start_site(*_a):
+        order.append("server")
+        raise OSError("far enough")
+    monkeypatch.setattr(window, "WEBVIEW_DIR", tmp_path / "webview")
+    monkeypatch.setattr(window, "PLACEMENT_FILE", tmp_path / "window.json")
+    monkeypatch.setattr(window, "PROFILE_DIR", tmp_path / "profile")
+    monkeypatch.setattr(window, "load_dotnet", lambda: order.append(".NET"))
+    monkeypatch.setattr(window, "start_site", start_site)
+    window.run_webview(FakeWebview(), web.Application(), "127.0.0.1", 0)
+    assert order[0] == ".NET" and sorted(order[1:]) == ["server", "window"]
+
+
+def test_dotnet_that_does_not_load_early_is_no_disaster(monkeypatch):
+    """The window tries again itself, and there is the browser window after that."""
+    monkeypatch.setitem(sys.modules, "webview", None)
+    window.load_dotnet()
+
+
 def test_wait_until_serving_waits_for_late_server():
     """A slow cold start: the server comes up after the window asked."""
     from aiohttp import web

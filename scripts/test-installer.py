@@ -86,6 +86,33 @@ def start_app(app: Path, env: dict, port: int) -> subprocess.Popen:
     fail("the installed app never answered")
 
 
+def quiet_time(app: Path, env: dict, port: int, home: Path) -> None:
+    """Open the app with its window, and say how long it left anyone who asked without an answer. Loading .NET with the
+    server already listening made that 4 to 6 seconds. Only said, not failed on: these machines are uneven."""
+    proc = subprocess.Popen([str(app / APP_EXE), "--window", "--demo", "1", "--port", str(port)], env=env)
+    began, first, last, longest = time.monotonic(), None, 0.0, 0.0
+    while time.monotonic() - (first or began) < (20 if first else 60):
+        try:
+            urllib.request.urlopen(f"http://127.0.0.1:{port}/api/ping", timeout=30).read()
+            now = time.monotonic()
+            if first:
+                longest = max(longest, now - last)
+            first, last = first or now, now
+        except Exception:
+            if proc.poll() is not None:
+                fail(f"the app quit as its window opened ({proc.returncode})")
+        time.sleep(0.05)
+    subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True)
+    proc.wait(timeout=30)
+    if not first:
+        fail("the app with its window never answered")
+    log = home / ".multicam" / "multicam.log"
+    own = log.is_file() and "full screen follows the page" in log.read_text(encoding="utf-8", errors="replace")
+    print(f"first answer after {first - began:.1f} s, longest wait after that {longest:.1f} s, "
+          f"{'its own window' if own else 'NOT its own window'}")
+    time.sleep(3)     # the window's helpers let go of their files
+
+
 def setup_over(setup: Path, app: Path, log: Path, env: dict, port: int) -> None:
     """Start the installed app, then run Setup over it, as an update from inside the app does."""
     proc = start_app(app, env, port)
@@ -99,7 +126,7 @@ def setup_over(setup: Path, app: Path, log: Path, env: dict, port: int) -> None:
 
 def main() -> None:
     setup = Path(sys.argv[1]).resolve()
-    with tempfile.TemporaryDirectory(prefix="mcv-install-") as t:
+    with tempfile.TemporaryDirectory(prefix="mcv-install-", ignore_cleanup_errors=True) as t:
         tmp = Path(t)
         app = tmp / "app"
         home = tmp / "home"
@@ -118,6 +145,9 @@ def main() -> None:
         print("== fresh install")
         run_setup(setup, app, tmp / "setup1.log", env)
         check_app(app, env, tmp)
+
+        print("== open with its window")
+        quiet_time(app, env, 18767, home)
 
         print("== install again over the running app")
         setup_over(setup, app, tmp / "setup2.log", env, 18765)
