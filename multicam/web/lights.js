@@ -2,7 +2,7 @@
 // The computer that runs Multicam talks to the lights (lights.py); this only shows and asks.
 "use strict";
 
-const studio = { lights: [], looks: [], batteries: [], low: null, doing: "", pretend: false, found: null, adding: null, naming: false, setup: false, dragging: "" };
+const studio = { lights: [], looks: [], batteries: [], low: null, doing: "", pretend: false, plugins: [], found: null, adding: null, withPlugin: "", naming: false, setup: false, dragging: "" };
 const lightsOpen = () => !$("#lightSheet").classList.contains("hidden");
 
 function openLights() {
@@ -13,10 +13,10 @@ function openLights() {
 }
 function closeLights() {
   $("#lightSheet").classList.add("hidden");
-  Object.assign(studio, { found: null, adding: null, naming: false, setup: false, dragging: "" });
+  Object.assign(studio, { found: null, adding: null, withPlugin: "", naming: false, setup: false, dragging: "" });
 }
 function takeLights(msg) {
-  Object.assign(studio, { lights: msg.lights, looks: msg.looks, batteries: msg.batteries, doing: msg.doing, pretend: msg.pretend });
+  Object.assign(studio, { lights: msg.lights, looks: msg.looks, batteries: msg.batteries, doing: msg.doing, pretend: msg.pretend, plugins: msg.plugins || [] });
   // Said once when a battery gets low, on every page. Those already low when the page opens only show here
   const low = studio.batteries.filter((b) => b.low), was = studio.low;
   if (was) for (const b of low) if (!was.includes(b.id)) toast(`${b.name} is low: ${b.percent}%`, "error");
@@ -80,6 +80,11 @@ function lightCard(light) {
   card.append(lightSlider(light, "brightness", "Brightness", 0, 100, 1, "%"));
   if (s.mode === "colour") card.append(lightSlider(light, "hue", "Colour", 0, 360, 1, "°"), lightSlider(light, "saturation", "Strength", 0, 100, 1, "%"));
   else card.append(lightSlider(light, "kelvin", "Warm to cool", ...light.kelvin_range, 100, "K"));
+  if (light.kit) {      // what its plug-in can do more
+    if (light.kit.note) card.append(el("span", { class: "hint" }, light.kit.note));
+    card.append(...kitControls(light.kit).filter(Boolean));
+    showKitValues(card, { ...light.kit, id: light.kit.id, values: Object.fromEntries(light.kit.controls.map((c) => [c.key, light.kit.values[c.key]])) });
+  }
   return card;
 }
 
@@ -176,13 +181,13 @@ function renameForm(light) {
   const done = () => { studio.renaming = ""; renderLights(); };
   return el("form", { class: "light-form cam-form", autocomplete: "off", onsubmit: async (e) => {
     e.preventDefault();
-    if (await lightsApi("PATCH", `/api/lights/${light.id}`, { name: e.target.elements.light.value, kind: e.target.elements.kind.value })) done();
-  } }, el("label", {}, "Name", el("input", { name: "light", maxlength: 40, required: "", value: light.name })), kindChoice(light.kind),
+    if (await lightsApi("PATCH", `/api/lights/${light.id}`, { name: e.target.elements.light.value, ...(light.kit ? {} : { kind: e.target.elements.kind.value }) })) done();
+  } }, el("label", {}, "Name", el("input", { name: "light", maxlength: 40, required: "", value: light.name })), light.kit ? null : kindChoice(light.kind),
   el("div", { class: "form-actions" }, el("button", { class: "btn quiet", type: "button", onclick: done }, "Cancel"),
     el("button", { class: "btn primary", type: "submit" }, "Save")));
 }
 async function removeLight(light) {
-  if (!await ask(`Remove ${light.name}? It leaves your looks, and can then be added to SmallGoGo.`, "Remove")) return;
+  if (!await ask(`Remove ${light.name}? It leaves your looks${light.kit ? "" : ", and can then be added to SmallGoGo"}.`, "Remove")) return;
   try { await api("DELETE", `/api/lights/${light.id}`); } catch (e) {
     if (await ask(`${light.name}: ${e.message} Remove it here anyway? You then have to reset the light's Bluetooth before anything else can use it.`, "Remove anyway")) {
       await lightsApi("DELETE", `/api/lights/${light.id}?force=1`);
@@ -191,6 +196,9 @@ async function removeLight(light) {
 }
 
 function addPart() {
+  const plugin = studio.plugins.find((p) => p.id === studio.withPlugin);
+  if (plugin) return kitForm(plugin, { title: `Add with ${plugin.name}`, yes: "Add light", done: () => { studio.withPlugin = ""; renderLights(); },
+    save: (name, options) => kitApi("POST", "", { plugin: plugin.id, name, options }) });
   if (studio.adding) return el("form", { class: "light-form cam-form", autocomplete: "off", onsubmit: (e) => { e.preventDefault(); addLight(e.target); } },
     el("h3", {}, `Add ${studio.adding.name}`),
     el("label", {}, "Name", el("input", { name: "light", maxlength: 40, required: "", placeholder: "e.g. Key, Back" })),
@@ -204,6 +212,7 @@ function addPart() {
     el("button", { class: "btn wide", ...(studio.doing ? { disabled: "" } : {}), onclick: findLights }, icon("plus"), studio.doing === "finding" ? "Looking…" : "Add a light"),
     studio.found && !rows.length ? el("p", { class: "empty-note" }, "No lights found. Switch the light on, bring it close, and close SmallGoGo on your phone") : null,
     el("div", { class: "found" }, rows),
+    studio.plugins.map((p) => el("button", { class: "btn wide", onclick: () => { studio.withPlugin = p.id; renderLights(); $("#lightAdd input")?.focus(); } }, icon("plus"), `Add with ${p.name}`)),
     studio.lights.length && !studio.found ? null : el("p", { class: "hint" },
       "For SmallRig lights that work with the SmallGoGo app. A light works with one app at a time, so remove it from SmallGoGo before you add it here. "
       + "You can go back at any time: remove it here first."));
@@ -212,8 +221,8 @@ function addPart() {
 function renderLights() {
   // Nothing is rebuilt under a finger or while someone types; the next message after it catches up
   const focus = document.activeElement, typing = focus?.closest?.("#lightSheet") && /^(INPUT|SELECT)$/.test(focus.tagName) && focus.type !== "range";
-  if (studio.dragging) return;
-  const form = [studio.naming, studio.adding?.key, studio.renaming, studio.doing, studio.setup].join();
+  if (studio.dragging || kit.using) return;
+  const form = [studio.naming, studio.adding?.key, studio.withPlugin, studio.renaming, studio.doing, studio.setup].join();
   if (typing && form === studio.form) return;
   studio.form = form;
   const key = focus?.closest?.("[data-light]") && [focus.closest("[data-light]").dataset.light, focus.dataset.key || focus.textContent];
@@ -230,7 +239,7 @@ function renderLights() {
     studio.looks.length || studio.naming ? null : el("p", { class: "hint" }, "Set the lights how you like them, then save that as a look to bring back with one tap."),
     ...lookRows(), studio.naming ? lookForm()
       : el("button", { class: "btn wide", onclick: () => { studio.naming = true; renderLights(); $("#lightLooks input").focus(); } }, icon("plus"), "Save this look")] : []);
-  fill($("#lightAdd"), [any, studio.setup, studio.found, studio.adding, studio.doing], () => !any || studio.setup ? [addPart()] : []);
+  fill($("#lightAdd"), [any, studio.setup, studio.found, studio.adding, studio.withPlugin, studio.plugins, studio.doing], () => !any || studio.setup ? [addPart()] : []);
   fill($("#lightBatteries"), [studio.batteries, any, studio.setup, studio.renaming, studio.doing], batteryPart);
   if (key && !focus.isConnected) {
     [...document.querySelectorAll(`[data-light="${key[0]}"] :is(input, button)`)].find((x) => (x.dataset.key || x.textContent) === key[1])?.focus({ preventScroll: true });

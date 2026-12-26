@@ -258,6 +258,7 @@ function connectWs() {
       state.holdRec = !!msg.hold_rec;
       setSwitcher(msg.switcher);
       takeLights(msg.lights);
+      takeKit(msg.kit);
       state.cameras.forEach(trackRec);
       state.cameras.forEach((c) => { setFocusBoxes(c.id, c.state.focus_boxes); setRotation(c.id, c.rotation); takeGuides(c); });
       renderAll();
@@ -269,6 +270,8 @@ function connectWs() {
       toast(msg.text, msg.level);
     } else if (msg.type === "lights") {
       takeLights(msg);
+    } else if (msg.type === "kit") {
+      takeKit(msg);
     } else if (msg.type === "take") {
       state.take = msg.take?.recording ? msg.take : null;
       if (!$("#logSheet").classList.contains("hidden")) loadLog();
@@ -822,7 +825,7 @@ let fittedFor = "";
 function fitTopbar() {
   const bar = $(".topbar"), brand = $(".brand"), hidden = (id) => $(id).classList.contains("hidden");
   const what = [bar.clientWidth, getComputedStyle(bar).height, hidden("#homeBtn"), hidden("#fullBtn"), hidden("#layoutBtn"), hidden("#recAllBtn"),
-    hidden("#lightsBtn"), hidden("#showMeBtn"), hidden("#updateBtn"), $("#updateBtn").textContent, state.version].join("|");
+    hidden("#lightsBtn"), hidden("#kitBtn"), hidden("#showMeBtn"), hidden("#updateBtn"), $("#updateBtn").textContent, state.version].join("|");
   if (what === fittedFor || !bar.clientWidth) return;
   fittedFor = what;
   const summary = $("#summary");
@@ -837,7 +840,7 @@ function fitTopbar() {
 }
 
 const MORE = [["#homeBtn", () => "Back to Studio"], ["#layoutBtn", () => `Layout: ${$("#layoutLabel").textContent}`], ["#toolsBtn", () => "Tools"],
-  ["#lightsBtn", () => "Lights"], ["#showMeBtn", () => "Show me how"], ["#camerasBtn", () => "Cameras"], ["#fullBtn", () => $("#fullBtn").title || "Full screen"]];
+  ["#lightsBtn", () => "Lights"], ["#kitBtn", () => "Kit"], ["#showMeBtn", () => "Show me how"], ["#camerasBtn", () => "Cameras"], ["#fullBtn", () => $("#fullBtn").title || "Full screen"]];
 function openMore() {
   $("#moreMenu").replaceChildren(...MORE.filter(([id]) => !(IN_STUDIO && id === "#fullBtn") && !$(id).classList.contains("hidden")).map(([id, label]) => {
     const text = el("span", {}, label());
@@ -2165,9 +2168,20 @@ function quickKeys(e) {
 }
 
 // ---------------------------------------------------------------- camera manager
+async function loadDrivers() {
+  try {
+    const d = await api("GET", "/api/drivers"), sel = $("#driverSelect"), was = sel.value;
+    SETTING_LABELS = { ...SETTING_LABELS, ...d.settings };
+    if (JSON.stringify(d.drivers) === JSON.stringify(state.drivers)) return;
+    state.drivers = d.drivers;
+    sel.replaceChildren(...d.drivers.map((drv) => el("option", { value: drv.id }, drv.label)));
+    if (d.drivers.some((drv) => drv.id === was)) sel.value = was;
+  } catch (e) { toast("Could not load camera types", "error"); }
+}
 function openManager() {
   $("#manager").classList.remove("hidden");
   resetForm();
+  loadDrivers();      // a plug-in for a camera may have been switched on since
   renderCamList();
   renderTheme();
   loadLan();
@@ -2315,8 +2329,8 @@ function renderDriverFields(values = {}) {
       el("input", { name: f.key, placeholder: f.placeholder || "", type: f.secret ? "password" : "text",
         value: values[f.key] || "" })));
   }
-  $("#discoverBtn").classList.toggle("hidden", !["sony_remote_api", "dji_osmo"].includes(id));
-  $("#discoverBtn").textContent = id === "dji_osmo" ? "Find DJI cameras" : "Find Sony cameras";
+  $("#discoverBtn").classList.toggle("hidden", !drv?.find && !["sony_remote_api", "dji_osmo"].includes(id));
+  $("#discoverBtn").textContent = drv?.find ? "Find" : id === "dji_osmo" ? "Find DJI cameras" : "Find Sony cameras";
   $("#driverHint").textContent = {
     simulated: "A fake camera with a moving test picture. Useful for trying the app.",
     sony_remote_api: "For the A7 III and older bodies. On the camera: Menu › Network › Ctrl w/ Smartphone › On, then join the camera's Wi-Fi from this device. One camera per Wi-Fi adapter.",
@@ -2324,7 +2338,7 @@ function renderDriverFields(values = {}) {
     relay: "For an A7 III (or other USB camera) on a relay box: a Pi Zero plugged into the camera by USB and joined to the same Wi-Fi as this device. Enter the box's name, e.g. camrelay1.local, or its IP address. See docs/relay-box.md.",
     gphoto2_usb: "A camera plugged straight into this device by USB. On the A7 III set USB Connection to PC Remote.",
     dji_osmo: "Experimental and unofficial. Turn the camera on, close the DJI Mimo app on your phone, and keep the camera near this device. The first time, approve the prompt on the camera's screen. The camera then joins the Wi-Fi network you choose below (it must allow WPA2, and a VPN must be off). Joining can take a few minutes the first time. The Osmo 360 isn't supported yet.",
-  }[id] || "";
+  }[id] || drv?.hint || "";
   $("#found").innerHTML = "";
 }
 
@@ -2424,10 +2438,10 @@ async function discover() {
   box.innerHTML = "";
   box.append(el("div", { class: "hint" }, "Searching…"));
   try {
-    const dji = $("#driverSelect").value === "dji_osmo";
-    const { found } = await api("GET", `/api/discover?driver=${$("#driverSelect").value}`);
+    const id = $("#driverSelect").value, own = id.startsWith("kit:"), dji = id === "dji_osmo" || own;      // both are found by Bluetooth address
+    const { found } = await api("GET", `/api/discover?driver=${encodeURIComponent(id)}`);
     box.innerHTML = "";
-    if (!found.length) box.append(el("div", { class: "hint" }, dji
+    if (!found.length) box.append(el("div", { class: "hint" }, own ? "Nothing found. Switch it on, bring it close, and close its own app on your phone." : dji
       ? "No DJI cameras found. Check the camera is on and nearby, Bluetooth is on, and DJI Mimo is closed on your phone."
       : "No cameras found. Check this device is on the camera's Wi-Fi."));
     for (const c of found) {
@@ -2436,7 +2450,7 @@ async function discover() {
         const input = $("#driverFields").querySelector(`input[name="${dji ? "address" : "endpoint"}"]`);
         if (input) input.value = value;
         if (c.name) $("#camForm").name.value = c.name;
-      } }, dji ? `Use ${c.name} (${c.model}${c.note ? `, ${c.note}` : ""})` : `Use ${c.name} (${value})`));
+      } }, own ? `Use ${c.name}` : dji ? `Use ${c.name} (${c.model}${c.note ? `, ${c.note}` : ""})` : `Use ${c.name} (${value})`));
     }
   } catch (e) { box.innerHTML = ""; toast(e.message, "error"); }
 }
@@ -2593,13 +2607,7 @@ function recordProblems(e) {
 }
 
 async function init() {
-  try {
-    const d = await api("GET", "/api/drivers");
-    state.drivers = d.drivers;
-    SETTING_LABELS = { ...SETTING_LABELS, ...d.settings };
-    const sel = $("#driverSelect");
-    for (const drv of state.drivers) sel.append(el("option", { value: drv.id }, drv.label));
-  } catch (e) { toast("Could not load camera types", "error"); }
+  await loadDrivers();
 
   $("#recAllBtn").onclick = async () => {
     if (PROMPTER_FILMS) return pressRecord();
@@ -2675,7 +2683,7 @@ async function init() {
       if (moreOpen()) { closeMore(); return; }
       if (state.quick) { e.preventDefault(); closeQuick(true); return; }
       if (focusBar.on && !document.querySelector(".sheet-backdrop:not(.hidden), #focus:not(.hidden)")) { e.preventDefault(); closeFocusBar(true); return; }
-      const open = [["#guideSheet", closeGuides], ["#copySheet", closeCopy], ["#logSheet", closeLog], ["#lightSheet", closeLights], ["#toolSheet", closeTools],
+      const open = [["#guideSheet", closeGuides], ["#copySheet", closeCopy], ["#logSheet", closeLog], ["#lightSheet", closeLights], ["#kitSheet", closeKit], ["#toolSheet", closeTools],
         ["#manager", closeManager], ["#picker", closePicker]].find(([id]) => !$(id).classList.contains("hidden"));
       if (open) open[1](); else if (state.focusId) closeFocus(); else if (clean.cam) hideControls();
       else if (ownWindow.on && e.isTrusted) ownWindowFull({ on: false });   // the key itself, not a controller's B
@@ -2704,6 +2712,7 @@ async function init() {
   $("#legend").append(...FALSE_BANDS.filter(([, , name]) => name).map(([, c, name]) => el("span", {},
     el("i", { style: `background:rgb(${c.map((v) => Math.round(v * 255)).join(",")})` }), name)));
   initLights();
+  initKit();
   initShowMe();
   connectWs();
 }

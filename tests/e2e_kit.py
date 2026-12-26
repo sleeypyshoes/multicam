@@ -1,0 +1,200 @@
+"""Kit that plug-ins control, in a browser, with GORILLAGEAR Studio beside it. Starts and stops both by itself. Not part of the pytest run:
+
+    python tests/e2e_kit.py <Studio, built> [screenshot folder]
+"""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+
+from playwright.sync_api import sync_playwright
+
+STUDIO, SHOTS = sys.argv[1], sys.argv[2] if len(sys.argv) > 2 else None
+HUB, BASE = "http://127.0.0.1:8371", "http://127.0.0.1:8372"
+LAMP = """/* suite-app
+{"suite":1,"id":"mine.lamp","name":"Panel lamp","what":"A lamp on the home network","kind":"plugin","type":"kit","version":"1.0.0","for":["multicam"],
+ "kit":{"device":"light","light":{"colour":true,"kelvin":[2500,8500]},"connect":{"how":"http","ports":[80]}}}
+*/
+kit({ connect() { device.controls([{ key: 'fan', type: 'switch', label: 'Quiet fan', value: false }]); },
+  light(state) { device.note('Now ' + state.brightness); }, set(key, value) { device.show({ [key]: value }); } });"""
+CAMERA = """/* suite-app
+{"suite":1,"id":"mine.camera","name":"Garden camera","kind":"plugin","type":"kit","version":"1.0.0","for":["multicam"],
+ "kit":{"device":"camera","connect":{"how":"bluetooth","names":["Garden"]}}}
+*/
+kit({ connect() {} });"""
+failed = []
+
+
+def check(name, ok, detail=""):
+    print("ok  " if ok else "FAIL", name, "" if ok else detail)
+    if not ok:
+        failed.append(name)
+
+
+def ask(path, body=None, base=HUB):
+    r = urllib.request.Request(base + path, None if body is None else json.dumps(body).encode(), {"Content-Type": "application/json"})
+    with urllib.request.urlopen(r, timeout=10) as answer:
+        return json.load(answer)
+
+
+def add(tried):
+    assert "try" in tried, tried
+    ask("/api/build/add", {"try": tried["try"]})
+
+
+with tempfile.TemporaryDirectory() as folder, sync_playwright() as p:
+    env = {**os.environ, "GORILLAGEAR_STUDIO_DIR": folder}
+    running = [subprocess.Popen([STUDIO, "--service", "--installed", "--port", "8371", "--dir", folder], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL),
+               subprocess.Popen([sys.executable, "-m", "multicam", "--demo", "4", "--port", "8372"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)]
+    try:
+        for base, path in ((HUB, "/api/state"), (BASE, "/api/ping")):
+            for _ in range(100):
+                try:
+                    ask(path, base=base)
+                    break
+                except OSError:
+                    time.sleep(.1)
+        browser = p.chromium.launch(executable_path=os.environ.get("CHROMIUM"))
+        errors = []
+
+        def screen(w, h, scale=2):
+            page = browser.new_context(viewport={"width": w, "height": h}, device_scale_factor=scale).new_page()
+            page.set_default_timeout(8000)
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            page.goto(BASE)
+            page.wait_for_function("typeof state !== 'undefined' && state.cameras.length > 0")
+            page.evaluate("document.querySelector('#showMe').classList.add('hidden')")
+            return page
+
+        def shot(page, name):
+            wide = page.evaluate("""[...document.querySelectorAll('.sheet-backdrop:not(.hidden) .sheet *, .kit-row')].filter((e) => {
+                const r = e.getBoundingClientRect(); return r.width && (r.right > innerWidth + 1 || r.left < -1) && !e.closest('.kit-bar'); }).map((e) => e.className || e.tagName)""")
+            check(f"nothing runs off the side ({name})", not wide, wide)
+            if SHOTS:
+                page.wait_for_timeout(400)
+                page.screenshot(path=f"{SHOTS}/{name}.png")
+
+        pc, phone, pi = screen(1280, 800), screen(390, 844), screen(800, 480)
+        check("no Kit button without a plug-in", not pc.is_visible("#kitBtn"))
+        add(ask("/api/build/example", {}))
+        for code in (LAMP, CAMERA):
+            add(ask("/api/build/check", {"app": "multicam", "answer": code}))
+        pc.wait_for_selector("#kitBtn:visible", timeout=15000)
+        check("the Kit button comes by itself when a plug-in is switched on", True)
+
+        pc.click("#kitBtn")
+        shot(pc, "kit-none")
+        pc.click("text=Add with Pretend slider")
+        pc.fill(".light-form [name=called]", "Slider <b>1</b>")
+        shot(pc, "kit-add")
+        pc.click(".light-form [type=submit]")
+        card = pc.locator("#kitCards .kit-card")
+        card.locator("[data-key=position]").wait_for()
+        check("its name is only words", card.locator("b b").count() == 0)
+        at = lambda page=pc: page.evaluate("kit.devices[0].values.position")
+
+        card.locator("text=Go to B").click()
+        pc.wait_for_function("kit.devices[0].values.position > 20")
+        shot(pc, "kit-moving")
+        card.locator(".kit-stop").click()
+        pc.wait_for_function("kit.devices[0].values.moving === 'Standing still'")
+        stopped = at()
+        pc.wait_for_timeout(500)
+        check("Stop stops it", at() == stopped < 90, (at(), stopped))
+
+        box = card.locator("text=Move left").bounding_box()
+        pc.mouse.move(box["x"] + 20, box["y"] + 20)
+        pc.mouse.down()
+        pc.wait_for_timeout(1700)       # longer than Multicam waits for the next "still held"
+        moving = pc.evaluate("kit.devices[0].values.moving")
+        pc.mouse.up()
+        pc.wait_for_function("kit.devices[0].values.moving === 'Standing still'")
+        check("it moves while the button is held, and stands still after", moving.startswith("Going") or at() == 0, moving)
+
+        slider = card.locator("[data-key=position]")
+        box, sent = slider.bounding_box(), []
+        pc.on("request", lambda r: sent.append(r.url) if r.url.endswith("/set") else None)
+        pc.mouse.move(box["x"] + 10, box["y"] + box["height"] / 2)
+        pc.mouse.down()
+        for i in range(30):
+            pc.mouse.move(box["x"] + 10 + box["width"] * i / 50, box["y"] + box["height"] / 2)
+        check("a drag moves nothing yet", not sent, sent)
+        pc.mouse.up()
+        pc.wait_for_function("kit.devices[0].values.moving !== 'Standing still'")
+        pc.wait_for_function("kit.devices[0].values.moving === 'Standing still' && kit.devices[0].values.position > 40", timeout=15000)
+        check("letting go sends it there, once", len(sent) == 1, sent)
+
+        card.locator("[data-key=speed]").fill("5")
+        pc.wait_for_function("kit.devices[0].values.speed === 5")
+        pc.click("#kitClose")
+        overlap = "(() => { const g = document.querySelector('#grid').getBoundingClientRect(), b = document.querySelector('#kitBar').getBoundingClientRect(); return b.height > 40 && g.bottom <= b.top + 1; })()"
+        for name, page in (("pc", pc), ("phone", phone), ("pi", pi)):
+            page.wait_for_selector("#kitBar .kit-stop")
+            check(f"under the cameras, over none of them ({name})", page.evaluate(overlap))
+            seen = page.evaluate("(() => { const r = document.querySelector('#kitBar .kit-stop').getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && r.height >= 44; })()")
+            check(f"Stop is on the screen without scrolling ({name})", seen)
+            shot(page, f"bar-{name}")
+        pc.locator("#kitBar >> text=A to B and back").click()
+        phone.wait_for_function("kit.devices[0].values.moving !== 'Standing still'")
+        phone.click("#kitBar .kit-stop")
+        pc.wait_for_function("kit.devices[0].values.moving === 'Standing still'")
+        check("the phone can stop what the computer started", True)
+        for name, page in (("phone", phone), ("pi", pi)):
+            page.evaluate("openKit()")
+            shot(page, f"kit-{name}")
+            page.keyboard.press("Escape")
+            page.wait_for_selector("#kitSheet", state="hidden")
+            check(f"Escape closes it ({name})", True)
+
+        pc.click("#lightsBtn")
+        pc.click("text=Add with Panel lamp")
+        pc.fill(".light-form [name=called]", "Panel")
+        pc.fill(".light-form [name=kit-address]", "192.168.1.50")
+        pc.click(".light-form [type=submit]")
+        light = pc.locator("#lightCards .light-card", has_text="Panel")
+        light.locator("[data-key=brightness]").fill("70")
+        light.locator("text=Now 70").wait_for()
+        light.locator("text=Quiet fan").click()
+        pc.wait_for_function("studio.lights[0].kit.values.fan === true")
+        check("a plug-in's light is with the lights, with what it can do more", True)
+        shot(pc, "light")
+        pc.click("#lightClose")
+
+        pc.click("#camerasBtn")
+        pc.wait_for_function("state.drivers.some((d) => d.id === 'kit:mine.camera')")
+        pc.select_option("#driverSelect", "kit:mine.camera")
+        pc.click("#discoverBtn")
+        pc.locator("text=Use Pretend Garden").click()
+        check("a plug-in's camera is found in Add a camera", pc.input_value("#driverFields [name=address]") == "pretend")
+        pc.evaluate("closeManager()")
+
+        pc.click("#kitBtn")
+        pc.click("#kitTop >> text=Set up")
+        shot(pc, "kit-setup")
+        card.locator("text=Show under the cameras").click()
+        pc.wait_for_selector("#kitBar", state="hidden")
+        check("the pictures get the room back", pc.evaluate("!document.querySelector('#app').classList.contains('kit-on')"))
+        card.locator("text=Change").click()
+        pc.fill(".light-form [name=called]", "Slider")
+        pc.click(".light-form [type=submit]")
+        card.locator("text=Slider").first.wait_for()
+        card.locator("text=Remove").click()
+        pc.click("#askYes")
+        pc.wait_for_function("kit.devices.length === 0")
+        check("changed and removed", True)
+        check("no errors in the page", not errors, errors)
+    except Exception:
+        if SHOTS:
+            pc.screenshot(path=f"{SHOTS}/failed.png")
+        print(pc.evaluate("JSON.stringify(kit)"), errors)
+        raise
+    finally:
+        for r in running:
+            r.terminate()
+        for r in running:
+            r.wait(10)
+print("FAILED: " + ", ".join(failed) if failed else "all fine")
+sys.exit(bool(failed))

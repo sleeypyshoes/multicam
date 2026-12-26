@@ -18,6 +18,8 @@ from . import __version__
 from .cameras import DRIVERS, Camera, CameraError
 from .cameras import preview as pv
 from .guides import saved as saved_guides
+from .kit import Kit, KitError
+from .kit.camera import KEPT as KIT_KEPT, PREFIX as KIT, KitCamera
 from .lights import Lights
 from .switcher import Switcher
 from .proxies import TakePictures
@@ -50,7 +52,7 @@ ROTATIONS = (0, 90, 180, 270)
 
 # Options that name a file or a program on this machine. They come from config.json or from the program itself
 # (a relay box's own settings file), never from a request: what a page sends for them is left out.
-HERE_ONLY = ("bridge", "settings_file")
+HERE_ONLY = ("bridge", "settings_file", KIT_KEPT)
 
 
 def asked_options(options: Any) -> dict[str, Any]:
@@ -70,6 +72,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
 
 
 class CameraManager:
+    has_kit = True      # whether plug-ins can control kit here
+
     def __init__(self, config_path: Path | None):
         self.config_path = config_path
         self.config: dict[str, Any] = json.loads(json.dumps(DEFAULT_CONFIG))
@@ -96,7 +100,16 @@ class CameraManager:
         self.config_damaged = ""        # where a config.json that couldn't be read was put aside ("" = it was fine)
         self._commands: list[tuple[bool, str]] = []   # record commands being carried out: (start?, source)
         self.switcher = Switcher(self)
-        self.lights = Lights(config_path.parent if config_path else None, self._emit)
+        # What plug-ins control (kit/): None on a relay box and in the practice, which have none
+        self.kit: Kit | None = None
+        if self.has_kit:
+            self.kit = Kit(config_path.parent if config_path else None, self._emit, busy=lambda: bool(self.busy()))
+            self.kit.watchers.append(self._kit_changed)
+        self.lights = Lights(config_path.parent if config_path else None, self._emit, kit=self.kit)
+
+    def no_kit(self) -> None:
+        """A relay box: nothing that plug-ins control."""
+        self.kit = self.lights.kit = None
 
     # ----- config ---------------------------------------------------------
     def load(self) -> None:
@@ -176,11 +189,13 @@ class CameraManager:
 
     def _create(self, entry: dict[str, Any]) -> Camera:
         driver = entry.get("driver", "simulated")
-        cls = DRIVERS.get(driver)
+        cls = KitCamera if str(driver).startswith(KIT) else DRIVERS.get(driver)
         if not cls:
             raise CameraError(f"Unknown camera type {driver}")
         cam = cls(entry.get("id") or uuid.uuid4().hex[:8], entry.get("name") or "Camera",
                   dict(entry.get("options") or {}))
+        if isinstance(cam, KitCamera):
+            cam.driver, cam.kit = str(driver), self.kit
         cam.enabled = entry.get("enabled") is not False
         cam.held = entry.get("held") is True
         cam.rotation = entry.get("rotation") if entry.get("rotation") in ROTATIONS else 0
@@ -198,11 +213,25 @@ class CameraManager:
         self.cameras.append(cam)
         return cam
 
+    def _kit_changed(self, plugins: set[str]) -> None:
+        """Plug-ins were switched on or off, or changed: their cameras connect again, as they are now."""
+        for cam in self.cameras:
+            if isinstance(cam, KitCamera) and cam.plugin_id in plugins and cam.enabled:
+                asyncio.get_running_loop().create_task(self._again(cam), name=f"again-{cam.id}")
+        self._broadcast_list()
+
+    async def _again(self, cam: Camera) -> None:
+        async with cam.restarting:
+            await cam.stop()
+            cam.start()
+
     def _on_boxes(self, cam: Camera) -> None:
         self._emit({"type": "focus_boxes", "camera_id": cam.id, "boxes": cam.state.focus_boxes})
 
     # ----- lifecycle --------------------------------------------------------
     def start(self) -> None:
+        if self.kit:
+            self.kit.start()
         for c in self.cameras:
             c.start()
         self.pictures.launch()
@@ -251,6 +280,8 @@ class CameraManager:
         self._ticker = self._roll_ticker = None
         await self.pictures.close()
         await self.lights.close()
+        if self.kit:
+            await self.kit.close()
         await asyncio.gather(*(c.stop() for c in self.cameras), return_exceptions=True)
 
     # ----- camera list editing ----------------------------------------------
@@ -266,6 +297,15 @@ class CameraManager:
         entry = dict(entry)
         entry.pop("id", None)
         entry["options"] = asked_options(entry.get("options"))
+        if str(entry.get("driver")).startswith(KIT):
+            if not self.kit:
+                raise CameraError("Plug-ins don't work here")
+            try:
+                plugin = self.kit.plugin(str(entry["driver"]).removeprefix(KIT))
+            except KitError as exc:
+                raise CameraError(str(exc)) from exc
+            if plugin.device != "camera":
+                raise CameraError("That plug-in isn't for a camera")
         if entry.get("driver") == "simulated":
             entry["options"]["index"] = len(self.cameras)
         cam = self._create(entry)
@@ -295,8 +335,12 @@ class CameraManager:
             cam.name = name
         if options is not None:
             # keep a saved password if the UI sent a blank one
-            if not options.get("password") and cam.options.get("password"):
-                options["password"] = cam.options["password"]
+            for secret in cam.secret_options():
+                if not options.get(secret) and cam.options.get(secret):
+                    options[secret] = cam.options[secret]
+            if isinstance(cam, KitCamera) and options.get("address", "") != cam.options.get("address", ""):
+                cam.options.pop(KIT_KEPT, None)      # what its plug-in kept was about another camera
+                options.pop(KIT_KEPT, None)
             cam.options.update(options)
             async with cam.restarting:
                 await cam.stop()
@@ -553,6 +597,7 @@ class CameraManager:
             "take": summary(self.takes.current, recording=True) if self.takes.current else None,
             "switcher": self.switcher.to_dict(),
             "lights": self.lights.to_dict(),
+            "kit": self.kit.to_dict() if self.kit else {"plugins": [], "devices": [], "pretend": False},
             "cameras": [c.to_dict() for c in self.cameras],
         }
 

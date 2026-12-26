@@ -34,6 +34,8 @@ from .cameras.sony_remote_api import discover as sony_discover
 from .wifi_list import networks as wifi_networks
 from .copy_settings import COPY_KEYS, copy_settings
 from .grants import KEY_HEADER
+from .kit import KitError
+from .kit.camera import PREFIX as KIT
 from .lights import LightError, LookThere
 from .manager import ROTATIONS, CameraManager
 from .takes import NEWER, is_newer, to_csv
@@ -135,6 +137,8 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
     app = web.Application(client_max_size=MAX_UPLOAD, middlewares=[
         practice.practice_only] if practises else [own_pages_only, *([lan.middleware()] if lan else [])])
     app["manager"] = manager
+    if box is not None:
+        manager.no_kit()
     app["lan"] = lan
     app["lan_watch"] = []
     light_feeds: dict[str, LightFeed] = {}
@@ -333,7 +337,10 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
     async def drivers(_request):
         return web.json_response({
             "drivers": [{"id": k, "label": v.driver_label, "fields": DRIVER_FIELDS.get(k, []) + COMMON_FIELDS}
-                        for k, v in DRIVERS.items()],
+                        for k, v in DRIVERS.items()] + [
+                {"id": KIT + p.id, "label": p.name, "fields": p.all_fields() + COMMON_FIELDS, "find": p.how == "bluetooth",
+                 "hint": f"{p.what}. From a plug-in".lstrip(". ")}
+                for p in (manager.kit.on.values() if manager.kit else []) if p.device == "camera"],
             "settings": SETTING_LABELS,
         })
 
@@ -951,7 +958,7 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
                 return web.json_response({"ok": True, **(await handler(request) or {})})
             except LookThere as exc:
                 return web.json_response({"ok": False, "error": str(exc), "exists": True}, status=409)
-            except LightError as exc:
+            except (LightError, KitError) as exc:
                 return json_error(exc)
         return answered
 
@@ -1050,6 +1057,61 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
         async def looks_remove(request: web.Request):
             await lights.remove_look(request.match_info["look_id"])
 
+    # ----- kit that plug-ins control (kit/) -----------------------------------------
+    kit = manager.kit
+    if kit:
+        @routes.get("/api/kit")
+        async def kit_state(_request):
+            return web.json_response(kit.to_dict())
+
+        @routes.post("/api/kit/find")
+        @light_errors
+        async def kit_find(request: web.Request):
+            """{plugin}: the Bluetooth devices nearby that this plug-in may have: {found: [{address, name, signal}]}."""
+            return {"found": await kit.find((await fields(request)).get("plugin"))}
+
+        @routes.post("/api/kit/stop")
+        @light_errors
+        async def kit_stop_all(_request):
+            """Stops everything that moves."""
+            await kit.halt()
+
+        @routes.post("/api/kit")
+        @light_errors
+        async def kit_add(request: web.Request):
+            """{plugin, name, options: {address, ...}}. A plug-in for a light adds it to the lights."""
+            data = await fields(request)
+            what = kit.plugin(data.get("plugin")), data.get("name"), data.get("options")
+            if what[0].device == "light":
+                return {"id": (await lights.add_kit(what[0].id, *what[1:]))["id"]}
+            return {"id": (await kit.add(what[0].id, *what[1:])).entry["id"]}
+
+        @routes.post("/api/kit/{device_id}/set")
+        @light_errors
+        async def kit_set(request: web.Request):
+            """{key, value}: one of its controls. Answers once the plug-in has done it. One that is held needs saying again twice a second."""
+            data = await fields(request)
+            await kit.set(request.match_info["device_id"], data.get("key"), data.get("value"))
+
+        @routes.post("/api/kit/{device_id}/stop")
+        @light_errors
+        async def kit_stop(request: web.Request):
+            await kit.halt(request.match_info["device_id"])
+
+        @routes.patch("/api/kit/{device_id}")
+        @light_errors
+        async def kit_change(request: web.Request):
+            """{name?, options?, beside?}. beside: whether its main controls show under the cameras."""
+            data = await fields(request)
+            await kit.change(request.match_info["device_id"], data.get("name"), data.get("options"), data.get("beside"))
+
+        @routes.delete("/api/kit/{device_id}")
+        @light_errors
+        async def kit_remove(request: web.Request):
+            if kit.get(request.match_info["device_id"]).entry["device"] == "light":
+                raise KitError("Remove a light under Lights")
+            await kit.remove(request.match_info["device_id"])
+
     @routes.post("/api/layout")
     async def layout(request: web.Request):
         data = await body(request)
@@ -1093,11 +1155,14 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
     @routes.get("/api/discover")
     async def discover(request: web.Request):
         try:
-            if request.query.get("driver") == "dji_osmo":
+            driver = request.query.get("driver", "")
+            if driver.startswith(KIT) and manager.kit:
+                found = await manager.kit.find(driver.removeprefix(KIT))
+            elif driver == "dji_osmo":
                 found = await dji_discover()
             else:
                 found = await sony_discover(timeout=3)
-        except CameraError as exc:
+        except (CameraError, KitError) as exc:
             return json_error(str(exc))
         except Exception as exc:  # noqa: BLE001 - Bluetooth off, no adapter...
             return json_error(f"Search failed: {exc}")

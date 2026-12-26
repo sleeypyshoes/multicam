@@ -37,7 +37,7 @@
 (() => {
   "use strict";
   const PICK = 'button, a[href], select, [role="slider"]:not([aria-disabled="true"]), input:not([type="hidden"]), textarea, .tile';
-  const LAYERS = ["#ask", "#showMe", "#moreMenu", "#quick", "#guideSheet", "#copySheet", "#logSheet", "#lightSheet", "#toolSheet", "#picker", "#manager", "#focus", "#focusBar"];
+  const LAYERS = ["#ask", "#showMe", "#moreMenu", "#quick", "#guideSheet", "#copySheet", "#logSheet", "#lightSheet", "#kitSheet", "#toolSheet", "#picker", "#manager", "#focus", "#focusBar"];
   const DIRS = ["up", "down", "left", "right"];
   const SLACK = 6;   // px two controls may overlap and still count as one beyond the other
   const inFrame = window.parent !== window && !window.IN_STUDIO;

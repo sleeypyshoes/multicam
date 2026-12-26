@@ -44,6 +44,8 @@ def allowed(method: str, path: str) -> bool:
 class PracticeManager(CameraManager):
     """Four pretend cameras, there only while a page is."""
 
+    has_kit = False
+
     def __init__(self) -> None:
         self.running = False
         self._folder: Path | None = None

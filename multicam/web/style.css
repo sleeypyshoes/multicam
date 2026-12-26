@@ -93,7 +93,7 @@ button, input, select { font: inherit; color: inherit; }
 .fit-2 .word { display: none; }
 .fit-2 .top-actions .btn:not(.rec-all) { width: var(--bar-btn); padding: 0; }
 .fit-3 #moreBtn { display: inline-flex; }
-.fit-3 #homeBtn, .fit-3 #fullBtn, .fit-3 #layoutBtn, .fit-3 #toolsBtn, .fit-3 #lightsBtn, .fit-3 #showMeBtn, .fit-3 #camerasBtn { display: none; }
+.fit-3 #homeBtn, .fit-3 #fullBtn, .fit-3 #layoutBtn, .fit-3 #toolsBtn, .fit-3 #lightsBtn, .fit-3 #kitBtn, .fit-3 #showMeBtn, .fit-3 #camerasBtn { display: none; }
 .fit-4 .rec-all { width: 8em; }
 .fit-4 .rec-time { display: none; }
 .more-menu { position: absolute; top: var(--top); right: 8px; z-index: 14; min-width: 220px; display: flex; flex-direction: column;
@@ -1065,3 +1065,37 @@ html:not(.clean) .badge.held { display: none; }   /* the strip shows it */
 #lightBatteries .cam-row .info { flex: 1 1 120px; }
 .battery-level { font-size: 18px; font-variant-numeric: tabular-nums; }
 .light-form { max-width: 480px; }
+
+/* ---------- kit that plug-ins control (kit.js) ---------- */
+.btn.kit-stop, .light-card .btn.kit-stop:not(.on), .kit-row .btn.kit-stop { background: var(--text); color: var(--bg); font-weight: 700; }      /* found at a glance, and red stays for recording */
+.btn.kit-stop:hover, .light-card .btn.kit-stop:not(.on):hover, .kit-row .btn.kit-stop:hover { background: var(--muted); }
+.kit-stop .icon { fill: currentColor; }
+.btn.hold { touch-action: none; user-select: none; -webkit-user-select: none; }
+.btn.hold.on { background: var(--accent); color: var(--on-accent); }
+.kit-text { margin: 0; display: flex; gap: 8px; flex-wrap: wrap; align-items: baseline; }
+.kit-text b { font-weight: 500; overflow-wrap: anywhere; }
+.kit-choice { display: flex; align-items: center; justify-content: space-between; gap: 12px; color: var(--muted); font-size: 15px; }
+.kit-choice select { min-height: 44px; max-width: 60%; padding: 0 12px; font-size: 16px; color: var(--text); background: var(--raised-2); border: 1px solid var(--line);
+  border-radius: var(--radius); }
+#kitAdd p { margin: 0; }
+:root { --kitbar: 72px; }
+.kit-bar { position: absolute; left: 0; right: 0; bottom: 0; height: var(--kitbar); display: flex; gap: 10px; padding: 0 6px 6px; overflow-x: auto; scrollbar-width: none; }
+.kit-row { flex: 1 0 auto; min-width: min(100%, 460px); display: flex; align-items: center; gap: 10px; padding: 0 12px; background: var(--panel); border-radius: var(--radius); }
+.kit-name { background: none; border: 0; padding: 0; min-height: 48px; font: inherit; color: var(--text); text-align: left; cursor: pointer; flex: 0 1 auto; max-width: 11em; }
+.kit-name b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kit-row .choices { flex-wrap: nowrap; flex: none; }
+.kit-row .btn { flex: none; min-height: 48px; padding: 0 16px; white-space: nowrap; }
+.kit-row .btn:not(.on, .kit-stop) { background: var(--raised); }
+.kit-row .light-slider { flex: 1 1 200px; min-width: 150px; font-size: 14px; }
+.kit-row .light-slider input { min-height: 32px; }
+.kit-row .kit-text { flex: none; }
+#app.kit-on .grid { bottom: var(--kitbar); }
+@media (max-width: 600px) {      /* a phone upright: the buttons get their own row */
+  #app { --kitbar: 128px; }
+  .kit-row { flex: 0 0 100%; min-width: 0; flex-wrap: wrap; align-content: center; gap: 6px 12px; }
+  .kit-name { max-width: 7em; }
+  .kit-row .light-slider { flex: 1 1 100px; min-width: 100px; }
+  .kit-row .kit-stop { order: 1; }
+  .kit-row .choices { order: 2; flex: 1 0 100%; gap: 6px; overflow-x: auto; scrollbar-width: none; }
+  .kit-row .choices .btn { flex: 1 0 auto; padding: 0 12px; }
+}

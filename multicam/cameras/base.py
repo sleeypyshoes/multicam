@@ -488,7 +488,12 @@ class Camera:
             except Exception:  # noqa: BLE001
                 log.exception("listener failed")
 
+    def secret_options(self) -> set[str]:
+        """The options that no page is ever sent. One that a page leaves empty stays as it was."""
+        return {"password"}
+
     def to_dict(self) -> dict[str, Any]:
+        secret = self.secret_options()
         self.state.fps = self.frames.fps()
         self.state.has_frame = self.frames.latest is not None
         self.refresh_preview_extra(notify=False)   # keeps "Sending now" current, whatever the driver did
@@ -497,7 +502,7 @@ class Camera:
             "name": self.name,
             "driver": self.driver,
             "driver_label": self.driver_label,
-            "options": {k: v for k, v in self.options.items() if k not in ("password",)},
+            "options": {k: v for k, v in self.options.items() if k not in secret},
             "enabled": self.enabled,
             "held": self.held,
             "rotation": self.rotation,
