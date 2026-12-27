@@ -41,7 +41,7 @@ Beside the config: `scenes.json`, and the pictures in `scenes/`. They stay on th
 | `POST /api/scenes` | `{name, project, lights, kit, live, seconds}`: how everything is now. With `id`, over that scene |
 | `POST /api/scenes/{id}/go` | go to it. 409 with `live`: ask, answer with `/api/kit/live`, and try again |
 | `POST /api/scenes/stop` | stop |
-| `PATCH`, `DELETE /api/scenes/{id}` | change it (`name`, `project`, `seconds`), remove it |
+| `PATCH`, `DELETE /api/scenes/{id}` | change it (`name`, `project`, `seconds`, `plays`: the id of a move it starts, or empty), remove it |
 | `POST /api/scenes/{id}/line_up` | `{device, others}`: where it is now is right. `others`: shift the other scenes by as much |
 | `GET /api/scenes/{id}/pictures/{camera or room}.jpg`, `POST /api/scenes/{id}/room` | its pictures, and a new photo of the room |
 | `PUT /api/scenes/order` | from Studio: `{project, name, parts: [{id, name, scene, scene_name}], part}` |

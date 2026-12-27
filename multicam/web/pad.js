@@ -270,6 +270,7 @@
     padSeen();
     keepControls();
     if (action === "mark" || (action === "x" && !inFrame && rolling())) { if (typeof doMark === "function") doMark(); return; }
+    if (stick.on && stickPadButton(action)) return;
     if (aim.on && aimAct(action)) { if (!aim.on) settle(layer()); return; }
     if (action === "rt") { toRecordAll(); return; }
     // Nothing open over the page: B closes the newest message first, and the highlight stays put
@@ -353,7 +354,7 @@
   // From the page that holds multicam in a frame
   window.addEventListener("message", (e) => {
     if (e.source !== window.parent || !e.data || e.data.type !== "multicam-pad") return;
-    if (e.data.action === "stick") { if (stick.on && !aim.on) stickPad(Number(e.data.x) || 0, Number(e.data.y) || 0); else aimStick(e.data.x, e.data.y); return; }
+    if (e.data.action === "stick") { if (stick.on && !aim.on) stickPad(Number(e.data.x) || 0, Number(e.data.y) || 0, Number(e.data.slide) || 0); else aimStick(e.data.x, e.data.y); return; }
     if (e.data.action === "enter") { const scope = layer(), list = items(scope); mark(cur && list.includes(cur) ? cur : first(scope, list)); return; }
     if (e.data.action === "leave") { closeAim(); mark(null); return; }
     act(String(e.data.action || ""), Number(e.data.amount) || 0);
@@ -378,13 +379,17 @@
         if (b.pressed && !was[key] && BUTTONS[i]) act(BUTTONS[i]);
         was[key] = b.pressed;
       });
-      const [x = 0, y = 0] = pad.axes;
+      const [x = 0, y = 0, rx = 0, ry = 0] = pad.axes;
       const dir = Math.abs(x) > 0.6 ? (x > 0 ? "right" : "left") : Math.abs(y) > 0.6 ? (y > 0 ? "down" : "up") : null;
+      if (stick.on && !aim.on) {      // both sticks are for moving the camera, the D-pad still goes from button to button
+        const [sx, sy] = aimStickOf(rx, ry), [slide] = aimStickOf(x, 0), any = sx || sy || slide;
+        if (any || steers === pad.index) { stickPad(sx, sy, slide); steers = any ? pad.index : null; }
+        held = null;
+        continue;
+      }
       if (dir !== held) { held = dir; heldAt = ts; if (dir) act(dir); }
       else if (dir && ts - heldAt > 350) { heldAt = ts - 200; act(dir); }
-      const [, , rx = 0, ry = 0] = pad.axes;
       if (aim.on) { const [sx, sy] = aimStickOf(rx, ry); if (sx || sy || steers === pad.index) { aimStick(sx, sy); steers = sx || sy ? pad.index : null; } }
-      else if (stick.on) { const [sx, sy] = aimStickOf(rx, ry); if (sx || sy || steers === pad.index) { stickPad(sx, sy); steers = sx || sy ? pad.index : null; } }
       else if (Math.abs(ry) > 0.2) act("scroll", ry * 18);
     }
     requestAnimationFrame(poll);

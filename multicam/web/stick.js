@@ -1,20 +1,25 @@
-// A joystick over a camera's picture, for what that camera stands on: a gimbal, a slider or both ("Camera on it", kit.js).
-// How far it is pushed is how fast it goes, up to the speed that is set. It says so again and again while it is held, and Multicam
-// stops the device by itself when that ends (kit/moves.py). A controller's right stick does the same while it is open.
+// The dashboard over a camera's picture, for what that camera stands on: a gimbal, a slider or both ("Camera on it", kit.js).
+// One stick slides it, the other pans and tilts it. How far one is pushed is how fast it goes, up to the speed that is set. It says so
+// again and again while it is held, and Multicam stops the device by itself when that ends (kit/moves.py). Between them is a move:
+// its keyframes on a timeline (timeline.js). The keyboard and a controller do the same while it is open.
 "use strict";
 
 const STICK_AGAIN = 120;      // ms between two messages while it is pushed
 const STICK_DEAD = 0.08, STICK_CURVE = 1.6;      // gently pushed goes slowly, for the last bit
 const STICK_SPEEDS = [2, 5, 10, 20, 30, 50, 75, 100];
 const STICK_HOLD = 600;       // ms on a place's button to keep another place there
-const stick = { on: "", x: 0, y: 0, timer: null, lever: null, from: "" };
+const SWIPE_FULL = 40, SWIPE_END = 160;      // two fingers on a touchpad: how much is all the way, and ms without more that is letting go
+const STICK_PORTRAIT = matchMedia("(max-aspect-ratio: 1/1)");      // it is under the picture then, not over it
+// pushed: who pushes what, each {x, y: pan and tilt, s: slide}, -1 to 1. moving: the devices that were told so. took: it opened the large view
+const stick = { on: "", pushed: new Map(), moving: new Set(), timer: null, took: false };
 
 const stickMovers = (camId) => (IN_FRAME && PRACTICE ? [] : kit.devices.filter((d) => d.camera === camId && kitMoves(d)));
-/** Which axis is left and right, which is up and down, and what else there is (a slider under a gimbal): each [device, axis]. */
+/** What pans and tilts, and what slides: each [device, axis]. With a gimbal on a slider's own pan head it is the gimbal that pans. */
 function stickAxes(movers) {
-  const all = movers.flatMap((d) => d.axes.map((a) => [d, a])), named = (key) => all.find(([, a]) => a.key === key);
-  const x = named("pan") || all.find(([, a]) => a.key !== "tilt"), y = named("tilt") || all.find((e) => e !== x && e[0] === x?.[0]);
-  return { x, y, rest: all.filter((e) => e !== x && e !== y && e[1].key !== "roll").slice(0, 1) };
+  const all = movers.flatMap((d) => d.axes.map((a) => [d, a])), y = all.find(([, a]) => a.key === "tilt");
+  const pans = all.filter(([, a]) => a.key === "pan"), x = pans.find(([d]) => d === y?.[0]) || pans[0];
+  const others = all.filter(([, a]) => !["pan", "tilt", "roll"].includes(a.key));
+  return { x: x || (y ? undefined : others[1]), y, s: others[0] };
 }
 function stickCurve(x, y) {
   const far = Math.min(1, Math.hypot(x, y));
@@ -23,9 +28,6 @@ function stickCurve(x, y) {
   return [(x / size) * fast, (y / size) * fast];
 }
 
-/** The move of just these devices that was made last: the one that the buttons beside the joystick add to and play. */
-const stickMove = (movers) => kit.moves.findLast((m) => m.devices.length === movers.length && movers.every((d) => m.devices.includes(d.id)));
-
 // ----- open and closed
 function openStick(camId) {
   if (stick.on === camId) return closeStick();
@@ -33,8 +35,8 @@ function openStick(camId) {
   closeStick();
   closeQuick(); closeFocusBar();
   stick.on = camId;
-  // In live switching the picture may leave this camera before it turns: its own view stays
-  if (liveOn() && state.focusId !== camId) openFocus(camId);
+  stick.took = state.focusId !== camId;
+  if (stick.took) openFocus(camId);
   lendStick(true);
   placeStick();
   renderAll();
@@ -42,32 +44,32 @@ function openStick(camId) {
 function closeStick() {
   if (!stick.on) return;
   stickRest();
-  stick.on = "";
-  $("#stickPad").remove();
+  const took = stick.took && state.focusId === stick.on;
+  Object.assign(stick, { on: "", took: false });
   document.body.append(stickBox);
+  $("#focus").classList.remove("moving");
   lendStick(false);
+  if (took) closeFocus();
   renderAll();
 }
-let stickBox = null, stickShape = "", stickProblem = "";
-/** Puts it over the picture of its camera, wherever that is now, with what the camera stands on now. */
+let stickBox = null, stickShape = "";
+/** Puts it over the large view of its camera, or under it on a screen held upright, with what the camera stands on now. */
 function placeStick() {
   if (!stick.on) return;
   const movers = stickMovers(stick.on);
-  const host = state.focusId === stick.on ? $(".focus-view") : document.querySelector(`.tile[data-id="${stick.on}"] .pic`);
-  if (!host || !movers.length) return closeStick();
+  if (state.focusId !== stick.on || !movers.length) return closeStick();
+  const host = STICK_PORTRAIT.matches ? $(".focus-box") : $(".focus-view");
+  $("#focus").classList.add("moving");
   if (stickBox.parentElement !== host) { stickRest(); host.append(stickBox); }
   const shape = JSON.stringify(movers.map((d) => [d.id, d.name, d.device, d.axes]));
   if (shape !== stickShape) { stickRest(); stickShape = shape; stickBox.replaceChildren(...stickParts(movers)); }
   showStick(movers);
 }
 function showStick(movers) {
-  const { x, y, rest } = stickAxes(movers);
-  setText(stickBox.querySelector(".stick-at"), [x, y, ...rest].filter(Boolean).map(([d, a]) => `${a.label} ${axisSays(a, d.at[a.key])}`).join("  "));
+  const { x, y, s } = stickAxes(movers);
+  setText(stickBox.querySelector(".stick-at"), [s, x, y].filter(Boolean).map(([d, a]) => `${a.label} ${axisSays(a, d.at[a.key])}`).join("  "));
   setText(stickBox.querySelector(".stick-speed output"), `${movers[0].speed}%`);
-  const m = stickMove(movers);
-  fill(stickBox.querySelector(".stick-moves"), [movers.map((d) => d.id), m && [m.id, m.name, m.playing, m.frames.length]], () => stickMoveRow(movers).filter(Boolean));
-  if (m?.problem && m.problem !== stickProblem) toast(`${m.name}: ${m.problem}`, "error");
-  stickProblem = m?.problem || "";
+  showTimeline(movers);
   stickBox.querySelectorAll(".stick-spot").forEach((b, i) => {
     const kept = movers.some((d) => d.spots[i]);
     b.classList.toggle("kept", kept);
@@ -76,113 +78,144 @@ function showStick(movers) {
   });
 }
 
-/** Another keyframe where it is now, in a new move if there is none yet. */
-async function stickFrame(movers) {
-  const cam = state.cameras.find((c) => c.id === stick.on);
-  const id = stickMove(movers)?.id || (await moveApi("POST", "", { name: `Move for ${cam.name}`.slice(0, 40), devices: movers.map((d) => d.id) }))?.id;
-  if (id && await moveApi("POST", `/${id}/frame`, {}) && kit.moves.find((m) => m.id === id)?.frames.length <= 1) toast("Kept as the first keyframe. Move it somewhere else and add another");
-}
-async function stickClear(m) {
-  if (await ask(`Remove ${m.name} and its ${m.frames.length === 1 ? "keyframe" : `${m.frames.length} keyframes`}?`, "Remove")) moveApi("DELETE", `/${m.id}`);
-}
-function stickMoveRow(movers) {
-  const m = stickMove(movers), plays = m && m.playing !== null, count = m ? m.frames.length : 0;
-  return [el("button", { class: "btn stick-frame", disabled: plays ? "" : null, title: "Add a keyframe where it is now", onclick: () => stickFrame(movers) }, icon("plus"), "Keyframe"),
-    count ? plays ? el("button", { class: "btn kit-stop stick-play", onclick: () => moveApi("POST", `/${m.id}/stop`, {}) }, `Stop ${m.playing + 1}/${count}`)
-      : el("button", { class: "btn stick-play", disabled: count < 2 ? "" : null, title: count < 2 ? "It needs two keyframes or more" : `Play ${m.name}. Its times are under Kit`,
-        onclick: () => moveApi("POST", `/${m.id}/play`, {}) }, `Play ${count}`) : null,
-    count && !plays ? el("button", { class: "btn", title: "Remove its keyframes and start again", "aria-label": `Remove ${m.name}`, onclick: () => stickClear(m) }, "Clear") : null];
-}
-
 // ----- moving
-function stickSays() {
-  const movers = stickMovers(stick.on), { x, y, rest } = stickAxes(movers), [sx, sy] = stickCurve(stick.x, stick.y), ways = new Map();
-  const push = (e, way) => { if (e) { if (!ways.has(e[0].id)) ways.set(e[0].id, {}); ways.get(e[0].id)[e[1].key] = Math.round(way * 1000) / 1000; } };
-  if (stick.lever === null) { push(x, sx); push(y, -sy); }      // up on the screen is up
-  else push(rest[stick.lever], Math.sign(stick.x) * stickCurve(Math.abs(stick.x), 0)[0]);
-  for (const [id, w] of ways) oneByOne(`${id} stick`, async () => { if (!(await kitApi("POST", `/${id}/drive`, { ways: w })) && stick.timer) stickRest(); });
+function stickNow() {
+  const sum = (key) => Math.max(-1, Math.min(1, [...stick.pushed.values()].reduce((n, p) => n + (p[key] || 0), 0)));
+  return { x: sum("x"), y: sum("y"), s: sum("s") };
 }
-function stickPush(x, y, from, lever = null) {
-  if (stick.from && stick.from !== from) return;      // one hand at a time
-  Object.assign(stick, { x, y, from, lever });
+function stickSays() {
+  const now = stickNow(), { x, y, s } = stickAxes(stickMovers(stick.on)), [sx, sy] = stickCurve(now.x, now.y), ways = new Map();
+  const push = (e, way) => { if (e) { if (!ways.has(e[0].id)) ways.set(e[0].id, {}); ways.get(e[0].id)[e[1].key] = Math.round(way * 1000) / 1000; } };
+  push(x, sx);
+  push(y, -sy);      // up on the screen is up
+  push(s, stickCurve(now.s, 0)[0]);
+  for (const [id, w] of ways) {
+    const pushed = Object.values(w).some(Boolean);
+    if (!pushed && !stick.moving.delete(id)) continue;      // it stands still already
+    if (pushed) stick.moving.add(id);
+    oneByOne(`${id} stick`, async () => { if (!(await kitApi("POST", `/${id}/drive`, { ways: w })) && stick.timer) stickRest(); });
+  }
+}
+/** part: {x?, y?, s?}, or null when that hand, the keyboard or the controller lets go. */
+function stickPush(from, part) {
+  if (part && Object.values(part).some(Boolean)) stick.pushed.set(from, part); else if (!stick.pushed.delete(from)) return;
   drawStick();
+  if (!stick.pushed.size) return stickRest();
   if (stick.timer) return;
   stick.timer = setInterval(() => { if (document.hidden || !stick.on) stickRest(); else stickSays(); }, STICK_AGAIN);
   stickSays();
 }
 function stickRest() {
+  stick.pushed.clear();
+  stickKeys.clear();
   if (!stick.timer) return;
   clearInterval(stick.timer);
-  Object.assign(stick, { x: 0, y: 0, timer: null });
+  stick.timer = null;
   stickSays();      // all 0: it stops
-  Object.assign(stick, { from: "", lever: null });
   drawStick();
 }
-/** The controller's stick, -1 to 1, without its dead zone. */
-function stickPad(x, y) {
-  if (x || y) stickPush(x, y, "pad"); else if (stick.from === "pad") stickRest();
-}
+/** The controller's sticks, -1 to 1, without their dead zones. The left one slides. */
+const stickPad = (x, y, s = 0) => stickPush("pad", { x, y, s });
 function drawStick() {
-  const at = (knob, x, y) => { knob.style.transform = `translate(calc(-50% + ${x} * var(--reach)), calc(-50% + ${y} * var(--reach)))`; };
-  const far = Math.max(1, Math.hypot(stick.x, stick.y)), main = stick.lever === null;
-  const knob = stickBox.querySelector(".stick-base .stick-knob");
-  if (knob) at(knob, main ? stick.x / far : 0, main ? stick.y / far : 0);
-  stickBox.querySelectorAll(".stick-lever .stick-knob").forEach((k, i) => at(k, stick.lever === i ? stick.x : 0, 0));
-  stickBox.querySelectorAll(".stick-base, .stick-lever").forEach((e, i) => e.classList.toggle("on", !!stick.timer && (main ? i === 0 : i === stick.lever + 1)));
+  const { x, y, s } = stickNow(), far = Math.max(1, Math.hypot(x, y));
+  for (const [name, kx, ky] of [[".stick-base", x / far, y / far], [".stick-lever", s, 0]]) {
+    const handle = stickBox.querySelector(name);
+    if (!handle) continue;
+    handle.firstElementChild.style.transform = `translate(calc(-50% + ${kx} * var(--reach)), calc(-50% + ${ky} * var(--reach)))`;
+    handle.classList.toggle("on", !!(kx || ky));
+  }
 }
-function stickHandle(className, label, lever, both) {
-  const KEYS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }, down = new Set();
+function stickHandle(className, label, says, slides, both) {
+  const name = slides ? "slide" : "turn", part = (x, y) => (slides ? { s: x } : { x, y });
+  let swipe = null;
   const push = (e) => {
-    const r = handle.getBoundingClientRect(), part = (v, from, size) => ((v - from) / size - .5) / (lever === null ? .32 : .38);
-    const x = part(e.clientX, r.left, r.width), y = both ? part(e.clientY, r.top, r.height) : 0, far = Math.max(1, Math.hypot(x, y));
-    stickPush(x / far, y / far, "hand", lever);
+    const r = handle.getBoundingClientRect(), way = (v, from, size) => ((v - from) / size - .5) / (slides ? .38 : .32);
+    const x = way(e.clientX, r.left, r.width), y = both ? way(e.clientY, r.top, r.height) : 0, far = Math.max(1, Math.hypot(x, y));
+    stickPush(name, part(x / far, y / far));
   };
-  const end = () => { if (stick.from === "hand") stickRest(); };
-  const keys = () => {
-    const [x, y] = [...down].reduce(([a, b], k) => [a + KEYS[k][0], b + (both ? KEYS[k][1] : 0)], [0, 0]);
-    if (x || y) stickPush(x, y, "keys", lever); else if (stick.from === "keys") stickRest();
-  };
-  const handle = el("div", { class: className, tabindex: 0, role: "application", "aria-label": `${label}. Arrow keys move it`,
+  const end = () => stickPush(name, null);
+  const handle = el("div", { class: className, role: "application", "aria-label": label,
     onpointerdown: (e) => { if (e.button) return; handle.setPointerCapture(e.pointerId); push(e); },
     onpointermove: (e) => { if (handle.hasPointerCapture(e.pointerId)) push(e); },
-    onpointerup: end, onpointercancel: end, onlostpointercapture: end,
-    onkeydown: (e) => { if (!KEYS[e.key]) return; e.preventDefault(); e.stopPropagation(); if (!e.repeat) { down.add(e.key); keys(); } },
-    onkeyup: (e) => { if (down.delete(e.key)) keys(); }, onblur: () => { down.clear(); if (stick.from === "keys") stickRest(); } }, el("span", { class: "stick-knob" }));
-  return handle;
+    onpointerup: end, onpointercancel: end, onlostpointercapture: end }, el("span", { class: "stick-knob" }));
+  handle.addEventListener("wheel", (e) => {      // two fingers on a touchpad push it along with them
+    e.preventDefault();
+    if (e.ctrlKey) return;
+    const to = (d) => Math.max(-1, Math.min(1, -d / SWIPE_FULL));
+    stickPush(`${name} swipe`, part(to(slides && !e.deltaX ? e.deltaY : e.deltaX), both ? to(e.deltaY) : 0));
+    clearTimeout(swipe);
+    swipe = setTimeout(() => stickPush(`${name} swipe`, null), SWIPE_END);
+  }, { passive: false });
+  return el("div", { class: "stick-main" }, handle, el("span", { class: "stick-label" }, el("b", {}, label), el("span", { class: "stick-keys" }, says)));
 }
 
+// ----- the keyboard, for as long as it is open
+const STICK_KEYS = { ArrowLeft: { x: -1 }, ArrowRight: { x: 1 }, ArrowUp: { y: -1 }, ArrowDown: { y: 1 }, a: { s: -1 }, d: { s: 1 } };
+const stickKeys = new Set();
+const stickKey = (e) => (e.key.length === 1 ? e.key.toLowerCase() : e.key);
+function pushKeys() {
+  const sum = (key) => [...stickKeys].reduce((n, k) => n + (STICK_KEYS[k][key] || 0), 0);
+  stickPush("keys", { x: sum("x"), y: sum("y"), s: sum("s") });
+}
+function stickKeyDown(e) {
+  if (!stick.on || e.ctrlKey || e.metaKey || e.altKey || layerOpenOver()) return;
+  if (/^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName) && e.key !== "Escape") return;
+  const key = stickKey(e), movers = stickMovers(stick.on);
+  const does = STICK_KEYS[key] ? () => { stickKeys.add(key); pushKeys(); }
+    : { Escape: closeStick, " ": () => playStick(movers), k: () => stickFrame(movers), "+": () => stickFaster(1), "=": () => stickFaster(1), "-": () => stickFaster(-1),
+      1: () => stickSpot(0), 2: () => stickSpot(1), 3: () => stickSpot(2), 4: () => stickSpot(3) }[key];
+  if (!does) return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  if (!e.repeat) does();
+}
+function stickKeyUp(e) {
+  if (e.key === " " && stick.on && !/^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) e.preventDefault();      // or it presses the button that has the focus too
+  if (stickKeys.delete(stickKey(e))) pushKeys();
+}
+/** The controller's own buttons while it is open: X keeps a keyframe, Y plays or stops. True if it was one of them. */
+function stickPadButton(action) {
+  if (!stick.on || layerOpenOver()) return false;
+  if (action === "x") stickFrame(stickMovers(stick.on)); else if (action === "y") playStick(stickMovers(stick.on)); else return false;
+  return true;
+}
+const layerOpenOver = () => !!document.querySelector(".sheet-backdrop:not(.hidden), #ask:not(.hidden)");
+
 // ----- its parts
+const stickAll = (send) => Promise.all(stickMovers(stick.on).map((d) => send(d.id, d)));
+function stickFaster(by) {
+  const speed = stickMovers(stick.on)[0].speed, next = by > 0 ? STICK_SPEEDS.find((s) => s > speed) : STICK_SPEEDS.findLast((s) => s < speed);
+  if (next) stickAll((id) => kitApi("PATCH", `/${id}`, { speed: next }));
+}
+async function keepSpot(i) {
+  if ((await stickAll((id) => kitApi("POST", `/${id}/spot`, { spot: i, keep: true }))).every(Boolean)) toast(`Kept. Tap ${i + 1} to come back here, or hold it to change it`);
+}
+function stickSpot(i) {
+  const there = stickMovers(stick.on).filter((d) => d.spots[i]);
+  if (there.length) there.forEach((d) => kitApi("POST", `/${d.id}/spot`, { spot: i })); else keepSpot(i);
+}
+function spotButton(i) {
+  let timer = null, held = false;
+  const end = () => clearTimeout(timer);
+  return el("button", { class: "btn stick-spot", oncontextmenu: (e) => e.preventDefault(),
+    onpointerdown: () => { held = false; timer = setTimeout(() => { held = true; keepSpot(i); }, STICK_HOLD); },
+    onpointerup: end, onpointerleave: end, onpointercancel: end,
+    onclick: () => { if (held) held = false; else stickSpot(i); } }, `${i + 1}`);
+}
 function stickParts(movers) {
-  const { x, y, rest } = stickAxes(movers), ids = movers.map((d) => d.id), all = (send) => Promise.all(ids.map(send));
-  const now = () => stickMovers(stick.on);
-  const faster = (by) => {
-    const speed = now()[0].speed, next = by > 0 ? STICK_SPEEDS.find((s) => s > speed) : STICK_SPEEDS.findLast((s) => s < speed);
-    if (next) all((id) => kitApi("PATCH", `/${id}`, { speed: next }));
-  };
-  const spot = (i) => {
-    let timer = null, held = false;
-    const keep = async () => { if ((await all((id) => kitApi("POST", `/${id}/spot`, { spot: i, keep: true }))).every(Boolean)) toast(`Kept. Tap ${i + 1} to come back here, or hold it to change it`); };
-    return el("button", { class: "btn stick-spot", oncontextmenu: (e) => e.preventDefault(),
-      onpointerdown: () => { held = false; timer = setTimeout(() => { held = true; keep(); }, STICK_HOLD); },
-      onpointerup: () => clearTimeout(timer), onpointerleave: () => clearTimeout(timer), onpointercancel: () => clearTimeout(timer),
-      onclick: () => {
-        if (held) { held = false; return; }
-        const there = now().filter((d) => d.spots[i]);
-        if (there.length) there.forEach((d) => kitApi("POST", `/${d.id}/spot`, { spot: i })); else keep();
-      } }, `${i + 1}`);
-  };
-  const level = movers.filter((d) => d.device === "gimbal" && d.axes.every((a) => a.min <= 0 && a.max >= 0));
-  return [el("div", { class: "stick-side" },
-    el("div", { class: "stick-at" }),
-    el("div", { class: "stick-row" }, el("button", { class: "btn stick-close", "aria-label": "Close the joystick", title: "Close", onclick: closeStick }, icon("close")),
-      el("button", { class: "btn kit-stop", "aria-label": "Stop", title: "Stop", onclick: () => { stickRest(); all((id) => kitApi("POST", `/${id}/stop`, {})); } }, icon("stop")),
-      el("div", { class: "stick-speed", role: "group", "aria-label": "Speed" }, el("button", { class: "btn", "aria-label": "Slower", onclick: () => faster(-1) }, "−"), el("output", { title: "The speed when it is pushed all the way" }),
-        el("button", { class: "btn", "aria-label": "Faster", onclick: () => faster(1) }, "+"))),
-    el("div", { class: "stick-row" }, [0, 1, 2, 3].map(spot), level.length ? el("button", { class: "btn stick-centre", title: "Straight ahead and level",
-      onclick: () => level.forEach((d) => kitApi("POST", `/${d.id}/go`, { to: Object.fromEntries(d.axes.map((a) => [a.key, 0])) })) }, "Centre") : null),
-    el("div", { class: "stick-row stick-moves" })),
-  el("div", { class: "stick-main" }, stickHandle(`stick-base${y ? "" : " flat"}`, movers.map((d) => d.name).join(" and "), null, !!y),
-    rest.map(([d, a], i) => stickHandle("stick-lever", `${d.name}: ${a.label}`, i, false)))];
+  const { x, y, s } = stickAxes(movers), level = movers.filter((d) => d.device === "gimbal" && d.axes.every((a) => a.min <= 0 && a.max >= 0));
+  return [s ? stickHandle("stick-lever", s[1].label, "A  D", true, false) : null,
+    el("div", { class: "stick-dash" },
+      el("div", { class: "stick-row stick-top" },
+        el("div", { class: "stick-speed", role: "group", "aria-label": "Speed" }, el("button", { class: "btn", "aria-label": "Slower", onclick: () => stickFaster(-1) }, "−"),
+          el("output", { title: "The speed when it is pushed all the way" }), el("button", { class: "btn", "aria-label": "Faster", onclick: () => stickFaster(1) }, "+")),
+        [0, 1, 2, 3].map(spotButton), level.length ? el("button", { class: "btn stick-centre", title: "Straight ahead and level",
+          onclick: () => level.forEach((d) => kitApi("POST", `/${d.id}/go`, { to: Object.fromEntries(d.axes.map((a) => [a.key, 0])) })) }, "Centre") : null,
+        el("div", { class: "stick-at" }),
+        el("div", { class: "stick-ends" }, el("button", { class: "btn kit-stop", onclick: () => { stickRest(); stickAll((id) => kitApi("POST", `/${id}/stop`, {})); } }, icon("stop"), "Stop"),
+        el("button", { class: "btn stick-close", "aria-label": "Close the joystick", title: "Close", onclick: closeStick }, icon("close")))),
+      ...timelineParts()),
+    x || y ? stickHandle(`stick-base${y ? "" : " flat"}`, [x, y].filter(Boolean).map(([, a]) => a.label).join(" and ").replace(/ and \w/, (t) => t.toLowerCase()), y ? "← → ↑ ↓" : "← →", false, !!y) : null].filter(Boolean);
 }
 /** The button that opens it: on a tile's picture, and in the strip of a card in the live switcher. */
 const stickButton = (camId, className) => el("button", { class: className, "data-key": "stick", title: "Move this camera with a joystick", "aria-label": "Joystick",
@@ -192,6 +225,9 @@ const fillStickOpen = () => $("#focusStick").classList.toggle("hidden", !stickMo
 function initStick() {
   stickBox = $("#stickPad");
   $("#focusStick").onclick = () => openStick(state.focusId);
-  for (const kind of ["click", "pointerdown", "pointerup", "dblclick", "touchstart"]) stickBox.addEventListener(kind, (e) => e.stopPropagation());      // the picture under it focuses where it is tapped
+  for (const kind of ["click", "pointerdown", "pointerup", "dblclick", "touchstart", "touchend"]) stickBox.addEventListener(kind, (e) => e.stopPropagation());      // the picture under it focuses where it is tapped
   for (const kind of ["blur", "pagehide"]) addEventListener(kind, stickRest);
+  addEventListener("keydown", stickKeyDown, true);
+  addEventListener("keyup", stickKeyUp, true);
+  STICK_PORTRAIT.addEventListener("change", placeStick);
 }

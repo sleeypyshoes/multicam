@@ -1103,35 +1103,72 @@ html:not(.clean) .badge.held { display: none; }   /* the strip shows it */
 .move-with label { display: flex; flex-direction: row; align-items: center; gap: 12px; min-height: 48px; }
 .move-with input { width: 24px; height: 24px; min-height: 0; accent-color: var(--accent); }
 .kit-card p.hint { margin: 6px 0 0; }
-/* The joystick over a camera's picture (stick.js) */
-.stick-pad { position: absolute; inset: 0; z-index: 2; display: flex; align-items: end; justify-content: space-between; gap: 8px; padding: 10px; pointer-events: none;
-  --size: clamp(92px, 24cqw, 190px); --reach: calc(var(--size) * .32); }
+/* The dashboard over a camera's picture (stick.js): a stick on each side, and its move on a timeline between them (timeline.js) */
+.stick-pad { position: absolute; inset: auto 0 0; z-index: 2; display: flex; align-items: end; gap: 10px; padding: 10px; pointer-events: none;
+  --size: clamp(104px, 14cqw, 168px); --reach: calc(var(--size) * .32); --glass: color-mix(in srgb, var(--gg-picture) 72%, transparent); }
 body > .stick-pad, .stick-pad:empty { display: none; }
-.stick-pad :is(button, .stick-base, .stick-lever) { pointer-events: auto; }
-.stick-pad .btn { min-height: 44px; min-width: 44px; padding: 0 8px; justify-content: center; color: var(--gg-text); background: color-mix(in srgb, var(--gg-picture) 72%, transparent); }
-.stick-pad .btn.kit-stop { background: var(--text); color: var(--bg); }
-.stick-side { display: flex; flex-direction: column; align-items: start; gap: 6px; min-width: 0; }
-.stick-row { display: flex; gap: 6px; }
-.stick-at { padding: 3px 8px; border-radius: 6px; font-size: 14px; font-weight: 600; white-space: pre-wrap; font-variant-numeric: tabular-nums; color: var(--gg-text);
-  background: color-mix(in srgb, var(--gg-picture) 72%, transparent); }
-.stick-speed { display: flex; align-items: center; border-radius: var(--radius); background: color-mix(in srgb, var(--gg-picture) 72%, transparent); }
-.stick-pad .stick-speed .btn { background: none; font-size: 22px; }
-.stick-speed output { min-width: 3.2em; text-align: center; font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--gg-text); }
-.stick-pad .btn { white-space: nowrap; }
+.stick-pad > * { pointer-events: auto; }
+.stick-dash { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; padding: 8px; border-radius: var(--radius); background: var(--glass); }
+.stick-pad .btn { min-height: 44px; min-width: 44px; padding: 0 10px; justify-content: center; white-space: nowrap; font-size: 15px; color: var(--gg-text); background: color-mix(in srgb, var(--gg-text) 14%, transparent); }
+.stick-pad .btn.on { background: var(--accent); color: var(--on-accent); }
+.stick-pad .btn.kit-stop { background: var(--gg-text); color: var(--gg-picture); }
 .stick-pad .btn:disabled { opacity: .45; }
-@container (max-width: 420px) { .stick-at { display: none; } .stick-pad { padding: 6px; } .stick-pad .btn { min-height: 40px; min-width: 40px; padding: 0 6px; font-size: 14px; } .stick-frame .icon { display: none; } }
+.stick-row { display: flex; align-items: center; gap: 6px; min-height: 44px; overflow-x: auto; scrollbar-width: none; }
+.stick-row > * { flex: none; }
+.stick-at { flex: 1 1 0; min-width: 0; padding: 0 8px; font-size: 14px; font-weight: 600; text-align: right; white-space: pre; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; color: var(--gg-text); }
+.stick-ends { position: sticky; right: 0; display: flex; gap: 6px; }      /* always there, whatever the row has no room for */
+.stick-ends .stick-close { background: var(--gg-picture); }
+.stick-speed { display: flex; align-items: center; border-radius: var(--radius); background: color-mix(in srgb, var(--gg-text) 14%, transparent); }
+.stick-pad .stick-speed .btn { background: none; font-size: 22px; }
+.stick-speed output { min-width: 3em; text-align: center; font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--gg-text); }
+.stick-speed span { padding-left: 10px; font-size: 14px; color: var(--gg-text); }
 .stick-spot:not(.kept) { opacity: .62; }
 .stick-spot.kept { box-shadow: inset 0 0 0 2px var(--accent); }
-.stick-main { flex: none; display: flex; flex-direction: column; align-items: end; gap: 8px; }
+.stick-main { flex: none; display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.stick-label { display: flex; gap: 8px; padding: 2px 8px; border-radius: 6px; font-size: 13px; white-space: pre; color: var(--gg-text); background: var(--glass); }
+@media (hover: none) { .stick-keys { display: none; } }
 .stick-base, .stick-lever { position: relative; width: var(--size); touch-action: none; cursor: grab; user-select: none; -webkit-user-select: none;
   background: color-mix(in srgb, var(--gg-picture) 55%, transparent); box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--gg-text) 45%, transparent); }
 .stick-base { height: var(--size); border-radius: 50%; }
-.stick-base.flat, .stick-lever { height: 44px; border-radius: 22px; }
+.stick-base.flat, .stick-lever { height: 56px; border-radius: 28px; }
 .stick-base.on, .stick-lever.on { cursor: grabbing; box-shadow: inset 0 0 0 2px var(--accent); }
 .stick-knob { position: absolute; left: 50%; top: 50%; width: 40%; aspect-ratio: 1; border-radius: 50%; transform: translate(-50%, -50%); pointer-events: none;
   background: color-mix(in srgb, var(--gg-text) 88%, transparent); }
-.stick-base.flat .stick-knob, .stick-lever .stick-knob { width: 36px; }
+.stick-base.flat .stick-knob, .stick-lever .stick-knob { width: 44px; }
 .stick-base.on .stick-knob, .stick-lever.on .stick-knob { background: var(--accent); }
+.line { position: relative; height: 56px; margin: 0 16px; touch-action: none; user-select: none; -webkit-user-select: none; cursor: pointer; color: var(--gg-text); }
+.line-marks { position: absolute; inset: 0; }
+.line-marks::before { content: ""; position: absolute; left: 0; right: 0; top: 21px; height: 2px; background: color-mix(in srgb, var(--gg-text) 35%, transparent); }
+.line-tick { position: absolute; bottom: 0; transform: translateX(-50%); font-size: 12px; opacity: .75; pointer-events: none; font-variant-numeric: tabular-nums; }
+.line-tick::before { content: ""; position: absolute; left: 50%; bottom: 18px; width: 1px; height: 8px; background: currentColor; }
+.line-way { position: absolute; top: 20px; height: 4px; border-radius: 2px; background: var(--accent); pointer-events: none; }
+.line-pause { position: absolute; top: 14px; height: 16px; border-radius: 4px; background: color-mix(in srgb, var(--accent) 55%, transparent); pointer-events: none; }
+.line-mark { position: absolute; top: 4px; height: 36px; width: 0; border-left: 2px dashed var(--gg-text); pointer-events: none; }
+.line-empty { position: absolute; left: 0; right: 0; top: 0; text-align: center; font-size: 14px; pointer-events: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.line-dot { position: absolute; top: 0; width: 44px; height: 44px; margin: 0; padding: 0; border: 0; background: none; transform: translateX(-50%); color: var(--gg-picture); cursor: grab; }
+.line-dot i { position: absolute; left: 11px; top: 11px; width: 22px; height: 22px; border-radius: 5px; transform: rotate(45deg); background: var(--gg-text); }
+.line-dot b { position: relative; font-size: 13px; }
+.line-dot.on i { background: var(--accent); box-shadow: 0 0 0 2px var(--gg-text); }
+.line-head { position: absolute; top: 0; height: 42px; width: 3px; margin-left: -1px; border-radius: 2px; background: var(--gg-text); pointer-events: none; }
+.line-says { padding: 0 8px; font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--gg-text); }
+/* While it is open the large view is all picture. Held upright, it is under the picture */
+.focus.moving .focus-box { grid-template-rows: auto minmax(0, 1fr); grid-template-areas: "title actions done" "side side side"; }
+.focus.moving :is(.focus-box > .tabs, .focus-box > .panel-body, .focus-box > .picker, .cam-switches) { display: none; }
+.focus.moving .focus-side { padding-bottom: 14px; align-items: center; }
+.focus.moving .focus-view { width: auto; max-width: 100%; height: 100%; max-height: none; }
+@media (max-aspect-ratio: 1/1) {
+  .focus.moving .focus-box { grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto auto auto minmax(0, 1fr); align-content: start;
+    grid-template-areas: "title done" "view view" "actions actions" "dash dash"; }
+  .focus.moving :is(.focus-box > .panel-title, #focusName) { grid-area: title; margin: 0; }
+  .focus.moving #focusMeta { display: none; }
+  .focus.moving .focus-view { width: 100%; height: auto; max-height: 40vh; }
+  .focus-box > .stick-pad { grid-area: dash; align-self: start; position: static; flex-wrap: wrap; justify-content: space-between; padding: 0 0 12px; overflow-y: auto; max-height: 100%; row-gap: 8px;
+    --size: min(150px, 17vh); }
+  .focus-box > .stick-pad .stick-dash { order: 1; flex: 1 0 100%; }
+  .focus-box > .stick-pad .stick-row { flex-wrap: wrap; }
+  .focus-box > .stick-pad .stick-at { order: 1; flex-basis: 100%; text-align: left; }
+  .focus-box > .stick-pad .stick-ends { margin-left: auto; }
+}
 :is(.pic, .focus-view):has(.stick-pad) > :is(.fps-badge, .turn-off, .focus-reset) { visibility: hidden; }
 .chip.stick { padding: 0 8px; }
 .stick-open { position: absolute; right: 60px; bottom: 8px; z-index: 1; width: 44px; min-height: 44px; padding: 0; border-radius: 12px; justify-content: center;

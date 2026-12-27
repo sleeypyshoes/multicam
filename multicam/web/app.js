@@ -909,7 +909,7 @@ function closeFocus() {
   detachView($("#focusImg"));
   $("#focus").classList.add("hidden");
   renderGrid();
-  if (liveOn()) closeStick(); else placeStick();
+  closeStick();
 }
 
 function stepFocus(dir) {
@@ -922,6 +922,7 @@ function stepFocus(dir) {
 }
 
 function renderFocus() {
+  if (stick.on && stick.on !== state.focusId) closeStick();
   fillStickOpen();
   const cam = focusCam();
   if (!cam) return closeFocus();
@@ -1441,6 +1442,7 @@ function renderLog(takes, events) {
       open && events ? el("ol", { class: "take-events" }, events.map((e) => el("li", {},
         el("span", { class: "t" }, fmtTimer(Math.max(0, e.ts - t.started.ts)) + `.${String(Math.floor(Math.max(0, e.ts - t.started.ts) % 1000 / 100))}`),
         e.kind === "mark" ? el("span", { class: "k mark" }, "Mark")
+          : e.kind === "turn" ? el("span", { class: "k" }, `${e.camera_name} turns round`)
           : el("span", { class: "k" }, e.source === "start" ? `Live at the start: ${e.camera_name}`
             : e.source === "on" ? `Switching on: ${e.camera_name}` : `Cut to ${e.camera_name}${e.countdown ? " (countdown)" : ""}`)))) : null));
   }

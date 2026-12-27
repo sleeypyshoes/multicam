@@ -1152,7 +1152,7 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
         @routes.patch("/api/moves/{move_id}")
         @light_errors
         async def move_change(request: web.Request):
-            """{name?, repeat?: "once" | "back", pace?: %}"""
+            """{name?, back?: true, runs?: 1 to 99 or 0 until it is stopped, pace?: %, seconds?: [one for each keyframe]}"""
             await kit.moves.change(request.match_info["move_id"], await fields(request))
 
         @routes.delete("/api/moves/{move_id}")
@@ -1179,7 +1179,7 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
         @routes.post("/api/moves/{move_id}/frame")
         @light_errors
         async def move_frame(request: web.Request):
-            """{}: a new keyframe where everything is now. {frame, here?, seconds?, hold?, remove?}: changes one."""
+            """{time?}: a new keyframe where everything is now, at the end or so many seconds from the start. {frame, here?, seconds?, hold?, remove?}: changes one."""
             data = await fields(request)
             await kit.moves.frame(request.match_info["move_id"], data.get("frame"), data)
 

@@ -22,6 +22,7 @@ log = logging.getLogger(__name__)
 MOST = 1 << 20                 # bytes in one message or answer
 CONNECT = 6.0                  # seconds
 HEAR = 6.0                     # ... of listening for Bluetooth devices
+HEAR_ITS_OWN = 25.0            # ... for one that was added: it ends as soon as that is heard, and a faint one may be heard once in 10 seconds
 OWN_NETWORK = [ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "fc00::/7", "fe80::/10")]
 METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS")
 NOT_THEIRS = ("host", "content-length", "transfer-encoding", "connection", "upgrade", "expect")      # headers that are Multicam's to set
@@ -266,11 +267,29 @@ def may_have(plugin: Plugin, name: str, services: list[str]) -> bool:
 class Bluetooth(Link):
     client: Any = None
     radio: Any = None
+    moving: Callable[[], bool] = staticmethod(lambda: False)      # whether any kit moves now
+
+    async def _look(self, radio: Any) -> dict[str, tuple[Any, str, list[str], int]]:
+        """Listens for it, but never while something moves: it can hold up messages to the others, and so a stop too."""
+        while True:
+            while self.moving():
+                await asyncio.sleep(0.2)
+            looking = asyncio.create_task(radio.scan(HEAR_ITS_OWN, self.address))
+            try:
+                while not (await asyncio.wait({looking}, timeout=0.05))[0]:
+                    if self.moving():
+                        break
+                else:
+                    return looking.result()
+            finally:
+                if not looking.done():
+                    looking.cancel()
+                    await asyncio.gather(looking, return_exceptions=True)
 
     async def open(self) -> None:
         radio = self.radio or Radio()
-        found = (await radio.scan(HEAR, self.address)).get(self.address)
-        if found is None:
+        found = (await self._look(radio)).get(self.address)
+        if found is None or not (found[1] or found[2]):      # it says who it is in another message, which wasn't heard
             raise KitError(AWAY_BLUETOOTH)
         if not may_have(self.plugin, found[1], found[2]):
             raise KitError("That isn't a device this plug-in may have")
