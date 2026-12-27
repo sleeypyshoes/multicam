@@ -112,6 +112,17 @@ async def test_where_a_strip_begins_and_ends(row, tmp_path):
     await lights.close()
 
 
+async def test_a_strip_cut_while_the_controller_says_how_it_was(row, tmp_path):
+    """What was on its way from before the change isn't taken for the answer to it."""
+    lights, one = await strips(row, tmp_path, 0)
+    row.late = True
+    await lights.cut_strip(one, 1, 60)
+    assert lights.to_dict()["lights"][0]["strip"]["last"] == 60
+    await lights.put_back()
+    assert row.state["seg"][0]["stop"] == 81
+    await lights.close()
+
+
 async def test_the_controller_goes_and_comes_back(row, tmp_path):
     lights, one = await strips(row, tmp_path, 0)
     await row.drop()

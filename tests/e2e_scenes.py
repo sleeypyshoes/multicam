@@ -225,6 +225,16 @@ with tempfile.TemporaryDirectory() as folder, sync_playwright() as p:
         inside.locator("#sceneBar >> text=Outside").first.click()
         until(lambda: ask("/api/projects", base=HUB)["filming"]["part"] == parts[2])
         check("a part chosen in Multicam is the one Studio films", True)
+        # A look in place of a scene: only the lights change
+        ask(f"/api/lights/{key}/state", {"on": True, "brightness": 33})
+        dim = ask("/api/looks", {"name": "Dim"})["id"]
+        ask(f"/api/lights/{key}/state", {"brightness": 90})
+        ask(f"/api/projects/{project}/parts/{parts[2]}", {"look": {"id": dim, "name": "Dim"}}, HUB)
+        live = ask("/api/switcher")["switcher"]["camera_id"]
+        said = ask("/api/filming", {"project": project, "part": parts[2]}, HUB)
+        bright = lambda: next(x["state"]["brightness"] for x in ask("/api/lights")["lights"] if x["id"] == key)      # noqa: E731
+        until(lambda: bright() == 33)
+        check("a part's look sets the lights and nothing else", said.get("scene") == "ready" and not ask("/api/scenes")["going"] and ask("/api/switcher")["switcher"]["camera_id"] == live, said)
         ask(f"/api/projects/{project}/parts/{parts[2]}", {"name": "In the garden"}, HUB)
         until(lambda: ask("/api/scenes")["order"]["parts"][2]["name"] == "In the garden")
         check("a new name reaches Multicam", True)
