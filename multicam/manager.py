@@ -108,6 +108,8 @@ class CameraManager:
             self.kit.watchers.append(self._kit_changed)
             self.kit.moves.switcher = self.switcher
         self.lights = Lights(config_path.parent if config_path else None, self._emit, kit=self.kit)
+        if self.kit:
+            self.lights.batteries.moving = self.kit.moving
         self.scenes = Scenes(config_path.parent if config_path else None, self._emit, self, self.lights, self.kit) if self.kit else None
 
     def no_kit(self) -> None:

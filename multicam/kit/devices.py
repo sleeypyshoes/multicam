@@ -20,6 +20,7 @@ log = logging.getLogger(__name__)
 
 MOST = 12
 LOOK = 3.0             # seconds between two looks at which plug-ins are on
+AFTER = 2.0                        # seconds that something may still go on after a move
 FIRST, LONGEST = 1.0, 15.0         # seconds before a device that is away is tried again
 OFTEN = 0.1            # seconds between two messages to the screens
 SECRET = "(kept)"      # shown for a password that is there
@@ -57,6 +58,7 @@ class Device:
         self.problem = ""
         self.trying = False
         self.order = 0                       # goes up with each thing it is told to do: an older one that still waits is dropped
+        self.moves_until = 0.0               # by when it stands still again, as far as it was told
         self.heading: dict[str, int] = {}    # which way each axis last went
         self._task: asyncio.Task | None = None
 
@@ -118,7 +120,11 @@ class Device:
     async def do(self, what: str, **more: Any) -> None:
         if not self.worker or not self.ready:
             raise KitError(self.problem or "Not connected yet")
+        if what == "move":
+            self.moves_until = max(self.moves_until, time.monotonic() + more["seconds"] + AFTER)
         await self.worker.do(what, **more)
+        if what == "stop":
+            self.moves_until = time.monotonic() + AFTER
 
     def shown(self) -> dict[str, Any]:
         w, plugin = self.worker, self.kit.on.get(self.entry["plugin"])
@@ -269,9 +275,14 @@ class Kit:
 
     def worker(self, plugin_id: str, options: dict[str, Any], kept: Any, changed: Callable[[], None], keep: Callable[[Any], None]) -> Worker:
         w = Worker(self.plugin(plugin_id), options, kept, plugins.runner(), changed, keep, pretend=self.file is None, here_too=self.here_too)
-        if self.radio and hasattr(w.link, "radio"):
-            w.link.radio = self.radio      # type: ignore[attr-defined]
+        if isinstance(w.link, link.Bluetooth):
+            w.link.moving = self.moving
+            if self.radio:
+                w.link.radio = self.radio
         return w
+
+    def moving(self) -> bool:
+        return bool(self.moves.playing) or any(d.ready and d.moves_until > time.monotonic() for d in self.devices)
 
     # ----- what screens see ---------------------------------------------------------
     def to_dict(self) -> dict[str, Any]:
@@ -302,6 +313,8 @@ class Kit:
             raise KitError("Type in its address. Only Bluetooth devices can be found")
         if self.file is None:
             return [{"address": "pretend", "name": f"Pretend {plugin.names[0] if plugin.names else 'device'}", "signal": -50}]
+        if self.moving():
+            raise KitError("Something is moving. Look for it once that stands still")
         if self._finding:
             raise KitError("Already looking. Wait a moment")
         self._finding = True

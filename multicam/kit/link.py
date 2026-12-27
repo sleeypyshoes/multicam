@@ -266,10 +266,28 @@ def may_have(plugin: Plugin, name: str, services: list[str]) -> bool:
 class Bluetooth(Link):
     client: Any = None
     radio: Any = None
+    moving: Callable[[], bool] = staticmethod(lambda: False)      # whether any kit moves now
+
+    async def _look(self, radio: Any) -> dict[str, tuple[Any, str, list[str], int]]:
+        """Listens for it, but never while something moves: it can hold up messages to the others, and so a stop too."""
+        while True:
+            while self.moving():
+                await asyncio.sleep(0.2)
+            looking = asyncio.create_task(radio.scan(HEAR, self.address))
+            try:
+                while not (await asyncio.wait({looking}, timeout=0.05))[0]:
+                    if self.moving():
+                        break
+                else:
+                    return looking.result()
+            finally:
+                if not looking.done():
+                    looking.cancel()
+                    await asyncio.gather(looking, return_exceptions=True)
 
     async def open(self) -> None:
         radio = self.radio or Radio()
-        found = (await radio.scan(HEAR, self.address)).get(self.address)
+        found = (await self._look(radio)).get(self.address)
         if found is None:
             raise KitError(AWAY_BLUETOOTH)
         if not may_have(self.plugin, found[1], found[2]):

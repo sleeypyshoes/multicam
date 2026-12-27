@@ -80,6 +80,7 @@ class Batteries:
         self._changed = changed
         self._said: dict[str, dict[str, Any]] = {}        # id -> its last reading
         self._missed: set[str] = set()                    # not heard, or didn't answer, the last time
+        self.moving: Callable[[], bool] = lambda: False   # a slider or gimbal: listening now would hold up what it is told
         self._busy = asyncio.Lock()
         self._watch: asyncio.Task | None = None
         if self.file:
@@ -159,6 +160,8 @@ class Batteries:
     async def _again(self, first: float) -> None:
         await asyncio.sleep(first)
         while True:
+            while self.moving():
+                await asyncio.sleep(1)
             await self.check()
             await asyncio.sleep(EVERY)
 

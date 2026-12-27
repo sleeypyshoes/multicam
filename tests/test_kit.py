@@ -347,6 +347,39 @@ async def connect():
     assert not air.clients
 
 
+async def test_never_looks_for_one_while_another_moves(studio, tmp_path):
+    studio.add("mine.ble", "slider", {"how": "bluetooth", "names": ["Shark"], "services": []}, "async def connect():\n    pass\n")
+
+    class Slow(Air):
+        looking = looked = 0
+
+        async def scan(self, seconds, until=""):
+            self.looking += 1
+            self.looked += 1
+            try:
+                await asyncio.sleep(0.4)
+            finally:
+                self.looking -= 1
+            return {}
+    air = Slow()
+    kit = Kit(tmp_path, lambda _m: None, radio=air)
+    kit.start()
+    d = await kit.add("mine.ble", "Shark", {"address": "AA"})
+    await until(lambda: air.looking)
+    moving = True
+    kit.moving = d.worker.link.moving = lambda: moving
+    await until(lambda: not air.looking)
+    looked = air.looked
+    with pytest.raises(KitError, match="moving"):
+        await kit.find("mine.ble")
+    await asyncio.sleep(0.5)
+    assert air.looked == looked, "it waits"
+    moving = False
+    await until(lambda: "Not reached" in d.problem)
+    assert air.looked > looked
+    await kit.close()
+
+
 # ----- in Multicam ------------------------------------------------------------------------------
 CAMERA = """
 rec = False
