@@ -37,7 +37,7 @@ async def room(rig, monkeypatch):  # noqa: F811
         for d, device, to in ((rig.one, rig.slider, one), (rig.two, rig.other, two)):
             rig.moves.answer(rig.switcher.live().id, None)
             await rig.moves.go(d, {"slide": to})
-            await until(lambda: abs(device.worker.at["slide"] - to) < 0.01)      # noqa: B023
+            await until(lambda: round(device.worker.at["slide"], 2) == to)      # noqa: B023  as near as a scene writes it down
         rig.switcher.cut(rig.cams[live])
         if light:
             rig.lights.set("key", light)
