@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import tempfile
 import time
 import uuid
 from pathlib import Path
@@ -146,6 +147,8 @@ class Kit:
     def __init__(self, folder: Path | None, emit: Callable[[dict[str, Any]], None], busy: Callable[[], bool] = lambda: False,
                  here_too: bool = False, radio: Any = None) -> None:
         self.file = folder / "kit.json" if folder else None
+        self._demo = None if folder else tempfile.TemporaryDirectory(prefix="multicam-moves-", ignore_cleanup_errors=True)
+        self.pictures = folder / "moves" if folder else Path(self._demo.name)      # type: ignore[union-attr]  # of the positions in moves
         self.on: dict[str, Plugin] = {}
         self.devices: list[Device] = []
         self.watchers: list[Callable[[set[str]], None]] = []       # told which plug-ins changed: the cameras

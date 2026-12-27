@@ -21,7 +21,7 @@ from .guides import saved as saved_guides
 from .kit import Kit, KitError
 from .kit.camera import KEPT as KIT_KEPT, PREFIX as KIT, KitCamera
 from .lights import Lights
-from .scenes import Scenes
+from .scenes import FRESH, Scenes
 from .switcher import Switcher
 from .proxies import TakePictures
 from .takes import TakeLog, now_iso, stamp, summary
@@ -107,6 +107,7 @@ class CameraManager:
             self.kit = Kit(config_path.parent if config_path else None, self._emit, busy=lambda: bool(self.busy()))
             self.kit.watchers.append(self._kit_changed)
             self.kit.moves.switcher = self.switcher
+            self.kit.moves.look = self._picture_now
             self.switcher.auto.turning_within = self.kit.moves.turning_within
         self.lights = Lights(config_path.parent if config_path else None, self._emit, kit=self.kit)
         if self.kit:
@@ -396,6 +397,12 @@ class CameraManager:
             self.save()
         for cam in changed:
             cam.notify()
+
+    def _picture_now(self, cam_id: str) -> tuple[bytes, int] | None:
+        """The camera's picture and how far the screens turn it, if there is a fresh one: for a position in a move (kit/moves.py)."""
+        cam = next((c for c in self.cameras if c.id == cam_id), None)
+        age = cam.frames.age() if cam and cam.enabled and cam.state.connected else None
+        return (bytes(cam.frames.latest), cam.rotation) if cam and age is not None and age <= FRESH and cam.frames.latest else None
 
     def set_rotation(self, rotation: int, cam_id: str | None = None) -> None:
         """Turn a camera's picture (or every camera's) on every screen. Nothing is sent to the camera, so it works

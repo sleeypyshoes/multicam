@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING, Any, Callable
 
 from . import suite
 from .kit import Kit, KitError, LiveThere
-from .kit.moves import LATE, SETTLE, STEP
+from .kit.moves import HAND, LATE, SETTLE, STEP, eased
 from .kit.worker import number
 from .lights import LightError, Lights, checked, text
 
@@ -161,7 +161,8 @@ class Scenes:
     # ----- saving one -----------------------------------------------------------
     def _here(self) -> Places:
         """Where everything that moves is now."""
-        return {d.entry["id"]: {k: round(v, 2) for k, v in d.worker.at.items()} for d in self._kit.devices
+        leave = self._kit.moves.left_alone(d.entry["id"] for d in self._kit.devices)
+        return {d.entry["id"]: {k: round(v, 2) for k, v in d.worker.at.items() if k not in leave[d.entry["id"]]} for d in self._kit.devices
                 if d.ready and d.worker and "move" in d.worker.can and d.worker.at}
 
     async def keep(self, data: dict[str, Any]) -> dict[str, Any]:
@@ -289,7 +290,9 @@ class Scenes:
         out: Places = {}
         moves = self._kit.moves
         playing = {d for m in moves.moves if m["id"] in moves.playing for d in m["devices"]}
+        leave = moves.left_alone(scene["places"] or {})
         for d, at in (scene["places"] or {}).items():
+            at = {k: v for k, v in at.items() if k not in leave.get(d, ())}
             device = next((x for x in self._kit.devices if x.entry["id"] == d), None)
             if device is None:
                 continue
@@ -424,7 +427,7 @@ class Scenes:
         ready = {}
         for d, at in to.items():
             try:
-                ready[d] = moves._seconds(moves._movers([d])[d], at)
+                ready[d] = eased(moves._seconds(moves._movers([d])[d], at), HAND, HAND)
             except KitError as exc:
                 astray.add(d)
                 self.notes.append(str(exc))
@@ -436,7 +439,7 @@ class Scenes:
                 if device.order != orders[d]:
                     raise _Taken
                 self._under_way.add(d)
-                await moves._send({d: to[d]}, seconds)
+                await moves._send({d: to[d]}, seconds, ease={"in": HAND, "out": HAND})
                 mine = device.order
                 there = asyncio.create_task(self._still(d, to[d], seconds))
                 try:

@@ -7,10 +7,13 @@ A camera can be on a slider or a gimbal. While it is live, nothing under it chan
 from __future__ import annotations
 
 import asyncio
+import io
 import logging
+import re
 import time
 import uuid
-from typing import TYPE_CHECKING, Any, Iterable, Iterator
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Callable, Iterable, Iterator
 
 from .plugins import KEY, KitError
 from .worker import HELD, number, words
@@ -25,6 +28,9 @@ SPEED = 30                  # % of the fastest it can go, until a person sets an
 SPEEDS, PACES = (2, 100), (25, 400)
 SECONDS, HOLD = (0.2, 600.0), (0.0, 600.0)
 MOST_MOVES, MOST_FRAMES = 30, 30
+EASE, EASED = (0.0, 5.0), 1.0      # seconds it takes to pick up speed or slow down at a position, and until a person says otherwise
+HAND = 0.5                  # ... when a person sends it somewhere
+LETTERS = re.compile(r"[A-Z]{1,2}")
 MOST_RUNS = 99              # times a move is played. 0: again and again, until it is stopped
 LEAD = 1.0                  # seconds before a turn that another camera is made live
 SETTLE = 0.3                # ... when there was no telling in advance: the picture first, then the turn
@@ -32,6 +38,8 @@ NEAR = 0.015                # how close is there, of the whole way it can go
 LATE = 3.0                  # seconds it may take longer than it should
 STEP = 0.05
 STICK, AHEAD = 0.6, 1.5     # seconds a joystick counts as held after a screen last said so, and that each move from it goes on for
+PICTURE = (320, 180)        # a position's small picture fits in this
+PICTURE_ID = re.compile(r"[0-9a-f]{8}")
 SPOTS = 4                   # places kept for each device, to come back to
 
 # What happens when a person moves a camera that is live. In all of them another camera goes live before a move with keyframes turns it round
@@ -69,10 +77,43 @@ def read_move(m: dict[str, Any]) -> dict[str, Any]:
     """A move from the file. KeyError, TypeError, AttributeError or KitError for one that isn't right."""
     devices = [str(d) for d in m["devices"]]
     back = m["back"] is True if "back" in m else m.get("repeat") == "back"      # until 0.28.0: "once", or "back" until it is stopped
+    names: list[str] = []
+    for f in m["frames"][:MOST_FRAMES]:
+        own = f.get("name")
+        names.append(own if isinstance(own, str) and LETTERS.fullmatch(own) and own not in names else free_letter(names + [x.get("name") for x in m["frames"]]))
     return {"id": str(m["id"]), "name": named(m["name"]), "devices": devices, "back": back, "runs": times(m.get("runs", 0 if back else 1)),
             "pace": between(m["pace"], PACES, "The pace"),
-            "frames": [{"at": places(f["at"], devices), "seconds": between(f["seconds"], SECONDS, "The time"),
-                        "hold": between(f["hold"], HOLD, "The pause")} for f in m["frames"][:MOST_FRAMES]]}
+            "frames": [{"name": name, "at": places(f["at"], devices), "ease": between(f.get("ease", EASED), EASE, "The easing"), "seconds": between(f["seconds"], SECONDS, "The time"),
+                        "hold": between(f["hold"], HOLD, "The pause"),
+                        **({"pic": f["pic"]} if PICTURE_ID.fullmatch(str(f.get("pic"))) else {})} for name, f in zip(names, m["frames"])]}
+
+
+def free_letter(taken: Iterable[Any]) -> str:
+    """What a position is called: the first letter that no other one in the move has. It keeps it when the order changes."""
+    taken = set(taken)
+    return next(x for x in (a + b for a in ("", *"ABCDEFGHIJ") for b in "ABCDEFGHIJKLMNOPQRSTUVWXYZ") if x not in taken)
+
+
+def eased(seconds: float, first: float, last: float) -> float:
+    """The least time for a way that takes so long at full speed, with so many seconds to pick up speed and to slow down.
+    On a short way there is less of both."""
+    half = (first + last) / 2
+    return seconds + half if seconds >= half else 2 * seconds
+
+
+def small(jpeg: bytes, rotation: int) -> bytes:
+    """A camera's picture as the screens show it, turned clockwise and small."""
+    from PIL import Image
+
+    im = Image.open(io.BytesIO(jpeg))
+    im.draft("RGB", (PICTURE[0] * 2, PICTURE[0] * 2))      # decoded small already, which is most of the work
+    im = im.convert("RGB")
+    if rotation:
+        im = im.rotate(-rotation, expand=True)
+    im.thumbnail(PICTURE)
+    out = io.BytesIO()
+    im.save(out, "JPEG", quality=80)
+    return out.getvalue()
 
 
 def named(value: Any) -> str:
@@ -92,6 +133,7 @@ class Moves:
     def __init__(self, kit: "Kit") -> None:
         self.kit = kit
         self.switcher: Switcher | None = None
+        self.look: Callable[[str], tuple[bytes, int] | None] = lambda _camera: None      # a camera's picture now, and how far it is turned
         self.live = LIVE[0]
         self._agreed: tuple[str, Any] | None = None      # the camera that may be moved while it is live, and the cut it became live with
         self.moves: list[dict[str, Any]] = []
@@ -106,7 +148,7 @@ class Moves:
     def to_list(self) -> list[dict[str, Any]]:
         out = []
         for m in self.moves:
-            frames = [{**f, "least": round(self._least(m["frames"][i - 1]["at"], f["at"]), 1) if i else 0} for i, f in enumerate(m["frames"])]
+            frames = [{**f, "least": round(self._quickest(m["frames"][i - 1], f), 1) if i else 0} for i, f in enumerate(m["frames"])]
             leg = self.legs.get(m["id"]) if m["id"] in self.playing else None
             out.append({**m, "frames": frames, "playing": self.next.get(m["id"]) if m["id"] in self.playing else None,
                         "leg": {**{k: v for k, v in leg.items() if k != "began"}, "gone": round(time.monotonic() - leg["began"], 2)} if leg else None,
@@ -148,7 +190,7 @@ class Moves:
             return
         await self._leave(device_id)
         self._let_go(device_id)
-        await self._send({device_id: to}, self._seconds(device, to))
+        await self._send({device_id: to}, eased(self._seconds(device, to), HAND, HAND), ease={"in": HAND, "out": HAND})
 
     async def jog(self, device_id: str, axis: Any, way: Any, on: Any) -> None:
         """A button that is held. A screen says so again twice a second: when it doesn't, the device stops by itself."""
@@ -259,7 +301,9 @@ class Moves:
                 out.add(device.camera)
         return out
 
-    async def _send(self, to: Places, seconds: float, ways: dict[str, dict[str, int]] | None = None, played: bool = False) -> None:
+    async def _send(self, to: Places, seconds: float, ways: dict[str, dict[str, int]] | None = None, played: bool = False,
+                    ease: dict[str, Any] | None = None) -> None:
+        """ease: {in, out: seconds to pick up speed and to slow down, from, to: Places with how fast each goes at the start and at the end}"""
         devices = self._movers(to)
         now = {d: dict(device.worker.at) for d, device in devices.items() if device.worker}
         orders = {d: device.order for d, device in devices.items()}
@@ -279,8 +323,9 @@ class Moves:
             self.switcher.turned(turned)
 
         async def set_off(d: str) -> None:
+            own = {"ease": {"in": ease["in"], "out": ease["out"], "from": ease.get("from", {}).get(d, {}), "to": ease.get("to", {}).get(d, {})}} if ease else {}
             try:
-                await devices[d].do("move", to=to[d], seconds=round(max(0.05, seconds), 3))
+                await devices[d].do("move", to=to[d], seconds=round(max(0.05, seconds), 3), **own)
             except KitError as exc:
                 raise KitError(f"{devices[d].entry['name']}: {exc}") from None
         for r in await asyncio.gather(*(set_off(d) for d in devices), return_exceptions=True):
@@ -372,6 +417,10 @@ class Moves:
                 return m
         raise KitError("That move isn't here any more")
 
+    def _quickest(self, a: dict[str, Any], b: dict[str, Any]) -> float:
+        """The same from one position in a move to another, with the easing at both."""
+        return eased(self._least(a["at"], b["at"]), a["ease"], b["ease"])
+
     def _least(self, a: Places, b: Places) -> float:
         """The least time from one keyframe to the next, in seconds."""
         out = 0.0
@@ -395,7 +444,8 @@ class Moves:
         return m
 
     async def change(self, move_id: str, data: dict[str, Any]) -> None:
-        """{name?, back?: there and back, runs?: how often, 0 until it is stopped, pace?, seconds?: [for every keyframe]}. While it plays,
+        """{name?, back?: there and back, runs?: how often, 0 until it is stopped, pace?, seconds?: [for every position],
+        order?: [the numbers the positions have now, in the new order], ease?: for every position}. While it plays,
         a new pace counts from the next keyframe, and so do the runs."""
         m = self.get(move_id)
         new = {}
@@ -411,8 +461,22 @@ class Moves:
             if move_id in self.playing:
                 raise KitError("Stop the move first")
             if not isinstance(data["seconds"], list) or len(data["seconds"]) != len(m["frames"]):
-                raise KitError("Its keyframes have changed in the meantime")
+                raise KitError("Its positions have changed in the meantime")
             new["frames"] = [{**f, "seconds": between(s, SECONDS, "The time")} for f, s in zip(m["frames"], data["seconds"])]
+        if "order" in data:
+            if move_id in self.playing:
+                raise KitError("Stop the move first")
+            frames, order = new.get("frames", m["frames"]), data["order"]
+            if not isinstance(order, list) or [i for i in order if isinstance(i, bool)] or sorted(order, key=str) != sorted(range(len(frames)), key=str):
+                raise KitError("Its positions have changed in the meantime")
+            # The times stay where they are, between the first and the second and so on. The whole move the other way round takes them along
+            times_now = [f["seconds"] for f in frames]
+            if len(order) > 1 and order == list(range(len(order)))[::-1]:
+                times_now = [times_now[0], *times_now[:0:-1]]
+            new["frames"] = [{**frames[i], "seconds": s} for i, s in zip(order, times_now)]
+        if "ease" in data:
+            ease = between(data["ease"], EASE, "The easing")
+            new["frames"] = [{**f, "ease": ease} for f in new.get("frames", m["frames"])]
         if "pace" in data:
             new["pace"] = round(between(data["pace"], PACES, "The pace"))
         m.update(new)
@@ -424,6 +488,43 @@ class Moves:
         self.moves.remove(m)
         self.problems.pop(move_id, None)
         await self._saved()
+        await self._tear(m["frames"])
+
+    # ----- the small picture of each position -------------------------------------------
+    def picture(self, move_id: str, pic: str) -> Path | None:
+        """The file, if that move has it."""
+        return self.kit.pictures / f"{pic}.jpg" if any(f.get("pic") == pic for f in self.get(move_id)["frames"]) else None
+
+    async def _photograph(self, m: dict[str, Any]) -> dict[str, str]:
+        """{pic: its id} of what the camera on them sees now. Nothing without a picture: a position works without one."""
+        cameras = dict.fromkeys(self.kit.get(d).camera for d in m["devices"])
+        seen = next((s for c in cameras if c and (s := self.look(c))), None)
+        if not seen:
+            return {}
+        pic = uuid.uuid4().hex[:8]
+
+        def write() -> None:
+            self.kit.pictures.mkdir(parents=True, exist_ok=True)
+            (self.kit.pictures / f"{pic}.jpg").write_bytes(small(*seen))
+        try:
+            await asyncio.to_thread(write)
+        except Exception as exc:  # noqa: BLE001 - a picture that can't be read, or a full disk
+            log.warning("no picture for a position: %r", exc)
+            return {}
+        return {"pic": pic}
+
+    async def _tear(self, frames: Iterable[dict[str, Any]]) -> None:
+        """Their pictures aren't needed any more."""
+        gone = [self.kit.pictures / f"{f['pic']}.jpg" for f in frames if f.get("pic")]
+
+        def clear() -> None:
+            for path in gone:
+                try:
+                    path.unlink(missing_ok=True)
+                except OSError as exc:
+                    log.warning("couldn't remove %s: %s", path, exc)
+        if gone:
+            await asyncio.to_thread(clear)
 
     async def forget(self, device_id: str) -> None:
         """A device was removed: it leaves its moves, and one with nothing left goes."""
@@ -435,23 +536,39 @@ class Moves:
                     f["at"].pop(device_id, None)
                 if not m["devices"]:
                     self.moves.remove(m)
+                    await self._tear(m["frames"])
+
+    def left_alone(self, devices: Iterable[str]) -> dict[str, set[str]]:
+        """What each of them leaves alone in a move or a scene: a slider's own pan head stands still when a gimbal on it does the panning."""
+        ids = set(devices)
+        found = [d for d in self.kit.devices if d.entry["id"] in ids]
+        gimbals = {d.camera for d in found if d.entry["device"] == "gimbal"}
+        return {d.entry["id"]: {"pan"} if d.entry["device"] != "gimbal" and d.camera in gimbals else set() for d in found}
 
     async def frame(self, move_id: str, index: Any, data: dict[str, Any]) -> None:
         """A keyframe. index None: a new one where everything is now, at the end or at {time?: seconds from the start}.
-        Otherwise {here?: true, seconds?, hold?, remove?: true}. {at: {device: {axis: where}}} instead of where everything is now."""
-        m = self.get(move_id)
+        Otherwise {here?: true, seconds?, hold?, ease?, remove?: true}. {at: {device: {axis: where}}} instead of where everything is now."""
+        m, pic, was = self.get(move_id), {}, []
         if isinstance(data.get("at"), dict):
             here = {d: self._within(self._movers([d])[d], there) for d, there in places(data["at"], m["devices"]).items()}
             if not here:
                 raise KitError("Say where it goes")
         elif index is None or data.get("here") is True:
-            here = {d: {k: round(v, 2) for k, v in device.worker.at.items()} for d, device in self._movers(m["devices"]).items() if device.worker}
+            leave = self.left_alone(m["devices"])
+            here = {d: {k: round(v, 2) for k, v in device.worker.at.items() if k not in leave[d]} for d, device in self._movers(m["devices"]).items() if device.worker}
         if move_id in self.playing:
             raise KitError("Stop the move first")
+        if index is None and len(m["frames"]) >= MOST_FRAMES:
+            raise KitError(f"Up to {MOST_FRAMES} positions")
+        if index is not None and (isinstance(index, bool) or not isinstance(index, int) or not 0 <= index < len(m["frames"])):
+            raise KitError("That position isn't here any more")
+        if (index is None or data.get("here") is True) and not isinstance(data.get("at"), dict):
+            pic = await self._photograph(m)
+            if move_id in self.playing or index is not None and index >= len(m["frames"]):      # in the meantime
+                await self._tear([pic])
+                raise KitError("Its positions have changed in the meantime")
         frames = m["frames"]
         if index is None:
-            if len(frames) >= MOST_FRAMES:
-                raise KitError(f"Up to {MOST_FRAMES} keyframes")
             when = between(data["time"], (0.0, 1e6), "The time") if data.get("time") is not None and frames else None
             index, left = 0, 0.0        # the keyframe it comes before, and when the one before that is left
             for f in frames:
@@ -462,15 +579,14 @@ class Moves:
                 left, index = there + f["hold"], index + 1
             if when is None:            # at the speeds that are set now
                 slowest = min(self.kit.get(d).speed for d in m["devices"])
-                takes = max(1.0, self._least(frames[-1]["at"], here) * 100 / slowest) if frames else 1.0
+                takes = max(1.0, eased(self._least(frames[-1]["at"], here) * 100 / slowest, frames[-1]["ease"], EASED)) if frames else 1.0
             else:
                 takes = when - left
-            frames.insert(index, {"at": here, "seconds": min(SECONDS[1], max(SECONDS[0], round(takes, 1))), "hold": 0.0})
+            frames.insert(index, {"name": free_letter(f["name"] for f in frames), "at": here, "ease": EASED, "seconds": min(SECONDS[1], max(SECONDS[0], round(takes, 1))), "hold": 0.0, **pic})
         else:
-            if not isinstance(index, int) or not 0 <= index < len(frames):
-                raise KitError("That keyframe isn't here any more")
             if data.get("remove") is True:
                 gone = frames.pop(index)
+                was = [gone]
                 if 0 < index < len(frames):      # the ones after it stay when they are
                     frames[index]["seconds"] = min(SECONDS[1], round(frames[index]["seconds"] + gone["seconds"] + gone["hold"], 2))
             else:
@@ -479,10 +595,14 @@ class Moves:
                     new["seconds"] = between(data["seconds"], SECONDS, "The time")
                 if "hold" in data:
                     new["hold"] = between(data["hold"], HOLD, "The pause")
+                if "ease" in data:
+                    new["ease"] = between(data["ease"], EASE, "The easing")
                 if data.get("here") is True or isinstance(data.get("at"), dict):
-                    new["at"] = here
+                    was = [frames[index]]
+                    new = {**{k: v for k, v in new.items() if k != "pic"}, "at": here, **pic}
                 frames[index] = new
         await self._saved()
+        await self._tear(was)
 
     async def _saved(self) -> None:
         self.kit.changed()
@@ -492,17 +612,18 @@ class Moves:
         """To one keyframe, at the speeds that are set: a place to come back to."""
         m = self.get(move_id)
         if not isinstance(index, int) or not 0 <= index < len(m["frames"]):
-            raise KitError("That keyframe isn't here any more")
+            raise KitError("That position isn't here any more")
         to = self._places(m, index)
         if not await self._may(to):
             return
         for d in to:
             await self._leave(d)
-        await self._send(to, self._together(to))
+        await self._send(to, eased(self._together(to), HAND, HAND), ease={"in": HAND, "out": HAND})
 
     def _places(self, m: dict[str, Any], index: int) -> Places:
-        devices = self._movers(d for d in m["devices"] if d in m["frames"][index]["at"])
-        return {d: self._within(device, m["frames"][index]["at"][d]) for d, device in devices.items()}
+        leave = self.left_alone(m["devices"])      # one made in an older Multicam may still have it
+        at = {d: there for d in m["devices"] if (there := {k: v for k, v in m["frames"][index]["at"].get(d, {}).items() if k not in leave.get(d, ())})}
+        return {d: self._within(device, at[d]) for d, device in self._movers(at).items()}
 
     def _together(self, to: Places) -> float:
         return max(self._seconds(self.kit.get(d), there) for d, there in to.items())
@@ -512,7 +633,7 @@ class Moves:
         if move_id in self.playing:
             return
         if len(m["frames"]) < 2:
-            raise KitError("A move needs two keyframes or more")
+            raise KitError("A move needs two positions or more")
         self._movers(m["devices"])
         for other in self.moves:
             if other["id"] in self.playing and (both := set(other["devices"]) & set(m["devices"])):
@@ -563,7 +684,22 @@ class Moves:
 
     def _takes(self, m: dict[str, Any], before: int, index: int) -> float:
         frames = m["frames"]
-        return max(self._least(frames[before]["at"], frames[index]["at"]), frames[max(index, before)]["seconds"] * 100 / m["pace"])
+        return max(self._quickest(frames[before], frames[index]), frames[max(index, before)]["seconds"] * 100 / m["pace"])
+
+    def _passing(self, m: dict[str, Any], step: tuple[int, int, int | None], then: tuple[int, int, int | None] | None) -> Places:
+        """How fast everything goes on through the position where ``step`` ends. What waits there, turns round or ends there isn't in it."""
+        _run, index, before = step
+        if before is None or then is None or then[2] is None or m["frames"][index]["hold"]:
+            return {}
+        frm, here, to = self._places(m, before), self._places(m, index), self._places(m, then[1])
+        first, second = self._takes(m, before, index), self._takes(m, index, then[1])
+        out: Places = {}
+        for d, there in here.items():
+            for k, v in there.items():
+                a, b = ((v - frm[d][k]) / first, (to[d][k] - v) / second) if k in frm.get(d, {}) and k in to.get(d, {}) else (0.0, 0.0)
+                if a * b > 0:
+                    out.setdefault(d, {})[k] = round(min(a, b, key=abs), 4)
+        return out
 
     def turning_within(self, seconds: float, after: float = 2.0) -> set[str]:
         """The cameras that turn round in the next so many seconds, or did in the last ``after``. Only a move that plays is known ahead:
@@ -600,17 +736,22 @@ class Moves:
         try:
             steps = self._steps(m)
             step: tuple[int, int, int | None] | None = next(steps)
+            passing: Places = {}
             while step:
                 run, index, before = step
                 frame = m["frames"][index]
                 to = self._places(m, index)
-                seconds = self._together(to) if before is None else self._takes(m, before, index)      # to the start: at the speeds that are set
+                ease = {"in": frame["ease"] if before is None else m["frames"][before]["ease"], "out": frame["ease"], "from": passing}
+                # To the start: at the speeds that are set
+                seconds = eased(self._together(to), ease["in"], ease["out"]) if before is None else self._takes(m, before, index)
+                then = next(steps, None)
+                passing = ease["to"] = self._passing(m, step, then)
                 self.next[m["id"]] = index
                 self.legs[m["id"]] = {"from": before, "run": run, "seconds": round(seconds, 2), "hold": frame["hold"], "began": time.monotonic()}
                 self.kit.changed()
-                await self._send(to, seconds, played=True)
-                step = next(steps, None)
-                await self._arrive(to, seconds, frame["hold"], self._places(m, step[1]) if step else None)
+                await self._send(to, seconds, played=True, ease=ease)
+                step = then
+                await self._arrive(to, seconds, frame["hold"], self._places(m, step[1]) if step else None, bool(passing))
         except KitError as exc:
             self.problems[m["id"]] = str(exc)
             try:
@@ -628,10 +769,10 @@ class Moves:
                 del self.playing[m["id"]]
             self.kit.changed()
 
-    async def _arrive(self, to: Places, seconds: float, hold: float, then: Places | None) -> None:
-        """Until everything is there and has paused. Another camera is made live in time, if something turns round after it."""
+    async def _arrive(self, to: Places, seconds: float, hold: float, then: Places | None, passing: bool = False) -> None:
+        """Until everything is there and has paused. ``passing``: it goes on without a stop, so what is told next must not come late. Another camera is made live in time, if something turns round after it."""
         devices = self._movers(to)
-        end = time.monotonic() + seconds
+        end, near = time.monotonic() + seconds, NEAR * (4 if passing else 1)
         turning = self._turning(to, then, {d: device.heading for d, device in devices.items()}) if then else set()
         there, cut = 0.0, False
         while True:
@@ -639,7 +780,7 @@ class Moves:
             for d, device in devices.items():
                 if not device.ready or not device.worker:
                     raise KitError(f"{device.entry['name']}: {device.problem or 'lost'}")
-            if not there and all(abs(device.worker.at.get(a["key"], 1e9) - to[d][a["key"]]) <= NEAR * (a["max"] - a["min"])
+            if not there and all(abs(device.worker.at.get(a["key"], 1e9) - to[d][a["key"]]) <= near * (a["max"] - a["min"])
                                  for d, device in devices.items() if device.worker for a in device.worker.axes if a["key"] in to[d]) and now >= end - 0.2:
                 there = max(now, end)
             if not there and now > end + LATE + seconds * 0.2:
@@ -649,7 +790,7 @@ class Moves:
                 cut = True
             if there and now >= there + hold:
                 return
-            await asyncio.sleep(STEP)
+            await asyncio.sleep(max(0.001, min(STEP, end - now)) if passing and now < end else STEP)
 
     async def close(self) -> None:
         for held in self._held.values():

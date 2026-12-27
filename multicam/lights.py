@@ -268,7 +268,9 @@ class KitLights:
             log.info("removing a light: %s", exc)
 
     async def send(self, address: str, state: dict[str, Any], switch_on: bool) -> None:
-        device = self.device(address)
+        device, until = self.device(address), time.monotonic() + CONNECTS
+        while not device.ready and not device.problem and time.monotonic() < until:      # just added, or Multicam just started
+            await asyncio.sleep(0.1)
         try:
             await device.do("light", state=state)
         except KitError as exc:
@@ -283,6 +285,7 @@ class KitLights:
 
 
 KIT = "kit:"
+CONNECTS = 10.0      # seconds that a setting waits for a plug-in's light that is still connecting
 FADE = 0.1             # seconds between two steps of a fade
 
 

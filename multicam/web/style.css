@@ -1108,32 +1108,25 @@ html:not(.clean) .badge.held { display: none; }   /* the strip shows it */
 .kit-row.kit-moves { flex: none; min-width: 0; }
 .kit-bar .kit-all { position: sticky; left: 0; z-index: 1; flex: none; height: 100%; white-space: nowrap; box-shadow: 0 0 0 6px var(--bg); }
 #kitCards, #kitMoveCards { align-items: start; }
-.frames { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
-.frames li { padding: 10px 0; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 8px; }
-.frames li.on .frame-where b { color: var(--accent); }
-.frame-where { display: flex; gap: 10px; overflow-wrap: anywhere; }
-.frame-times { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; color: var(--muted); font-size: 15px; }
-.frame-times label { display: flex; align-items: center; gap: 8px; }
-.frame-times input { width: 5em; min-height: 44px; padding: 0 10px; font: inherit; font-size: 16px; color: var(--text); background: var(--raised-2); border: 1px solid var(--line); border-radius: 8px; }
 .move-with { border: 0; margin: 0; padding: 0; }
 .move-with label { display: flex; flex-direction: row; align-items: center; gap: 12px; min-height: 48px; }
 .move-with input { width: 24px; height: 24px; min-height: 0; accent-color: var(--accent); }
 .kit-card p.hint { margin: 6px 0 0; }
-/* The dashboard over a camera's picture (stick.js): a stick on each side, and its move on a timeline between them (timeline.js) */
+/* Moving a camera on its own picture (stick.js): a stick on each side, and its move under it, position by position (timeline.js) */
 .stick-pad { position: absolute; inset: auto 0 0; z-index: 2; display: flex; align-items: end; gap: 10px; padding: 10px; pointer-events: none;
   --size: clamp(104px, 14cqw, 168px); --reach: calc(var(--size) * .32); --glass: color-mix(in srgb, var(--gg-picture) 72%, transparent); }
 body > .stick-pad, .stick-pad:empty { display: none; }
 .stick-pad > * { pointer-events: auto; }
-.stick-dash { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; padding: 8px; border-radius: var(--radius); background: var(--glass); }
+.stick-mid { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.stick-row { display: flex; align-items: center; gap: 6px; min-height: 44px; max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+.stick-row > * { flex: none; }
+.stick-tools, .stick-spots, .pos-pop:not(:empty) { padding: 6px; border-radius: var(--radius); background: var(--glass); }
+.stick-spots { font-size: 14px; color: var(--gg-text); }
+.stick-spots span { padding-left: 6px; }
 .stick-pad .btn { min-height: 44px; min-width: 44px; padding: 0 10px; justify-content: center; white-space: nowrap; font-size: 15px; color: var(--gg-text); background: color-mix(in srgb, var(--gg-text) 14%, transparent); }
 .stick-pad .btn.on { background: var(--accent); color: var(--on-accent); }
 .stick-pad .btn.kit-stop { background: var(--gg-text); color: var(--gg-picture); }
 .stick-pad .btn:disabled { opacity: .45; }
-.stick-row { display: flex; align-items: center; gap: 6px; min-height: 44px; overflow-x: auto; scrollbar-width: none; }
-.stick-row > * { flex: none; }
-.stick-at { flex: 1 1 0; min-width: 0; padding: 0 8px; font-size: 14px; font-weight: 600; text-align: right; white-space: pre; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; color: var(--gg-text); }
-.stick-ends { position: sticky; right: 0; display: flex; gap: 6px; }      /* always there, whatever the row has no room for */
-.stick-ends .stick-close { background: var(--gg-picture); }
 .stick-speed { display: flex; align-items: center; border-radius: var(--radius); background: color-mix(in srgb, var(--gg-text) 14%, transparent); }
 .stick-pad .stick-speed .btn { background: none; font-size: 22px; }
 .stick-speed output { min-width: 3em; text-align: center; font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--gg-text); }
@@ -1152,40 +1145,99 @@ body > .stick-pad, .stick-pad:empty { display: none; }
   background: color-mix(in srgb, var(--gg-text) 88%, transparent); }
 .stick-base.flat .stick-knob, .stick-lever .stick-knob { width: 44px; }
 .stick-base.on .stick-knob, .stick-lever.on .stick-knob { background: var(--accent); }
-.line { position: relative; height: 56px; margin: 0 16px; touch-action: none; user-select: none; -webkit-user-select: none; cursor: pointer; color: var(--gg-text); }
-.line-marks { position: absolute; inset: 0; }
-.line-marks::before { content: ""; position: absolute; left: 0; right: 0; top: 21px; height: 2px; background: color-mix(in srgb, var(--gg-text) 35%, transparent); }
-.line-tick { position: absolute; bottom: 0; transform: translateX(-50%); font-size: 12px; opacity: .75; pointer-events: none; font-variant-numeric: tabular-nums; }
-.line-tick::before { content: ""; position: absolute; left: 50%; bottom: 18px; width: 1px; height: 8px; background: currentColor; }
-.line-way { position: absolute; top: 20px; height: 4px; border-radius: 2px; background: var(--accent); pointer-events: none; }
-.line-pause { position: absolute; top: 14px; height: 16px; border-radius: 4px; background: color-mix(in srgb, var(--accent) 55%, transparent); pointer-events: none; }
-.line-mark { position: absolute; top: 4px; height: 36px; width: 0; border-left: 2px dashed var(--gg-text); pointer-events: none; }
-.line-empty { position: absolute; left: 0; right: 0; top: 0; text-align: center; font-size: 14px; pointer-events: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.line-dot { position: absolute; top: 0; width: 44px; height: 44px; margin: 0; padding: 0; border: 0; background: none; transform: translateX(-50%); color: var(--gg-picture); cursor: grab; }
-.line-dot i { position: absolute; left: 11px; top: 11px; width: 22px; height: 22px; border-radius: 5px; transform: rotate(45deg); background: var(--gg-text); }
-.line-dot b { position: relative; font-size: 13px; }
-.line-dot.on i { background: var(--accent); box-shadow: 0 0 0 2px var(--gg-text); }
-.line-head { position: absolute; top: 0; height: 42px; width: 3px; margin-left: -1px; border-radius: 2px; background: var(--gg-text); pointer-events: none; }
-.line-says { padding: 0 8px; font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--gg-text); }
-/* While it is open the large view is all picture. Held upright, it is under the picture */
-.focus.moving .focus-box { grid-template-rows: auto minmax(0, 1fr); grid-template-areas: "title actions done" "side side side"; }
-.focus.moving :is(.focus-box > .tabs, .focus-box > .panel-body, .focus-box > .picker, .cam-switches) { display: none; }
-.focus.moving .focus-side { padding-bottom: 14px; align-items: center; }
+.stick-pad.playing > :not(.move-prog), .stick-pad:not(.playing) > .move-prog { display: none; }
+.move-prog { flex: 1; display: flex; justify-content: space-between; gap: 12px; padding: 12px 16px; border-radius: var(--radius); background: var(--glass); color: var(--gg-text); font-size: 18px; font-weight: 600; font-variant-numeric: tabular-nums; }
+/* What is open of the position that was tapped */
+.pos-pop { max-width: 100%; display: flex; flex-direction: column; gap: 6px; }
+.pos-pop:empty { display: none; }
+.pos-pop:not(:empty) ~ .stick-row, .stick-spots.hidden { display: none; }
+.pos-pop .stick-row { flex-wrap: wrap; justify-content: center; }
+.pos-pop .pos-letter { position: static; }
+.pos-letter { min-width: 26px; height: 26px; display: grid; place-items: center; border-radius: 7px; font-size: 15px; color: var(--gg-text); background: color-mix(in srgb, var(--gg-picture) 72%, transparent); }
+/* Over the picture: which move it is */
+body > :is(.move-head, .move-bar) { display: none; }
+.move-head { grid-area: head; position: relative; z-index: 3; min-width: 0; display: flex; align-items: center; gap: 8px; }
+.move-name { min-width: 0; gap: 8px; }
+.move-name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.move-name .icon { flex: none; width: 1em; height: 1em; transform: rotate(90deg); }
+.rigs { flex: 1; min-width: 0; display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; }
+.rigs .btn { flex: none; gap: 6px; max-width: 200px; }
+.rigs .btn span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rigs .btn.on { background: var(--accent); color: var(--on-accent); }
+.rigs .icon { flex: none; width: 1em; height: 1em; }
+.move-menu { position: absolute; left: 0; top: calc(100% + 6px); z-index: 4; width: min(340px, 90vw); max-height: 60vh; overflow-y: auto; padding: 10px; display: flex; flex-direction: column; gap: 6px;
+  background: var(--raised); border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 8px 30px rgba(0, 0, 0, .5); }
+.move-menu.hidden { display: none; }
+.move-menu .btn { justify-content: flex-start; min-height: 48px; }
+.move-menu .btn.on { background: var(--accent); color: var(--on-accent); }
+.move-menu label { display: flex; align-items: center; gap: 10px; padding-top: 6px; border-top: 1px solid var(--line); }
+.move-menu input { flex: 1; min-width: 0; min-height: 44px; padding: 0 10px; font: inherit; font-size: 16px; color: var(--text); background: var(--raised-2); border: 1px solid var(--line); border-radius: 8px; }
+/* Under the picture: its positions, and playing it */
+.move-bar { grid-area: bar; min-width: 0; display: flex; flex-direction: column; gap: 10px; padding-bottom: 12px; }
+.pos-strip { --pos: 140px; display: flex; align-items: center; overflow-x: auto; scrollbar-width: none; touch-action: pan-x; user-select: none; -webkit-user-select: none; }
+.pos, .pos-add { flex: none; width: var(--pos); height: calc(var(--pos) * .5625 + 4px); border-radius: 10px; font: inherit; font-size: 14px; font-weight: 600; }
+.pos { position: relative; padding: 0; overflow: hidden; border: 2px solid var(--line); background: var(--gg-picture); color: var(--gg-text); cursor: pointer; }
+.pos.on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); touch-action: none; cursor: grab; }
+.pos.next { border-color: var(--accent); }
+.pos img { width: 100%; height: 100%; object-fit: contain; display: block; pointer-events: none; }
+.pos .pos-letter { position: absolute; inset: 0; z-index: 1; height: auto; border-radius: 0; font-size: calc(var(--pos) * .36); font-weight: 700; line-height: 1; background: color-mix(in srgb, var(--gg-picture) 34%, transparent); }
+.pos-tag, .pos-wait { position: absolute; z-index: 2; padding: 2px 7px; border-radius: 6px; font-size: 12px; background: color-mix(in srgb, var(--gg-picture) 72%, transparent); }
+.pos-tag { right: 4px; top: 6px; }
+.pos.next .pos-tag { background: var(--accent); color: var(--on-accent); }
+.pos-wait { left: 4px; bottom: 4px; }
+.secs-box { display: inline-flex; align-items: center; gap: 3px; min-height: 44px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.secs { width: 3.1em; min-height: 36px; padding: 0 4px; font: inherit; font-size: 16px; text-align: center; color: var(--text); background: var(--raised-2); border: 1px solid var(--line); border-radius: 8px; }
+.stick-pad .secs-box { color: var(--gg-text); }
+.pos-gap { --done: 0%; flex: none; position: relative; display: grid; place-items: center; height: 44px; }
+.pos-gap.end { width: 14px; }
+.pos-gap::before { content: ""; position: absolute; left: 0; right: 0; top: calc(50% - 2px); height: 4px; background: linear-gradient(to right, var(--accent) var(--done), var(--line) var(--done)); }
+.pos-gap.end::before { background: none; }
+.pos-gap > .secs-box { position: relative; background: var(--panel); padding: 0 2px; font-size: 14px; }
+.pos-gap > span { position: relative; padding: 2px 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); font-size: 14px; font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; pointer-events: none; }
+.pos-gap .pos-add { position: relative; width: auto; height: 44px; padding: 0 8px; white-space: nowrap; background: var(--panel); }
+.pos-add { display: flex; align-items: center; justify-content: center; gap: 6px; padding: 0 10px; border: 2px dashed var(--muted); background: none; color: var(--text); cursor: pointer; line-height: 1.25; }
+.pos-add .icon { flex: none; width: 1.2em; height: 1.2em; }
+.pos-hint { margin: 0 0 0 16px; color: var(--muted); }
+.move-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.move-row .btn { min-height: 48px; white-space: nowrap; }
+.move-row:empty { display: none; }
+.move-runs, .move-pace { display: flex; align-items: center; border-radius: var(--radius); background: var(--raised); }
+.move-runs .btn { background: none; }
+.move-runs .btn.on { background: var(--accent); color: var(--on-accent); }
+.move-pace .btn { background: none; }
+.move-row .stick-play { min-width: 160px; min-height: 56px; justify-content: center; font-size: 20px; }
+/* While it is open the large view is the whole window. Held upright, the sticks are under the picture */
+.focus.moving .focus-box { width: 100%; height: 100%; border-radius: 0; padding: 8px 14px 0; gap: 8px 14px; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-areas: "head actions" "side side" "bar bar"; }
+.focus.moving :is(.focus-box > .tabs, .focus-box > .panel-body, .focus-box > .picker, .focus-box > .panel-title, .cam-switches, #backBtn, #prevCam, #nextCam) { display: none; }
+.focus.moving #focusRecBtn { min-width: 0; padding: 0 16px; }
+.focus.moving .focus-side { position: relative; container-type: inline-size; display: flex; padding-bottom: 0; align-items: center; }
 .focus.moving .focus-view { width: auto; max-width: 100%; height: 100%; max-height: none; }
-@media (max-aspect-ratio: 1/1) {
-  .focus.moving .focus-box { grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto auto auto minmax(0, 1fr); align-content: start;
-    grid-template-areas: "title done" "view view" "actions actions" "dash dash"; }
-  .focus.moving :is(.focus-box > .panel-title, #focusName) { grid-area: title; margin: 0; }
-  .focus.moving #focusMeta { display: none; }
-  .focus.moving .focus-view { width: 100%; height: auto; max-height: 40vh; }
-  .focus-box > .stick-pad { grid-area: dash; align-self: start; position: static; flex-wrap: wrap; justify-content: space-between; padding: 0 0 12px; overflow-y: auto; max-height: 100%; row-gap: 8px;
-    --size: min(150px, 17vh); }
-  .focus-box > .stick-pad .stick-dash { order: 1; flex: 1 0 100%; }
-  .focus-box > .stick-pad .stick-row { flex-wrap: wrap; }
-  .focus-box > .stick-pad .stick-at { order: 1; flex-basis: 100%; text-align: left; }
-  .focus-box > .stick-pad .stick-ends { margin-left: auto; }
+@media (max-height: 560px) {      /* the Pi's own screen, and a phone on its side */
+  .pos-strip { --pos: 100px; }
+  .move-bar { gap: 6px; padding-bottom: 6px; }
+  .move-row .stick-play { min-height: 48px; }
+  .focus.moving .focus-box { padding-top: 4px; gap: 6px 10px; }
+  .stick-pad { padding: 6px; }
 }
-:is(.pic, .focus-view):has(.stick-pad) > :is(.fps-badge, .turn-off, .focus-reset) { visibility: hidden; }
+@media (max-width: 900px) {
+  .move-setup { display: none; }      /* it is in the menu too */
+  .move-row .btn { padding: 0 10px; font-size: 15px; }
+  .move-row .stick-play { min-width: 104px; }
+}
+@media (max-aspect-ratio: 1/1) {
+  .pos-strip { --pos: 116px; }
+  .focus.moving .focus-box { grid-template-rows: auto auto auto minmax(0, 1fr); grid-template-areas: "head actions" "side side" "dash dash" "bar bar"; align-items: start; overflow-y: auto; }
+  .focus.moving .focus-view { width: 100%; height: auto; max-height: 36vh; }
+  .focus-box > .stick-pad { grid-area: dash; position: static; flex-wrap: wrap; justify-content: space-around; padding: 0; --size: min(150px, 17vh); }
+  .focus-box > .stick-pad .stick-mid { order: 1; flex: 1 0 100%; }
+  .move-row { flex-wrap: wrap; }
+  .move-bar.picked .move-row { display: none; }
+  .move-prog { padding: 10px 12px; font-size: 15px; white-space: nowrap; }
+  .move-row .stick-play { flex: 1 0 100%; }
+}
+@media (max-width: 520px) { .stick-close span { display: none; } .move-name { flex: 1; } .move-head { flex-wrap: wrap; } .rigs { order: 1; flex: 1 0 100%; } .rigs:empty { display: none; } }
+.focus.moving .focus-view > :is(.fps-badge, .turn-off, .focus-reset) { visibility: hidden; }
 .chip.stick { padding: 0 8px; }
 .stick-open { position: absolute; right: 60px; bottom: 8px; z-index: 1; width: 44px; min-height: 44px; padding: 0; border-radius: 12px; justify-content: center;
   color: var(--gg-text); background: color-mix(in srgb, var(--gg-picture) 72%, transparent); }

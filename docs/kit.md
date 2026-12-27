@@ -32,19 +32,24 @@ A plug-in for a slider or a gimbal says which ways it can move (`axes`), where i
 seconds, and stop. Multicam does the rest, the same for all of them (`moves.py`):
 
 - **Speed**, for each one, in % of the fastest it can go. **− and +** move it while they are held.
-- **Joystick**: a camera that is on one of them ("Camera on it", under Set up) gets a joystick button on its picture. It opens the camera large, with
-  a stick on each side and its move between them. The left stick slides, the right one pans and tilts. How far one is pushed is how fast it goes, up to
-  the speed that is set, and both work at once. When a gimbal stands on a slider that pans by itself, it is the gimbal that pans.
-  **1 to 4** keep places to come back to (hold one to change it), and **Centre** is straight ahead and level.
-- **Timeline**, between the sticks: **Keyframe** adds one where everything is now, at the end or where the line was tapped. Drag a keyframe to change when
-  it is reached: the ones beside it stay when they are. Tap one to change its time or pause, to go there, to set it to where the camera is, or to remove
-  it. The move plays once, a number of times or on repeat, and there and back if you like. Without that, each run begins with going back to the start.
-- **Keys** while it is open: the arrows pan and tilt, A and D slide, Space plays and stops, K adds a keyframe, 1 to 4 are the places, + and − the speed,
-  Esc closes it. **A controller**: the left stick slides, the right one pans and tilts, X adds a keyframe (while recording it marks, as always), Y plays
+- **Moving a camera on its picture** (`web/stick.js`): a camera that is on one of them ("Camera on it", under Set up) gets a button for it on its picture.
+  It opens the camera large, with a stick on each side. The left stick slides, the right one pans and tilts. How far one is pushed is how fast it goes,
+  up to the speed that is set, and both work at once. When a gimbal stands on a slider that pans by itself, it is the gimbal that pans. **Centre** is
+  straight ahead and level. A gimbal or a slider also keeps four places to come back to: keys 1 to 4, and buttons once one is kept.
+- **Its move**, under the picture (`web/timeline.js`): **Add this position** keeps where everything is now, with a small picture of what the camera sees.
+  Positions stand as far apart as the time between them. Drag one (with a finger: tap it first) to change when it is reached: the ones beside it stay when
+  they are. Tap one to change its time, its wait or its ease, swap it with the one beside it, go there, move it to where the camera is, put another one after it, or remove it. **Slower** and
+  **Faster** change the whole move. It plays once, a number of times or on repeat, and there and back if you like. Without that, each round
+  begins with going back to the start. The name at the top is for another move, a new one, or another name.
+- The **Kit** page lists the moves, to play or open them. The parts themselves are under **Set up** there.
+- **Keys** while it is open: the arrows pan and tilt, A and D slide, Space plays and stops, K adds a position, 1 to 4 are the places, + and − the speed,
+  Esc closes it. **A controller**: the left stick slides, the right one pans and tilts, X adds a position (while recording it marks, as always), Y plays
   and stops, the D-pad goes from button to button. **A touchpad**: two fingers over a stick push it along.
 - **With a scene**: a scene can start a move ("Then play", under Scenes) once everything is in its place. The next scene ends it.
-- **Moves** are made of keyframes, each with the time to get there and a pause. One move can take several sliders and gimbals along, and they
-  arrive together. Moves that share nothing can play at the same time. **Go** on a keyframe uses it as a place to come back to, as on a PTZ.
+- **Moves** are made of positions, each with the time to get there and a wait. One move can take several sliders and gimbals along, and they
+  arrive together. Moves that share nothing can play at the same time.
+  **Ease** is how many seconds it takes to slow down at a position and to pick up speed again (1 at first, 0 to 5). Where an axis goes on the same way without a
+  wait it doesn't stop, its speed only changes. Multicam works out the speeds (`Moves._passing`), the plug-in follows the way it is given (`along`, in Studio's `prelude.js`). **Go there** uses a position as a place to come back to, as on a PTZ.
 - A move never asks anything to go faster than it can: the time gets longer instead. If one of them is lost or doesn't arrive, all of them stop.
 - Moving one by hand while a move has it stops that move.
 - **Camera on it** (under Set up): while live switching is on and that camera is live, another one is made live about a second before
@@ -77,8 +82,9 @@ seconds, and stop. Multicam does the rest, the same for all of them (`moves.py`)
 | `POST /api/kit/{id}/jog` | `{axis, way: -1 or 1, on}`: `on` is `true` again every 500 ms, then `false` |
 | `POST /api/kit/{id}/drive` | `{ways: {axis: -1 to 1}}`: the joystick. Again several times a second, and all 0 to let go |
 | `POST /api/kit/{id}/spot` | `{spot: 0 to 3, keep}`: go to that place, or with `keep: true` keep where it is now there |
-| `POST /api/moves` | `{name, devices}`: a new move. `PATCH` `{name, back, runs, pace, seconds}` (`runs`: 0 is until it is stopped; `seconds`: one for each keyframe) and `DELETE` on `/api/moves/{id}` |
-| `POST /api/moves/{id}/frame` | `{}` adds a keyframe where everything is, `{time}` puts it that many seconds from the start. `{at: {device: {axis: where}}}` gives the places as numbers. `{frame, here, seconds, hold, remove}` changes one |
+| `POST /api/moves` | `{name, devices}`: a new move. `PATCH` `{name, back, runs, pace, seconds, order, ease}` (`runs`: 0 is until it is stopped; `seconds`: one for each position; `order`: the numbers they have now, in the new order; `ease`: for all of them) and `DELETE` on `/api/moves/{id}` |
+| `POST /api/moves/{id}/frame` | `{}` adds a position where everything is, `{time}` puts it that many seconds from the start. `{at: {device: {axis: where}}}` gives the places as numbers. `{frame, here, seconds, hold, ease, remove}` changes one |
+| `GET /api/moves/{id}/pictures/{pic}.jpg` | what the camera saw at a position (`pic` in it, if there was a picture) |
 | `POST /api/moves/{id}/play`, `/stop`, `/go` | play it, stop it, or go to `{frame}` |
 | `POST /api/kit/{id}/stop`, `POST /api/kit/stop` | stop one, or everything |
 | `PATCH`, `DELETE /api/kit/{id}` | change it (`name`, `options`, `beside`, `speed`, `camera`), remove it |
@@ -101,5 +107,5 @@ http://127.0.0.1:8390 --far 10` moves what is on it a little and says how well t
 
 With pretend kit and Studio's real runner: `tests/test_kit.py`, `tests/test_moves.py`, and `python tests/e2e_kit.py <Studio, built>` in a browser at computer, phone and
 Raspberry Pi sizes. On real kit, over Bluetooth from a Windows laptop: one DJI RS 4 with the buttons, the joystick and the saved places, and one iFootage Shark Slider Nano II with the
-joystick, and both together in a move with four keyframes. Not yet on real kit: moves from a scene, a controller, the choice for live cameras, a light or a camera, or
+joystick, and both together in a move with four positions. Not yet on real kit: moves from a scene, a controller, the choice for live cameras, a light or a camera, or
 anything from a Mac or a Raspberry Pi.

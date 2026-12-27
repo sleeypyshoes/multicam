@@ -233,7 +233,7 @@ async def test_a_scene_starts_a_move(room):
     desk, machine = await two_scenes(room)
     m = await room.moves.add("Slow slide", [room.one])
     for at in (10, 30):
-        m["frames"].append({"at": {room.one: {"slide": float(at)}}, "seconds": 4.0, "hold": 0.0})
+        m["frames"].append({"at": {room.one: {"slide": float(at)}}, "seconds": 4.0, "hold": 0.0, "ease": 0.0, "name": "AB"[len(m["frames"])]})
     await room.moves.change(m["id"], {"runs": 0})
     with pytest.raises(LightError):
         await room.scenes.change(desk["id"], {"plays": "nothing"})
