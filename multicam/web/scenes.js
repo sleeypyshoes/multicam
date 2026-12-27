@@ -46,9 +46,9 @@ function renderScenes() {
 
 // ----- how far a scene is there: looked up each time, so it never says "set" once somebody changed something
 const nearly = (d, at) => d.axes.every((a) => at[a.key] === undefined || Math.abs((d.at?.[a.key] ?? Infinity) - at[a.key]) <= (a.max - a.min) * 0.005);
-const sameLight = (light, want) => light.state.on === want.on && (!want.on || (light.state.brightness === want.brightness && (light.kind === "white" || light.state.mode === want.mode)
+const sameLight = (light, want) => light.state.on === want.on && (!want.on || light.kind === "switch" || (light.state.brightness === want.brightness && (light.kind === "dim" || ((light.kind === "white" || light.state.mode === want.mode)
   && (want.mode === "colour" && light.kind !== "white" ? light.state.hue === want.hue && light.state.saturation === want.saturation
-    : Math.abs(light.state.kelvin - Math.min(light.kelvin_range[1], Math.max(light.kelvin_range[0], want.kelvin))) < 100)));
+    : Math.abs(light.state.kelvin - Math.min(light.kelvin_range[1], Math.max(light.kelvin_range[0], want.kelvin))) < 100)))));
 /** [{what, state: "ok" | "wait" | "bad" | "off", says}] for each part of a scene. */
 function sceneRows(scene) {
   const going = scenes.going?.id === scene.id, not = going ? "wait" : "off", rows = [];

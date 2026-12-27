@@ -1095,6 +1095,17 @@ html:not(.clean) .badge.held { display: none; }   /* the strip shows it */
 #lightBatteries .cam-row .info { flex: 1 1 120px; }
 .battery-level { font-size: 18px; font-variant-numeric: tabular-nums; }
 .light-form { max-width: 480px; }
+.home-pick { display: flex; flex-direction: column; gap: 10px; }
+.home-pick h3, .home-pick h4 { margin: 0; }
+.home-pick h4 { margin-top: 8px; font-size: 15px; color: var(--muted); }
+.home-pick details { display: flex; flex-direction: column; }
+.home-pick details > * + * { margin-top: 10px; }
+.home-pick summary { min-height: 48px; display: flex; align-items: center; cursor: pointer; font-weight: 600; }
+.home-pick summary::before { content: "▸"; width: 1.4em; }
+.home-pick details[open] > summary::before { content: "▾"; }
+.home-added { flex: none; padding: 0 12px; }
+.home-steps { margin: 0; padding-left: 1.4em; }
+.home-steps a { color: inherit; }
 
 /* ---------- kit that plug-ins control (kit.js) ---------- */
 .btn.kit-stop, .light-card .btn.kit-stop:not(.on), .kit-row .btn.kit-stop { background: var(--text); color: var(--bg); font-weight: 700; }      /* found at a glance, and red stays for recording */

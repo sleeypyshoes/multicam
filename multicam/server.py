@@ -1039,6 +1039,30 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
             data = await fields(request)
             return {"id": (await lights.add(data.get("key"), data.get("name"), data.get("kind")))["id"]}
 
+        @routes.get("/api/lights/home")
+        @light_errors
+        async def home_find(_request):
+            """What Home Assistant has: {found: [{entity, name, area, kind, plug, away, added}]}."""
+            return {"found": await lights.find_home()}
+
+        @routes.post("/api/lights/home")
+        @light_errors
+        async def home_link(request: web.Request):
+            """{url, token}: tried first, then kept on this computer. No answer ever has the token in it."""
+            data = await fields(request)
+            await lights.link_home(data.get("url"), data.get("token"))
+
+        @routes.delete("/api/lights/home")
+        @light_errors
+        async def home_unlink(_request):
+            await lights.unlink_home()
+
+        @routes.post("/api/lights/home/add")
+        @light_errors
+        async def home_add(request: web.Request):
+            """{entity}: one of those found. It is then a light like the others."""
+            return {"id": (await lights.add_home((await fields(request)).get("entity")))["id"]}
+
         @routes.post("/api/lights/all")
         @light_errors
         async def lights_all(request: web.Request):
@@ -1479,6 +1503,8 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
     async def on_startup(_app):
         manager.start()
         lights.batteries.watch()
+        if lights.home and not (manager.carry and manager.carry.elsewhere):
+            lights.home.watch()
         if manager.updater:
             manager.updater.start()
         if lan:

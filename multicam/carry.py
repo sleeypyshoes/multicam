@@ -25,7 +25,7 @@ from typing import TYPE_CHECKING, Any, Iterable
 from . import suite
 from .kit import KitError
 from .kit.camera import PREFIX
-from .lights import KIT, MOST_LIGHTS
+from .lights import HOME, KIT, MOST_LIGHTS
 
 if TYPE_CHECKING:
     from .cameras import Camera
@@ -206,6 +206,8 @@ class Carry:
                 cam.state.error = cam.state.note = None
 
     def _take_up(self) -> None:
+        if self.m.lights.home:
+            self.m.lights.home.watch()
         for d in self.m.kit.devices:
             d.start()
         for cam in self.m.cameras:
@@ -347,7 +349,7 @@ class Carry:
             notes.append("Press Find batteries once on this computer")
 
         def reached(light: dict[str, Any]) -> bool:
-            return not light["address"].startswith(KIT)
+            return not light["address"].startswith((KIT, HOME))
         keys, lost = join_keys(self._keys(), theirs["keys"], {x["address"] for x in both["lights"].values() if reached(x)}, mine_first)
         if lost:
             gone = [k for k, x in both["lights"].items() if x["address"] in lost]
@@ -367,6 +369,8 @@ class Carry:
             if p not in on:
                 called = next(e["name"] for e in (*both["devices"].values(), *both["cameras"].values()) if p in (e.get("plugin"), str(e.get("driver")).removeprefix(PREFIX)))
                 notes.append(f"{called} needs its plug-in switched on here: Settings, Plug-ins")
+        if any(x["address"].startswith(HOME) for x in both["lights"].values()) and m.lights.home and not m.lights.home.link:
+            notes.append("Connect Home Assistant once on this computer, under Lights. Its access key never leaves the computer it was typed in on")
         live = mine["live"] if mine_first or nothing else theirs["live"]
         files = {"lights-mesh.json": keys, "lights.json": {"lights": list(both["lights"].values()), "looks": list(both["looks"].values())},
                  "batteries.json": list(near.values()), "kit.json": {"devices": list(both["devices"].values()), "moves": list(both["moves"].values()), "live": live},
