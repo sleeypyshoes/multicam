@@ -343,6 +343,11 @@ async def connect():
     first = d.worker
     air.clients[0].lose()
     await until(lambda: d.ready and d.worker is not first)
+    faint = await kit.add("mine.ble", "Faint", {"address": "DD"})      # heard, but not yet who it is
+    air.near["DD"] = ("DD", "", [], -80)
+    await until(lambda: "Not reached" in faint.problem)
+    air.near["DD"] = ("DD", "Shark Mini", [], -80)
+    await until(lambda: faint.ready)
     await kit.close()
     assert not air.clients
 
