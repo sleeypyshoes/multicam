@@ -151,7 +151,7 @@ def changed(said: dict[str, Any], state: dict[str, Any]) -> dict[str, Any]:
     return {**out, **{k: v for k, v in now.items() if not _near(k, v, state[k])}}
 
 
-def command(entity: str, state: dict[str, Any], attributes: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+def command(entity: str, state: dict[str, Any], attributes: dict[str, Any], glide: float | None = None) -> tuple[str, dict[str, Any]]:
     """The service that sets a light like this, and its data."""
     kind, _ = can(entity, attributes)
     if not state["on"] or (kind != "switch" and not state["brightness"]):
@@ -164,7 +164,7 @@ def command(entity: str, state: dict[str, Any], attributes: dict[str, Any]) -> t
     elif kind in ("colour", "white"):
         data["color_temp_kelvin"] = state["kelvin"]
     if int(attributes.get("supported_features") or 0) & TRANSITION:
-        data["transition"] = STEP
+        data["transition"] = STEP if glide is None else glide
     return "turn_on", data
 
 
@@ -287,6 +287,9 @@ class Home:
         self._told = asyncio.Event()        # how they all are has come, after subscribing
         self._task: asyncio.Task | None = None
         self._asking = asyncio.Lock()
+        # Called with {entity: {url, mac, seg}} for the picked ones that are strips on a WLED controller (wled.py)
+        self.strips_found: Callable[[dict[str, dict[str, Any]]], None] | None = None
+        self._looked: set[str] = set()      # those that it was looked up for
         try:
             data = json.loads(self.file.read_text(encoding="utf-8"))
             self.link = {"url": clean_url(data["url"]), "token": str(data["token"])}
@@ -320,6 +323,7 @@ class Home:
         elif self.ready:
             try:
                 await self._subscribe()
+                await self._look_for_strips()
             except HomeError as exc:
                 log.info("Home Assistant: %s", exc)      # the connection is gone, and is made again with the new ones
         else:
@@ -334,6 +338,8 @@ class Home:
                     await self._subscribe()
                     self.ready, self.problem, wait = True, "", AGAIN[0]
                     self._heard(self._picked())
+                    self._looked.clear()
+                    await self._look_for_strips()
                     await self._line.over()
                     self.problem = AWAY
             except HomeError as exc:
@@ -378,6 +384,27 @@ class Home:
             if old:
                 await line.ask("unsubscribe_events", subscription=old)
 
+    async def _look_for_strips(self) -> None:
+        line, new = self._line, {e for e in self._picked() if e.startswith("light.")} - self._looked
+        if not line or not new or not self.strips_found:
+            return
+        self._looked |= new
+        try:
+            entities = {e["entity_id"]: e for e in await line.ask("config/entity_registry/list") if e["entity_id"] in new}
+            devices = {d["id"]: d for d in await line.ask("config/device_registry/list")}
+        except (HomeError, KeyError, TypeError) as exc:      # they work as lamps then
+            log.info("where the LED strips are: %r", exc)
+            return
+        found = {}
+        for entity, e in entities.items():
+            device = devices.get(e.get("device_id")) or {}
+            mac = next((i[1] for i in device.get("identifiers") or [] if len(i) == 2 and i[0] == "wled"), None)
+            seg = re.fullmatch(rf"{re.escape(str(mac))}_(\d{{1,2}})", str(e.get("unique_id")))      # without a number: all of them together
+            if mac and seg and str(device.get("configuration_url") or "").startswith("http://"):
+                found[entity] = {"url": device["configuration_url"], "mac": str(mac).lower(), "seg": int(seg[1])}
+        if found:
+            self.strips_found(found)
+
     def _event(self, number: int, event: dict[str, Any]) -> None:
         if number != self._subscribed[0]:
             return
@@ -413,7 +440,8 @@ class Home:
             return GONE
         return UNPLUGGED if self.states[entity]["s"] == "unavailable" else ""
 
-    async def send(self, entity: str, state: dict[str, Any]) -> None:
+    async def send(self, entity: str, state: dict[str, Any], glide: float | None = None) -> None:
+        """``glide``: seconds it may take to get there."""
         if not is_ours(entity) or entity not in self._picked():
             raise HomeError("That wasn't picked, so it is left alone")
         until = asyncio.get_running_loop().time() + CONNECT      # Multicam, or the connection, may just have started
@@ -423,7 +451,7 @@ class Home:
         if why or not self._line:
             raise HomeError(why or AWAY)
         now = self.states[entity]
-        service, data = command(entity, state, now["a"])
+        service, data = command(entity, state, now["a"], glide)
         if not data and now["s"] == ("on" if service == "turn_on" else "off"):
             return      # a plug that is so already
         await self._line.ask("call_service", domain=entity.split(".")[0], service=service, service_data=data, target={"entity_id": entity})

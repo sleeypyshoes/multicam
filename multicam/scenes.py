@@ -10,6 +10,7 @@ Beside the config: scenes.json, and a folder with a picture from each camera (to
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
 import logging
 import re
@@ -25,7 +26,7 @@ from .gone import CHANGED, DELETED, SCENE, free_name
 from .kit import Kit, KitError, LiveThere
 from .kit.moves import HAND, LATE, SETTLE, STEP, eased
 from .kit.worker import number
-from .lights import LightError, Lights, checked, text
+from .lights import LightError, Lights, checked, read_animation, text
 
 if TYPE_CHECKING:
     from .manager import CameraManager
@@ -58,6 +59,7 @@ def read_scene(e: dict[str, Any]) -> dict[str, Any]:
     lights, places = e["lights"], e["places"]
     return {"id": str(e["id"]), "name": text(e["name"], "A name"), "project": text(e["project"], "A project", empty=True, most=80),
             "lights": None if lights is None else {str(k): checked({}, v, "colour") for k, v in lights.items()},
+            "animation": read_animation(e.get("animation")) if lights else None,
             "places": None if places is None else {str(d): {str(k): float(v) for k, v in at.items() if number(v)} for d, at in places.items()},
             "live": str(e["live"] or ""), "seconds": fade(e["seconds"]), "plays": str(e.get("plays") or ""),
             "pictures": [str(c) for c in e.get("pictures") or [] if ID.fullmatch(str(c))], "room": e.get("room") is True, "saved": int(e["saved"])}
@@ -75,7 +77,8 @@ def read_order(data: Any) -> dict[str, Any] | None:
         return None
     try:
         parts = [{"id": text(p["id"], "A part", most=40), "name": text(p["name"], "A part", most=80), "scene": str(p.get("scene") or ""),
-                  "scene_name": text(p.get("scene_name") or "", "A name", empty=True)} for p in data["parts"][:MOST_PARTS]]
+                  "scene_name": text(p.get("scene_name") or "", "A name", empty=True), "look": str(p.get("look") or ""),
+                  "look_name": text(p.get("look_name") or "", "A name", empty=True)} for p in data["parts"][:MOST_PARTS]]
         out = {"project": text(data["project"], "A project", most=40), "name": text(data["name"], "A project", most=80), "parts": parts,
                "part": str(data.get("part") or "")}
     except (KeyError, TypeError, AttributeError) as exc:
@@ -183,11 +186,12 @@ class Scenes:
         old = old or same
         switcher = self._m.switcher
         live = switcher.live()
-        lights = {x["id"]: dict(x["state"]) for x in self._lights.lights} if data.get("lights") is True else None
+        lights = {x["id"]: copy.deepcopy(x["state"]) for x in self._lights.lights} if data.get("lights") is True else None
         places = self._here() if data.get("kit") is True else None
         if places is not None and old and old["places"]:      # one that isn't answering now keeps the place it had
             places = {**{d: at for d, at in old["places"].items() if any(x.entry["id"] == d for x in self._kit.devices)}, **places}
         scene = {"id": old["id"] if old else uuid.uuid4().hex[:8], "name": name, "project": project, "lights": lights or None, "places": places or None,
+                 "animation": copy.deepcopy(self._lights.show.now) if lights else None,
                  "live": live.id if data.get("live") is True and switcher.on and live else "", "seconds": seconds,
                  "plays": old["plays"] if old else "", "pictures": [], "room": old["room"] if old else False, "saved": int(time.time() * 1000)}
         if not scene["lights"] and not scene["places"] and not scene["live"]:
@@ -436,7 +440,7 @@ class Scenes:
         s = self._m.switcher
         try:
             async with asyncio.TaskGroup() as together:
-                together.create_task(self._lights.fade(scene["lights"] or {}, scene["seconds"]))
+                together.create_task(self._lights.fade(scene["lights"] or {}, scene["seconds"], scene.get("animation")))
                 moved = together.create_task(self._move({d: at for d, at in to.items() if d not in last}, scene["seconds"], orders))
             astray = moved.result()
             if target:
@@ -588,7 +592,7 @@ class Scenes:
         self.changed()
 
     async def part(self, part_id: Any, tell: bool = True) -> dict[str, Any]:
-        """The part that is filmed now: its scene, if it has one. ``tell``: Studio too, so that recordings go into that part.
+        """The part that is filmed now: its scene or its look, if it has one. ``tell``: Studio too, so that recordings go into that part.
         Says whether Studio heard it. When it was Studio that asked, nobody is there to be asked about a live camera: ``asks`` names it."""
         part = next((p for p in self.order["parts"] if p["id"] == part_id), None) if self.order else None
         if not self.order or not part:
@@ -603,6 +607,10 @@ class Scenes:
                 if tell:
                     raise
                 out["asks"] = exc.camera.name
+        elif part["look"]:
+            if not any(x["id"] == part["look"] for x in self._lights.looks):
+                raise LightError(f"The look {part['look_name'] or 'for this part'} isn't on this computer")
+            self._lights.use_look(part["look"])
         self.order["part"] = part["id"]
         self.changed()
         await self.save()

@@ -118,7 +118,7 @@ def from_another_website(request: web.Request) -> bool:
     return not theirs or not (theirs in ours or (theirs in LOCAL_NAMES and ours & LOCAL_NAMES))
 
 
-CARRIED = re.compile(r"/api/(lights|looks|removed|batteries|kit|moves|scenes)(/|$)|/api/cameras$")
+CARRIED = re.compile(r"/api/(lights|looks|animations|removed|batteries|kit|moves|scenes)(/|$)|/api/cameras$")
 
 
 @web.middleware
@@ -1078,8 +1078,75 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
         @routes.post("/api/lights/{light_id}/state")
         @light_errors
         async def lights_set(request: web.Request):
-            """Any of {on, mode, brightness, kelvin, hue, saturation}. Answers at once; {type: "lights"} on /ws says how it went."""
+            """Any of {on, mode, brightness, kelvin, hue, saturation, effect: {name, speed, ...}}. Answers at once; {type: "lights"} on /ws says how it went."""
             lights.set(request.match_info["light_id"], await fields(request))
+
+        @routes.get("/api/lights/{light_id}/effects")
+        @light_errors
+        async def lights_effects(request: web.Request):
+            """What a strip can do: {effects, palettes, listens}."""
+            return lights.effects(request.match_info["light_id"])
+
+        @routes.post("/api/lights/{light_id}/strip")
+        @light_errors
+        async def lights_cut(request: web.Request):
+            """{first, last}: the LEDs of the whole row that are this strip, counted from 1."""
+            data = await fields(request)
+            await lights.cut_strip(request.match_info["light_id"], data.get("first"), data.get("last"))
+
+        @routes.post("/api/lights/strips")
+        @light_errors
+        async def strips_look(request: web.Request):
+            """{url} of a WLED controller: {url, mac, name, strips: [{seg, name, leds, added}]}."""
+            return await lights.look_for_strips((await fields(request)).get("url"))
+
+        @routes.post("/api/lights/strips/add")
+        @light_errors
+        async def strips_add(request: web.Request):
+            """{url, seg}"""
+            data = await fields(request)
+            return {"id": (await lights.add_strip(data.get("url"), data.get("seg")))["id"]}
+
+        @routes.post("/api/lights/animate")
+        @light_errors
+        async def lights_animate(request: web.Request):
+            """An animation (animate.py) for the lights in it, or for those that are on. change: true changes the one that is on."""
+            return {"animation": lights.animate(await fields(request))}
+
+        @routes.post("/api/lights/still")
+        @light_errors
+        async def lights_still(_request):
+            """Ends the animation. Every light is how it is set."""
+            lights.still()
+
+        @routes.post("/api/lights/back")
+        @light_errors
+        async def lights_back(_request):
+            """As the lights were before the last change."""
+            await lights.put_back()
+
+        @routes.put("/api/lights/places")
+        @light_errors
+        async def lights_places(request: web.Request):
+            """{id: [x, y]}, or for a strip [x, y, x, y] from its first LED to its last. From 0 to 1, seen from the front."""
+            await lights.put_places(await fields(request))
+
+        @routes.post("/api/animations")
+        @light_errors
+        async def animations_save(request: web.Request):
+            """{name, animation?, replace?}: the one that is on, or the one that is sent. 409 with exists: true if there is one of that name."""
+            data = await fields(request)
+            return {"id": (await lights.save_animation(data.get("name"), data.get("animation"), data.get("replace") is True))["id"]}
+
+        @routes.post("/api/animations/{animation_id}/use")
+        @light_errors
+        async def animations_use(request: web.Request):
+            lights.use_animation(request.match_info["animation_id"])
+
+        @routes.delete("/api/animations/{animation_id}")
+        @light_errors
+        async def animations_remove(request: web.Request):
+            await lights.remove_animation(request.match_info["animation_id"])
 
         @routes.patch("/api/lights/{light_id}")
         @light_errors
@@ -1551,6 +1618,8 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
         lights.batteries.watch()
         if lights.home and not (manager.carry and manager.carry.elsewhere):
             lights.home.watch()
+        if not (manager.carry and manager.carry.elsewhere):
+            lights.watch()
         if manager.updater:
             manager.updater.start()
         if lan:

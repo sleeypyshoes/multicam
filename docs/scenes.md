@@ -51,7 +51,7 @@ Beside the config: `scenes.json`, and the pictures in `scenes/`. A scene or a lo
 | `POST /api/removed/{undo}/restore`, `DELETE /api/removed/{undo}` | put it back, with the id it had; delete it for good |
 | `POST /api/scenes/{id}/line_up` | `{device, others}`: where it is now is right. `others`: shift the other scenes by as much |
 | `GET /api/scenes/{id}/pictures/{camera or room}.jpg`, `POST /api/scenes/{id}/room` | its pictures, and a new photo of the room |
-| `PUT /api/scenes/order` | from Studio: `{project, name, parts: [{id, name, scene, scene_name}], part}` |
+| `PUT /api/scenes/order` | from Studio: `{project, name, parts: [{id, name, scene, scene_name}], part}`. A part can have `look` and `look_name` in place of a scene |
 | `POST /api/scenes/part` | `{part, tell}`: this part is filmed now. `tell: false` is for Studio, which knows. If the live camera has to move, that answers `asks` with its name, and nothing moves |
 
 ## Tried so far

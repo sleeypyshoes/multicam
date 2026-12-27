@@ -25,7 +25,7 @@ from typing import TYPE_CHECKING, Any, Iterable
 from . import suite
 from .kit import KitError
 from .kit.camera import PREFIX
-from .lights import HOME, KIT, MOST_LIGHTS
+from .lights import HOME, KIT, MOST_LIGHTS, STRIP
 
 if TYPE_CHECKING:
     from .cameras import Camera
@@ -208,6 +208,7 @@ class Carry:
     def _take_up(self) -> None:
         if self.m.lights.home:
             self.m.lights.home.watch()
+        self.m.lights.watch()
         for d in self.m.kit.devices:
             d.start()
         for cam in self.m.cameras:
@@ -254,7 +255,7 @@ class Carry:
         m = self.m
         return copy.deepcopy({
             "cameras": [m.entry_of(c) for c in m.cameras if self.moving(c)], "config": {k: m.config[k] for k in SAME_FOR_ALL if k in m.config},
-            "lights": m.lights.lights, "looks": m.lights.looks, "batteries": m.lights.batteries.all,
+            "lights": m.lights.lights, "looks": m.lights.looks, "animations": m.lights.animations, "batteries": m.lights.batteries.all,
             "devices": [d.entry for d in m.kit.devices], "moves": m.kit.moves.moves, "live": m.kit.moves.live, "scenes": m.scenes.scenes})
 
     async def give(self) -> dict[str, Any]:
@@ -274,7 +275,7 @@ class Carry:
 
     @staticmethod
     def _names(own: dict[str, Any]) -> set[str]:
-        return {f"{kind}/{e['id']}" for kind in ("cameras", "lights", "looks", "batteries", "devices", "moves", "scenes") for e in own[kind]}
+        return {f"{kind}/{e['id']}" for kind in ("cameras", "lights", "looks", "animations", "batteries", "devices", "moves", "scenes") for e in own[kind]}
 
     async def take(self, theirs: dict[str, Any], mine_first: bool = False) -> dict[str, Any]:
         """Puts another computer's set-up with this one's. ``mine_first``: this one went on by itself meanwhile, so it knows best.
@@ -326,8 +327,9 @@ class Carry:
             twice = {here[e["address"]]: str(e["id"]) for e in theirs[kind] if e["address"] in here and e["id"] not in ids}
             mine = renamed(mine, twice)
 
+        theirs.setdefault("animations", [])      # an older Multicam has none
         both = {kind: joined(by_id(mine[kind]), by_id(theirs[kind]), agreed, kind, mine_first)
-                for kind in ("cameras", "lights", "looks", "batteries", "devices", "moves", "scenes")}
+                for kind in ("cameras", "lights", "looks", "animations", "batteries", "devices", "moves", "scenes")}
 
         # What is only true on one computer
         for kind in ("cameras", "devices"):
@@ -349,7 +351,7 @@ class Carry:
             notes.append("Press Find batteries once on this computer")
 
         def reached(light: dict[str, Any]) -> bool:
-            return not light["address"].startswith((KIT, HOME))
+            return not light["address"].startswith((KIT, HOME, STRIP))
         keys, lost = join_keys(self._keys(), theirs["keys"], {x["address"] for x in both["lights"].values() if reached(x)}, mine_first)
         if lost:
             gone = [k for k, x in both["lights"].items() if x["address"] in lost]
@@ -372,7 +374,8 @@ class Carry:
         if any(x["address"].startswith(HOME) for x in both["lights"].values()) and m.lights.home and not m.lights.home.link:
             notes.append("Connect Home Assistant once on this computer, under Lights. Its access key never leaves the computer it was typed in on")
         live = mine["live"] if mine_first or nothing else theirs["live"]
-        files = {"lights-mesh.json": keys, "lights.json": {"lights": list(both["lights"].values()), "looks": list(both["looks"].values())},
+        files = {"lights-mesh.json": keys, "lights.json": {"lights": list(both["lights"].values()), "looks": list(both["looks"].values()),
+                                                                     "animations": list(both["animations"].values())},
                  "batteries.json": list(near.values()), "kit.json": {"devices": list(both["devices"].values()), "moves": list(both["moves"].values()), "live": live},
                  "scenes.json": {"scenes": list(both["scenes"].values()), "order": m.scenes.order}}
         return files, list(both["cameras"].values()), config, notes, names

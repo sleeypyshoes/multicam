@@ -46,7 +46,8 @@ function renderScenes() {
 
 // ----- how far a scene is there: looked up each time, so it never says "set" once somebody changed something
 const nearly = (d, at) => d.axes.every((a) => at[a.key] === undefined || Math.abs((d.at?.[a.key] ?? Infinity) - at[a.key]) <= (a.max - a.min) * 0.005);
-const sameLight = (light, want) => light.state.on === want.on && (!want.on || light.kind === "switch" || (light.state.brightness === want.brightness && (light.kind === "dim" || ((light.kind === "white" || light.state.mode === want.mode)
+const sameEffect = (light, want) => !want.effect || !light.state.effect || JSON.stringify(want.effect) === JSON.stringify(light.state.effect);
+const sameLight = (light, want) => light.state.on === want.on && sameEffect(light, want) && (!want.on || light.kind === "switch" || (light.state.brightness === want.brightness && (light.kind === "dim" || ((light.kind === "white" || light.state.mode === want.mode)
   && (want.mode === "colour" && light.kind !== "white" ? light.state.hue === want.hue && light.state.saturation === want.saturation
     : Math.abs(light.state.kelvin - Math.min(light.kelvin_range[1], Math.max(light.kelvin_range[0], want.kelvin))) < 100)))));
 /** [{what, state: "ok" | "wait" | "bad" | "off", says}] for each part of a scene. */
@@ -128,8 +129,8 @@ function renderSceneBar() {
     ...(scenes.all.length ? [el("button", { class: "btn", onclick: () => openReady() }, "Get ready"), el("button", { class: "btn quiet", onclick: () => openScenes("list") }, "Change or delete")] : []),
     inOrder && next ? el("button", { class: "btn primary scene-next", onclick: () => goPart(next) }, el("span", {}, at < 0 ? `Start: ${next.name}` : `Next: ${next.name}`), icon("next")) : null]);
   const tiles = bar.querySelector(".scene-tiles"), on = scenes.going?.id || scenes.now;
-  fill(tiles, [inOrder, order?.parts, order?.part, inOrder ? null : on, scenes.all.map((s) => [s.id, s.name, s.project, s.live, s.saved, s.pictures]), state.cameras.map((c) => [c.name, c.rotation])], () => (inOrder
-    ? order.parts.map((p, i) => { const s = sceneById(p.scene); return sceneTile(p.id, `${i + 1}. ${p.name}`, s ? s.name : p.scene ? `${p.scene_name} isn’t on this computer` : "No scene", s, p.id === order.part, () => goPart(p)); })
+  fill(tiles, [inOrder, order?.parts, order?.part, inOrder ? null : on, scenes.all.map((s) => [s.id, s.name, s.project, s.live, s.saved, s.pictures]), studio.looks.map((l) => [l.id, l.name]), state.cameras.map((c) => [c.name, c.rotation])], () => (inOrder
+    ? order.parts.map((p, i) => { const s = sceneById(p.scene), look = studio.looks.find((l) => l.id === p.look), other = p.scene_name || p.look_name; return sceneTile(p.id, `${i + 1}. ${p.name}`, s ? s.name : look ? `Lights: ${look.name}` : other ? `${other} isn’t on this computer` : "No scene", s, p.id === order.part, () => goPart(p)); })
     : scenes.all.length ? sceneList().map((s) => { const cam = state.cameras.find((c) => c.id === s.live); return sceneTile(s.id, s.name, s.project || (cam ? `${cam.name} goes live` : "Live camera left as it is"), s, s.id === on, () => goScene(s)); })
       : [el("p", { class: "hint" }, "Set the lights, sliders, gimbals and live camera how you like them, then save them as a scene. One press brings them all back.")]));
   const chosen = tiles.querySelector(".on")?.dataset.key;      // kept in sight when it changes, not when somebody scrolls
