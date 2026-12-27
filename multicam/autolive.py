@@ -26,6 +26,7 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 SOURCE = "auto"
+SCRIPT = "script"       # a mark in the prompter's script: Auto goes on from it as from its own cuts
 # These, and how a camera is drawn (_next), are the same in AnySync's autocut.js: change both.
 # How quickly it cuts: the usual length of the main camera's shots and of the others' in seconds, and the shortest
 PACES = {"calm": (15.0, 9.0, 6.0), "normal": (10.0, 7.0, 5.0), "quick": (6.5, 4.0, 3.0)}
@@ -67,6 +68,7 @@ class Auto:
         self._quiet_since = 0.0
         self._heard_at = -math.inf
         self._gone_since: float | None = None
+        self._theirs_until = -math.inf          # a person's cut stays until then
 
     @staticmethod
     def _now() -> float:
@@ -153,8 +155,21 @@ class Auto:
             self._shots.append(live.id)
         self._seen_pause = self._cut_at = None
         self._want = self._length(live)
-        if source not in (SOURCE, "kit", "camera_off"):
+        if source not in (SOURCE, SCRIPT, "kit", "camera_off"):
             self._want = max(HELD, self._want)
+            self._theirs_until = self._since + HELD
+
+    def marked(self, cam) -> str:
+        """The script has a mark for this camera here, or for Auto itself (None). "cut": do it. Else why not: Auto is "off", a person
+        chose the live one a moment ago ("held"), or it has no picture for the edit now or turns round ("not_now")."""
+        if not self.on:
+            return "off"
+        if self._now() < self._theirs_until:
+            return "held"
+        if cam is None:
+            self._want = 0.0                    # at the next good moment
+            return "auto"
+        return "cut" if cam is self.s.live() or cam in self._choices() else "not_now"
 
     def _length(self, cam) -> float:
         main, other, shortest = PACES[self.pace]

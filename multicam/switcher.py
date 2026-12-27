@@ -17,7 +17,7 @@ import time
 from collections import deque
 from typing import TYPE_CHECKING, Any
 
-from .autolive import SOURCE as AUTO, Auto
+from .autolive import SCRIPT, SOURCE as AUTO, Auto
 from .cameras import CameraError
 from .takes import now_iso, stamp
 
@@ -173,6 +173,19 @@ class Switcher:
             return "counting"
         self._do_cut(target, False, source)
         return "cut"
+
+    def script(self, camera_id: str | None) -> str:
+        """The reader got to a camera mark in the script (None: one that gives it back to Auto). Only while Auto chooses, and never
+        over a person's own cut. Returns "cut" or "already", or why nothing was cut (Auto.marked)."""
+        cam = self._camera(camera_id) if camera_id else None
+        if camera_id and cam is None:
+            raise CameraError("No such camera")
+        what = self.auto.marked(cam)
+        if what != "cut":
+            return what
+        if self.pending:                        # Auto's own, or it would have been held
+            self._cancel()
+        return self.cut(cam.id, countdown=False, source=SCRIPT)
 
     def _fire(self) -> None:
         self._timer = None

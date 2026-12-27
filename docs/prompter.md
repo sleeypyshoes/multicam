@@ -287,7 +287,7 @@ Every cut, on `/ws`:
 
 `take_id` is null when nothing is recording (the cut is then not logged). `countdown` is true for
 a cut made at the end of a countdown, and `at` is then the moment of the cut, not of the press.
-`source` is `page`, `auto` (Auto chose it), `pad` (LB / RB), `camera_off` (the live camera was turned off) or whatever was sent to `/api/switch`.
+`source` is `page`, `auto` (Auto chose it), `script` (a mark in the script), `pad` (LB / RB), `camera_off` (the live camera was turned off) or whatever was sent to `/api/switch`.
 
 Inside the PiPrompter's frame, multicam's page also posts each cut to the parent window:
 
@@ -327,6 +327,11 @@ does today.
   `{"ok": true, "result": "cut" | "counting" | "cancelled" | "already", "switcher": {...}}`.
   During a countdown any `/api/switch` cancels it. An error (400) when switching is off. One exception: a `camera_id` other than
   the one Auto is counting down to is cut to, as the countdown isn't that person's.
+- `POST /api/script_camera` `{"camera_id": "e5f6a7b8"}` or `{"auto": true}`: the reader got to a camera mark in the script
+  (`[camera: Wide]`, `[camera: auto]`). Only counts while Auto chooses: it cuts at once, with no countdown and the source `script`, and
+  Auto goes on after a shot of the usual length. `auto` lets Auto cut again at the next good moment. Answers `"result"`: `cut`,
+  `already`, `auto`, or why nothing was done: `off` (Auto isn't on), `held` (a person chose the live camera in the last 15 seconds) or
+  `not_now` (that camera has no picture, isn't recording while others are, or is about to turn round). From 0.32.0; 404 before.
 - `POST /api/speech` `{"speaking": false, "quiet_for": 0.8}`: whether somebody is speaking, and if not, for how many seconds nobody has.
   Send it at every change, and again at least every 10 seconds, while `auto` is true: Auto then waits for a pause of 0.7 seconds.
 

@@ -558,6 +558,18 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
         manager.switcher.auto.heard(data["speaking"], float(quiet))
         return web.json_response({"ok": True, "auto": manager.switcher.auto.on})
 
+    @routes.post("/api/script_camera")
+    async def script_camera(request: web.Request):
+        """{camera_id} or {auto: true}: the reader got to a camera mark in the prompter's script. Only counts while Auto chooses."""
+        data = await body(request)
+        if not data.get("camera_id") and data.get("auto") is not True:
+            return json_error("camera_id, or auto: true")
+        try:
+            result = manager.switcher.script(str(data["camera_id"]) if data.get("camera_id") else None)
+        except CameraError as exc:
+            return json_error(str(exc))
+        return web.json_response({"ok": True, "result": result})
+
     @routes.post("/api/switch")
     async def switch(request: web.Request):
         """{camera_id} or {step: 1 | -1}, and optionally {countdown: bool} for this one cut."""
