@@ -613,6 +613,7 @@ canvas.can-focus { cursor: crosshair; }
 .glass .toast { font-size: clamp(15px, .95vw, 30px); }
 .toast.ok { --edge: var(--ok); } .toast.warning { --edge: var(--warn); } .toast.error { --edge: var(--rec); }
 .toast .t { flex: 1; min-width: 0; padding: 7px 0; overflow-wrap: anywhere; max-height: 9em; overflow-y: auto; }
+.toast .undo { width: auto !important; padding: 0 12px; font: inherit; font-weight: 700; color: var(--text) !important; }
 .toast button { flex: none; width: 44px; height: 44px; border: 0; border-radius: 10px; background: none; color: var(--muted);
   display: grid; place-items: center; cursor: pointer; }
 .toast button:hover { background: var(--raised-2); color: var(--text); }

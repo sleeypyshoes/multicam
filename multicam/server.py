@@ -118,7 +118,7 @@ def from_another_website(request: web.Request) -> bool:
     return not theirs or not (theirs in ours or (theirs in LOCAL_NAMES and ours & LOCAL_NAMES))
 
 
-CARRIED = re.compile(r"/api/(lights|looks|batteries|kit|moves|scenes)(/|$)|/api/cameras$")
+CARRIED = re.compile(r"/api/(lights|looks|removed|batteries|kit|moves|scenes)(/|$)|/api/cameras$")
 
 
 @web.middleware
@@ -1119,8 +1119,10 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
         @routes.post("/api/looks")
         @light_errors
         async def looks_save(request: web.Request):
-            """{name, project?, replace?}: how every light is set now. 409 with exists: true if there is one of that name."""
+            """{name, project?, replace?}: how every light is set now. 409 with exists: true if there is one of that name. {scene, name?}: the lights of a scene."""
             data = await fields(request)
+            if data.get("scene") and manager.scenes:
+                return {"id": (await lights.look_from(manager.scenes.get(data["scene"]), data.get("name")))["id"]}
             return {"id": (await lights.save_look(data.get("name"), data.get("project"), data.get("replace") is True))["id"]}
 
         @routes.post("/api/looks/{look_id}/use")
@@ -1128,10 +1130,48 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
         async def looks_use(request: web.Request):
             lights.use_look(request.match_info["look_id"])
 
+        @routes.patch("/api/looks/{look_id}")
+        @light_errors
+        async def looks_change(request: web.Request):
+            """{name?, project?}, or {again: true}: it is how the lights are now. That answers with undo, for /api/removed."""
+            data = await fields(request)
+            if data.get("again") is True:
+                return {"undo": await lights.look_again(request.match_info["look_id"])}
+            await lights.change_look(request.match_info["look_id"], data)
+
         @routes.delete("/api/looks/{look_id}")
         @light_errors
         async def looks_remove(request: web.Request):
-            await lights.remove_look(request.match_info["look_id"])
+            """{undo}: for /api/removed."""
+            return {"undo": await lights.remove_look(request.match_info["look_id"])}
+
+        # What was deleted, or saved over (gone.py)
+        @routes.get("/api/removed")
+        async def removed_list(_request):
+            """{removed: [{id, kind: "look" or "scene", at, thing: the id it had, name, project}]}, the last one first."""
+            return web.json_response({"removed": lights.gone.shown()})
+
+        def whose(gone_id: str) -> str:
+            kind = lights.gone.get(gone_id)["kind"]
+            if kind == "scene" and not manager.scenes:
+                raise LightError("There are no scenes here")
+            return kind
+
+        @routes.post("/api/removed/{gone_id}/restore")
+        @light_errors
+        async def removed_restore(request: web.Request):
+            """It is there again, or as it was before it was saved over: {kind, id, name}."""
+            gone_id = request.match_info["gone_id"]
+            kind = whose(gone_id)
+            thing = await (manager.scenes.restore(gone_id) if kind == "scene" else lights.restore_look(gone_id))
+            return {"kind": kind, "id": thing["id"], "name": thing["name"]}
+
+        @routes.delete("/api/removed/{gone_id}")
+        @light_errors
+        async def removed_forget(request: web.Request):
+            """For good."""
+            gone_id = request.match_info["gone_id"]
+            await (manager.scenes if whose(gone_id) == "scene" else lights.gone).forget(gone_id)
 
     # ----- kit that plug-ins control (kit/) -----------------------------------------
     kit = manager.kit
@@ -1291,8 +1331,9 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
         @routes.post("/api/scenes")
         @light_errors
         async def scene_keep(request: web.Request):
-            """{name, project?, lights, kit, live, seconds?, id?, replace?}: how everything is now. id: over that scene."""
-            return {"id": (await scenes.keep(await fields(request)))["id"]}
+            """{name, project?, lights, kit, live, seconds?, id?, replace?}: how everything is now. id: over that scene. {id, undo: for /api/removed, or ""}"""
+            kept = await scenes.keep(await fields(request))
+            return {"id": kept["id"], "undo": scenes.undo}
 
         @routes.post("/api/scenes/stop")
         @light_errors
@@ -1352,7 +1393,8 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
         @routes.delete("/api/scenes/{scene_id}")
         @light_errors
         async def scene_remove(request: web.Request):
-            await scenes.remove(request.match_info["scene_id"])
+            """{undo}: for /api/removed."""
+            return {"undo": await scenes.remove(request.match_info["scene_id"])}
 
     @routes.post("/api/layout")
     async def layout(request: web.Request):

@@ -6,7 +6,7 @@ import os
 import pytest
 
 from multicam import lights as L
-from multicam.lights import LightError, Lights, LookThere
+from multicam.lights import START, LightError, Lights, LookThere
 from multicam.manager import CameraManager
 from multicam.server import make_app
 from multicam.vendor.meshlight import lq_protocol as lq
@@ -285,3 +285,40 @@ async def test_without_the_extra_parts_it_says_what_to_do(tmp_path, monkeypatch)
     monkeypatch.setitem(__import__("sys").modules, "bleak", None)
     with pytest.raises(LightError, match="pip install bleak cryptography"):
         await Lights(tmp_path, lambda msg: None).find()
+
+
+async def test_changing_and_deleting_a_look(tmp_path):
+    lights = Lights(tmp_path, lambda _m: None)
+    lights.lights.append({"id": "key", "address": "x", "name": "Key", "kind": "colour", "state": {**START, "brightness": 10}})
+    day, night = await lights.save_look("Day"), await lights.save_look("Night", "Ride")
+    with pytest.raises(LookThere):
+        await lights.change_look(night["id"], {"name": "day", "project": ""})
+    await lights.change_look(night["id"], {"name": "Late"})
+    assert (night["name"], night["project"]) == ("Late", "Ride")
+    # Saved again as it is now, and that undone. Its new name isn't
+    lights.lights[0]["state"]["brightness"] = 90
+    undo = await lights.look_again(day["id"])
+    assert lights.look(day["id"])["lights"]["key"]["brightness"] == 90 and len(lights.looks) == 2
+    await lights.change_look(day["id"], {"name": "Noon"})
+    back = await lights.restore_look(undo)
+    assert (back["id"], back["name"], back["lights"]["key"]["brightness"]) == (day["id"], "Noon", 10) and lights.gone.kept == []
+    # Deleted, and put back after a restart
+    undo = await lights.remove_look(day["id"])
+    again = Lights(tmp_path, lambda _m: None)
+    assert [x["name"] for x in again.looks] == ["Late"] and [e["name"] for e in again.gone.shown()] == ["Noon"]
+    assert (await again.restore_look(undo))["id"] == day["id"] and len(again.looks) == 2
+    (tmp_path / "removed.json").write_text("{")
+    assert Lights(tmp_path, lambda _m: None).gone.kept == [] and list(tmp_path.glob("removed.damaged-*"))
+
+
+async def test_a_look_that_cannot_be_kept_is_not_deleted(tmp_path, monkeypatch):
+    lights = Lights(tmp_path, lambda _m: None)
+    lights.lights.append({"id": "key", "address": "x", "name": "Key", "kind": "colour", "state": dict(START)})
+    look = await lights.save_look("Day")
+
+    def full(*_a):
+        raise OSError("full")
+    monkeypatch.setattr("multicam.vendor.meshlight.state_file.atomic_write", full)
+    with pytest.raises(LightError, match="nothing was changed"):
+        await lights.remove_look(look["id"])
+    assert lights.looks == [look] and lights.gone.kept == []
