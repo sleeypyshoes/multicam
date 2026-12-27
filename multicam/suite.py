@@ -128,6 +128,23 @@ async def film(project: str, part: str) -> bool:
         return False
 
 
+async def use_here(force: bool) -> dict[str, Any] | None:
+    """Asks GORILLAGEAR Studio for the cameras and lights to be used on this computer from now on. What it says: {ok}, with ask if a
+    person has to say yes first, or {ok: False, error}. None: no Studio here that can do that."""
+    port = (await studio()).get("port")
+    if not port:
+        return None
+    try:
+        async with (aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=60, sock_connect=1)) as http,
+                    http.post(f"http://127.0.0.1:{port}/api/setup/here", json={"force": force}, allow_redirects=False) as r):
+            said = await r.json(content_type=None)
+            if r.status in (404, 405) or not isinstance(said, dict):
+                return None
+            return {**said, "ok": r.status == 200}
+    except (aiohttp.ClientError, asyncio.TimeoutError, OSError, ValueError):
+        return {"ok": False, "error": "Studio didn't answer. Try again"}
+
+
 WINDOWS = os.name == "nt"
 LOCK_WAIT = 3.0      # seconds; the others hold it for a moment only
 

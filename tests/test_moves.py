@@ -541,7 +541,9 @@ async def test_a_sliders_own_pan_head_stands_still_under_a_gimbal(rig, studio): 
     await rig.moves.frame(m["id"], None, {"at": {one: {"slide": 20, "pan": 70}, gimbal: {"pan": 20}}})
     await rig.moves.play(m["id"])
     await until(lambda: not rig.moves.playing, 6)
-    assert round(d.worker.at["slide"]) == 20 and d.worker.at["pan"] == 0 and round(g.worker.at["pan"]) == 20
+    # A move is over once everything is as good as there. The last of the way is said a moment later
+    await until(lambda: round(d.worker.at["slide"]) == 20 and round(g.worker.at["pan"]) == 20, 2)
+    assert d.worker.at["pan"] == 0
     await rig.kit.change(gimbal, camera=rig.cams[2])
     assert rig.moves.left_alone([one, gimbal])[one] == set(), "each has its own camera"
 

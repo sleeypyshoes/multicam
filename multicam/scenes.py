@@ -132,6 +132,11 @@ class Scenes:
         except LightError as exc:
             log.error("left out the running order: %s", exc)
 
+    def read_again(self) -> None:
+        """The file was changed (carry.py)."""
+        self.scenes, self.order, self.now, self.notes = [], None, "", []
+        self._load()
+
     async def save(self) -> None:
         if not self.file:
             return

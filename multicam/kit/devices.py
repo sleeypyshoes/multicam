@@ -78,7 +78,7 @@ class Device:
         return bool(self.worker and self.worker.ready)
 
     def start(self) -> None:
-        if self._task is None or self._task.done():
+        if not self.kit.elsewhere and (self._task is None or self._task.done()):
             self._task = asyncio.create_task(self._go_on(), name=f"kit-{self.entry['id']}")
 
     async def stop(self) -> None:
@@ -154,6 +154,7 @@ class Kit:
         self.watchers: list[Callable[[set[str]], None]] = []       # told which plug-ins changed: the cameras
         self.light_changed: Callable[[Device], None] = lambda _device: None
         self.on_halt: Callable[[], None] = lambda: None      # "stop everything" is more than what moves right now (scenes.py)
+        self.elsewhere = False       # another computer uses them now (carry.py)
         self.busy, self.here_too, self.radio = busy, here_too, radio
         self._emit = emit
         self._signature: tuple | None = None
@@ -199,6 +200,11 @@ class Kit:
                 self.moves.moves.append(moves.read_move(m))
             except (KeyError, TypeError, AttributeError, KitError) as exc:
                 log.error("left out a move that can't be read (%r)", exc)
+
+    def read_again(self) -> None:
+        """The file was changed (carry.py). Nothing is connected now."""
+        self.devices, self.moves.moves, self.moves.live = [], [], moves.LIVE[0]
+        self._load()
 
     async def save(self) -> None:
         if not self.file:
