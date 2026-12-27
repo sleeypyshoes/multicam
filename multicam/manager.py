@@ -67,7 +67,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "lan_access": False,     # phones and tablets on the Wi-Fi, with a PIN (see lan.py)
     "update_repo": "sleeypyshoes/multicam",   # GitHub "owner/name" the app updates from ("" = off)
     "hold_rec": False,       # a camera on hold can't be started or stopped with its own REC button either
-    "switcher": {"on": False, "camera_id": "", "countdown": False},   # live switching (switcher.py)
+    "switcher": {"on": False, "camera_id": "", "countdown": False, "auto": False},   # live switching (switcher.py)
     "cameras": [],
 }
 
@@ -107,6 +107,7 @@ class CameraManager:
             self.kit = Kit(config_path.parent if config_path else None, self._emit, busy=lambda: bool(self.busy()))
             self.kit.watchers.append(self._kit_changed)
             self.kit.moves.switcher = self.switcher
+            self.switcher.auto.turning_within = self.kit.moves.turning_within
         self.lights = Lights(config_path.parent if config_path else None, self._emit, kit=self.kit)
         if self.kit:
             self.lights.batteries.moving = self.kit.moving
@@ -244,6 +245,7 @@ class CameraManager:
             self._ticker = asyncio.create_task(self._tick(), name="camera-ticker")
         if self._roll_ticker is None or self._roll_ticker.done():
             self._roll_ticker = asyncio.create_task(self._watch_rolling(), name="recording-ticker")
+        self.switcher.auto.check()
 
     async def _tick(self) -> None:
         """The battery estimate changes with time alone, so send it again when what it shows has moved."""
@@ -283,6 +285,7 @@ class CameraManager:
             if task is not None:
                 task.cancel()
         self._ticker = self._roll_ticker = None
+        self.switcher.auto.stop()
         await self.pictures.close()
         if self.scenes:
             await self.scenes.close()

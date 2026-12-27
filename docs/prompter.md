@@ -257,6 +257,13 @@ With a countdown set (Off, 2, 3, 5, 10 s, or any length from 0.5 to 60 s, kept b
 a cut happens that long after it is asked for: the camera about to go live gets an amber border
 and NEXT with the seconds left, and any press or tap during the countdown cancels it.
 
+**Auto** (next to **Me**, under the cameras) lets multicam choose the camera, in the style of AnySync's automatic cut. The first
+camera is the main one: it is live the longest (about 10 seconds), and every other shot goes back to it. The others take turns
+(about 5 seconds). No shot is under 3 seconds. With the prompter listening it cuts in the pauses between sentences; otherwise it
+goes by time. While recording it only chooses cameras that record. It leaves out a camera whose slider or gimbal turns round
+within the next few seconds. A tap on a camera takes over: that camera stays live for at least 15 seconds, and then Auto goes on.
+If the live camera drops out, another one is live a second later.
+
 ### Messages
 
 Every cut, on `/ws`:
@@ -268,7 +275,7 @@ Every cut, on `/ws`:
 
 `take_id` is null when nothing is recording (the cut is then not logged). `countdown` is true for
 a cut made at the end of a countdown, and `at` is then the moment of the cut, not of the press.
-`source` is `page`, `pad` (LB / RB), `camera_off` (the live camera was turned off) or whatever was sent to `/api/switch`.
+`source` is `page`, `auto` (Auto chose it), `pad` (LB / RB), `camera_off` (the live camera was turned off) or whatever was sent to `/api/switch`.
 
 Inside the PiPrompter's frame, multicam's page also posts each cut to the parent window:
 
@@ -282,7 +289,7 @@ Inside the PiPrompter's frame, multicam's page also posts each cut to the parent
 The switcher's state, on `/ws` whenever it changes and as `switcher` in the snapshot:
 
 ```json
-{"type": "switcher", "switcher": {"on": true, "camera_id": "a1b2c3d4", "camera_name": "Wide",
+{"type": "switcher", "switcher": {"on": true, "auto": false, "camera_id": "a1b2c3d4", "camera_name": "Wide",
   "countdown": true, "countdown_seconds": 5.0,
   "pending": {"camera_id": "e5f6a7b8", "camera_name": "Close", "cut_at": "...", "cut_ts": 1798047235100,
               "remaining_ms": 4980},
@@ -298,12 +305,15 @@ does today.
 ### HTTP
 
 - `GET /api/switcher`: the state above.
-- `POST /api/switcher` `{"on": true, "countdown": true, "countdown_seconds": 3}` (any of them).
+- `POST /api/switcher` `{"on": true, "auto": true, "countdown": true, "countdown_seconds": 3}` (any of them).
   `countdown_seconds` is 0.5 to 60 (400 otherwise) and is kept in the config.
 - `POST /api/switch` `{"camera_id": "e5f6a7b8"}` or `{"step": 1}` / `{"step": -1}`, optionally
   `"countdown": false` to skip the countdown for this one cut, and `"source"`. Answers
   `{"ok": true, "result": "cut" | "counting" | "cancelled" | "already", "switcher": {...}}`.
-  During a countdown any `/api/switch` cancels it. An error (400) when switching is off.
+  During a countdown any `/api/switch` cancels it. An error (400) when switching is off. One exception: a `camera_id` other than
+  the one Auto is counting down to is cut to, as the countdown isn't that person's.
+- `POST /api/speech` `{"speaking": false, "quiet_for": 0.8}`: whether somebody is speaking, and if not, for how many seconds nobody has.
+  Send it at every change, and again at least every 10 seconds, while `auto` is true: Auto then waits for a pause of 0.7 seconds.
 
 In the take's log the first `switch` entry has `source: "start"`: the camera that was live as the
 take started (or `"on"` when switching was turned on during a take).

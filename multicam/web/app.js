@@ -1271,6 +1271,7 @@ function buildPane() {
         onclick: toggleLive }, icon("grid"), "Back to grid")),
     el("button", { class: "btn cut-pending hidden", id: "livePending", onclick: () => cutTo({ step: 1 }) }),   // asking again cancels
     el("div", { class: "switch-cards", id: "switchCards" }),
+    el("div", { class: "pane-section" }, el("small", {}, "Who chooses the camera"), el("div", { class: "count-row", id: "autoRow" })),
     el("div", { class: "pane-section" }, el("small", {}, "Countdown before a cut"), el("div", { class: "count-row", id: "countRow" })),
     el("div", { class: "pane-section pane-recent" }, el("small", {}, "Last cuts"), el("ol", { class: "recent-cuts", id: "recentCuts" })),
     el("div", { class: "pane-foot" }, el("button", { class: "btn quiet", id: "logBtn", onclick: openLog }, "Cut log")));
@@ -1302,8 +1303,12 @@ function renderPane() {
   pend.classList.toggle("hidden", !p);
   if (p) setText(pend, `Cut to ${p.camera_name} in ${pendingSeconds()} · Cancel`);
   const secs = s.countdown ? s.countdown_seconds : 0;
-  setText($("#paneHint"), (secs ? `Tap a camera: live in ${fmtSeconds(secs)}` : "Tap a camera to cut to it")
+  setText($("#paneHint"), s.auto ? "Tap a camera to take over for a while" : (secs ? `Tap a camera: live in ${fmtSeconds(secs)}` : "Tap a camera to cut to it")
     + (cams.length > 1 ? ` · keys 1–${cams.length}` : ""));
+  fill($("#autoRow"), [!!s.auto], () => [[false, "Me", "You choose, by tapping a camera"],
+    [true, "Auto", "Multicam chooses. The first camera is the main one, and is live the longest"]].map(([auto, name, title]) =>
+    el("button", { class: "btn quiet" + (auto === !!s.auto ? " on" : ""), "aria-pressed": auto === !!s.auto ? "true" : "false",
+      "data-key": `auto-${auto}`, title, onclick: () => setAuto(auto) }, name)));
   const custom = secs && !COUNTDOWN_CHOICES.includes(secs);
   fill($("#countRow"), [secs], () => [
     ...COUNTDOWN_CHOICES.map((n) => el("button", { class: "btn quiet" + (n === secs ? " on" : ""), "aria-pressed": n === secs ? "true" : "false",
@@ -1383,6 +1388,10 @@ async function toggleLive() {
   try { setSwitcher((await api("POST", "/api/switcher", { on: !state.switcher.on })).switcher); renderLive(); }
   catch (e) { toast(e.message, "error"); }
 }
+async function setAuto(auto) {
+  try { setSwitcher((await api("POST", "/api/switcher", { auto })).switcher); renderLive(); }
+  catch (e) { toast(e.message, "error"); renderPane(); }
+}
 // 0: cut at once; otherwise the countdown on, that long (the server keeps it)
 async function setCountdown(seconds) {
   const body = seconds ? { countdown: true, countdown_seconds: seconds } : { countdown: false };
@@ -1444,7 +1453,7 @@ function renderLog(takes, events) {
         e.kind === "mark" ? el("span", { class: "k mark" }, "Mark")
           : e.kind === "turn" ? el("span", { class: "k" }, `${e.camera_name} turns round`)
           : el("span", { class: "k" }, e.source === "start" ? `Live at the start: ${e.camera_name}`
-            : e.source === "on" ? `Switching on: ${e.camera_name}` : `Cut to ${e.camera_name}${e.countdown ? " (countdown)" : ""}`)))) : null));
+            : e.source === "on" ? `Switching on: ${e.camera_name}` : `${e.source === "auto" ? "Auto cut" : "Cut"} to ${e.camera_name}${e.countdown ? " (countdown)" : ""}`)))) : null));
   }
   $("#logRows").replaceChildren(...rows);
 }
