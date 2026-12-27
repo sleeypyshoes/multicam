@@ -366,7 +366,7 @@ def main() -> None:
         manager = CameraManager(None)
         manager.config["cameras"] = [
             {"id": f"sim{i}", "name": f"Camera {i + 1}", "driver": "simulated", "options": {"index": i}}
-            for i in range(min(args.demo, 4))
+            for i in range(args.demo)
         ]
         manager.load()
     else:

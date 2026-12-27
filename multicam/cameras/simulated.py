@@ -186,7 +186,7 @@ class SimulatedCamera(Camera):
         return buf.getvalue()
 
     async def _run(self) -> None:
-        await asyncio.sleep(0.3 + 0.2 * self.index)  # pretend to connect
+        await asyncio.sleep(0.3 + 0.2 * (self.index % 4))  # pretend to connect
         if self.options.get("fail"):
             raise CameraError("Simulated connection failure")
         if time.monotonic() < self.away_until:
@@ -198,7 +198,7 @@ class SimulatedCamera(Camera):
         if self.rolling.known:
             self.rolling.said(self._films)
         self.state.width, self.state.height = self.width, self.height
-        self.state.battery = 100 - self.index * 17
+        self.state.battery = 100 - self.index % 5 * 17
         # A card per camera that shows each warning level: plenty, plenty, low (amber), nearly full (red)
         self._card_free = float(self.options.get("card_free_gb", SIM_CARD_FREE_GB[self.index % 4])) * 1e9
         self._card_seen = time.monotonic()

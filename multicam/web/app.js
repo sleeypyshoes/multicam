@@ -131,7 +131,6 @@ const state = {
   boxUpdating: {},
   previewQuality: "",   // the preview quality last chosen for every camera
   previewPresets: [],
-  maxCameras: 4,
   focusId: null,
   drivers: [],
   recStart: {},   // camId -> ms timestamp when recording started (for timers)
@@ -256,7 +255,6 @@ function connectWs() {
       state.cameras = msg.cameras;
       state.cameras.forEach(keepTurn);
       state.layout = msg.layout;
-      state.maxCameras = msg.max_cameras;
       state.version = msg.version || "";
       state.previewQuality = msg.preview_quality || "";
       state.previewPresets = msg.preview_presets || [];
@@ -464,9 +462,22 @@ function gridCount() {
   if (state.layout === "2") return 2;
   if (state.layout === "4") return 4;
   // auto: fit cameras, plus an "add" slot if there's room and fewer than 2 cams
-  if (n <= 1) return n === 0 ? 1 : 1;
+  if (n <= 1) return 1;
   if (n === 2) return 2;
-  return 4;
+  return Math.max(4, n);
+}
+// More than four: as many columns as make the pictures largest. Under each is a strip with its values and
+// buttons. Where that leaves little for the picture (LOW) the buttons go: they are all there with a tap on the camera.
+// The grid scrolls rather than let a picture get smaller than can be used.
+const LOW = 250, LEAST_WIDE = 200, LEAST_HIGH = 160;
+const stripUnder = (high) => (high < LOW ? 40 : 96);
+function columnsFor(n, W, H, aspect) {
+  let best = 1, size = 0;
+  for (let cols = 1; cols <= Math.max(1, Math.min(n, Math.floor(W / LEAST_WIDE))); cols++) {
+    const high = Math.max(LEAST_HIGH, H / Math.ceil(n / cols)), wide = Math.min(W / cols, (high - stripUnder(high)) * aspect);
+    if (wide > size * 1.02) { best = cols; size = wide; }
+  }
+  return best;
 }
 
 // ---------------------------------------------------------------- battery, card, box power
@@ -574,7 +585,7 @@ function showsTall(cam) {
 // The cameras in the grid, how many places it has, and those a phone shows as one slim row each (never connected yet)
 function gridCams() {
   const waiting = phoneLook() && !onGlass() ? notSeen() : [], on = camsOn().filter((c) => !waiting.includes(c));
-  const n = phoneLook() && state.layout === "auto" ? Math.max(1, Math.min(4, on.length)) : gridCount();
+  const n = phoneLook() && state.layout === "auto" ? Math.max(1, on.length) : gridCount();
   return { waiting, on, n, shown: on.slice(0, n) };
 }
 let gridShape = null, gridNext = null, gridTimer = null;   // "uw": the first shown camera is upright, the second is wide
@@ -594,16 +605,21 @@ function renderGrid() {
   if (liveOn()) return renderLiveGrid();
   const grid = $("#grid");
   const { waiting, on, n, shown } = gridCams(), off = [...waiting, ...state.cameras.filter((c) => !isOn(c))];
-  grid.className = "grid" + (n === 2 ? " n2" : n === 4 ? " n4" : "")
-    + (/^uu+$/.test(gridShape) ? " all-upright" : n === 2 && /^(uw|wu)$/.test(gridShape) ? ` ${gridShape}` : "");
+  grid.className = "grid" + (n === 2 ? " n2" : n === 4 ? " n4" : n > 4 ? " many" : "")
+    + (n <= 4 && /^uu+$/.test(gridShape) ? " all-upright" : n === 2 && /^(uw|wu)$/.test(gridShape) ? ` ${gridShape}` : "");
   grid.style.setProperty("--shown", shown.length);
+  if (n > 4) {
+    grid.style.setProperty("--cols", columnsFor(n, grid.clientWidth, grid.clientHeight, ASPECT[/^u+$/.test(gridShape) ? "u" : "w"]));
+    grid.classList.toggle("low-tiles", !phoneLook() && grid.clientHeight / Math.ceil(n / Number(grid.style.getPropertyValue("--cols"))) < LOW);
+    grid.style.setProperty("--least", `${LEAST_HIGH}px`);
+  }
   const old = new Map([...grid.querySelectorAll(".tile[data-id]")].map((t) => [t.dataset.id, t]));
-  fill(grid, [n, shown.map((c) => c.id), state.cameras.length < state.maxCameras, off.map((c) => [c.id, c.name, isOn(c), unsureRec(c), c.elsewhere])], () =>
+  fill(grid, [n, shown.map((c) => c.id), !PRACTICE, off.map((c) => [c.id, c.name, isOn(c), unsureRec(c), c.elsewhere])], () =>
     [...Array.from({ length: n }, (_, i) => {
       const cam = shown[i];
       if (cam) return old.get(cam.id) || buildTile(cam);
       if (off.length && !on.length) return el("div", { class: "tile gg-on-picture empty" }, i || state.elsewhere ? null : "Every camera is off");
-      return i === on.length && state.cameras.length < state.maxCameras
+      return i === on.length && !PRACTICE
         ? el("div", { class: "tile gg-on-picture empty add", onclick: () => openManager() }, icon("plus"), "Add camera")
         : el("div", { class: "tile gg-on-picture empty" });
     }),
@@ -1279,7 +1295,7 @@ function setSwitcher(s) {
 // The live camera, then the others: the cameras that get pictures while switching
 function liveOrder() {
   const live = liveCam();
-  return [live, ...camsOn().filter((c) => c !== live)].slice(0, state.maxCameras);
+  return [live, ...camsOn().filter((c) => c !== live)];
 }
 const liveCam = () => camsOn().find((c) => c.id === state.switcher.camera_id) || camsOn()[0];
 const COUNTDOWN_CHOICES = [0, 2, 3, 5, 10];   // seconds; 0 = cut at once
@@ -1318,7 +1334,7 @@ function buildPane() {
 }
 
 function renderPane() {
-  const s = state.switcher, cams = camsOn().slice(0, state.maxCameras);
+  const s = state.switcher, cams = camsOn();
   const cards = $("#switchCards");
   if (!cards) return;
   fill(cards, cams.map((c) => c.id), () => cams.map((cam, i) => el("div", { class: "switch-item gg-on-picture", "data-cam": cam.id }, el("button", { class: "switch-card", id: `switch-${cam.id}`,
@@ -1344,7 +1360,7 @@ function renderPane() {
   if (p) setText(pend, `Cut to ${p.camera_name} in ${pendingSeconds()} · Cancel`);
   const secs = s.countdown ? s.countdown_seconds : 0;
   setText($("#paneHint"), s.auto ? "Tap a camera to take over for a while" : (secs ? `Tap a camera: live in ${fmtSeconds(secs)}` : "Tap a camera to cut to it")
-    + (cams.length > 1 ? ` · keys 1–${cams.length}` : ""));
+    + (cams.length > 1 ? ` · keys 1–${Math.min(9, cams.length)}` : ""));
   fill($("#autoRow"), [!!s.auto], () => [[false, "Me", "You choose, by tapping a camera"],
     [true, "Auto", "Multicam chooses. Below, say which camera is the main one and how often it uses the others"]].map(([auto, name, title]) =>
     el("button", { class: "btn quiet" + (auto === !!s.auto ? " on" : ""), "aria-pressed": auto === !!s.auto ? "true" : "false",
@@ -2439,7 +2455,6 @@ function renderCamList() {
       el("button", { class: "btn quiet", onclick: () => editCamera(state.cameras.find((c) => c.id === id)) }, "Edit"),
       el("button", { class: "btn quiet", onclick: () => removeCamera(cam) }, "Remove"));
   }) : [el("div", { class: "empty-note" }, "No cameras yet. Add your first one here, or pick “Simulated camera” to try the app without one.")]);
-  $("#saveCamBtn").disabled = !state.editingId && state.cameras.length >= state.maxCameras;
 }
 
 function renderDriverFields(values = {}) {
@@ -2860,7 +2875,7 @@ async function init() {
     if (/^(INPUT|SELECT)$/.test(e.target.tagName)) return;
     // Live switching: 1-9 cut to that camera in the switcher
     if (liveOn() && !state.focusId && /^[1-9]$/.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey) {
-      const cam = camsOn().slice(0, state.maxCameras)[Number(e.key) - 1];
+      const cam = camsOn()[Number(e.key) - 1];
       if (cam) { e.preventDefault(); cardTap(cam.id); }
       return;
     }

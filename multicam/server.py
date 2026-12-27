@@ -18,6 +18,7 @@ import re
 import signal
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from html import escape as html_escape
 from pathlib import Path
 
@@ -56,6 +57,7 @@ def own_release_zip() -> bytes:
         return (Path(getattr(sys, "_MEIPASS", Path(sys.executable).parent)) / "release" / "multicam-viewer.zip").read_bytes()
     return selfupdate.build_zip(Path(__file__).resolve().parent.parent)
 BOUNDARY = "multicamframe"
+THREADS = 256
 MAX_UPLOAD = 24 * 1024 * 1024  # a 65-point .cube LUT is about 8 MB
 LUT_NAME = re.compile(r"[\w][\w .()+-]{0,80}")
 
@@ -1629,6 +1631,9 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
     app.router.add_static("/static/", WEB_DIR, show_index=False)
 
     async def on_startup(_app):
+        # Each connected DJI camera holds a thread for as long as it is there, and the usual number (8 on a Pi) is soon taken.
+        # They are only started when needed
+        asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(max_workers=THREADS, thread_name_prefix="multicam"))
         manager.start()
         lights.batteries.watch()
         if lights.home and not (manager.carry and manager.carry.elsewhere):
