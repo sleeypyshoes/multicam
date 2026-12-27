@@ -350,6 +350,20 @@ async def test_knows_ahead_which_cameras_turn(rig):
     await rig.moves.end(m["id"])
 
 
+async def test_auto_leaves_out_a_camera_that_turns_soon(rig):
+    """Auto (autolive.py) asks the moves that play, not only a stand-in."""
+    one, d = await rig.add("One")
+    await rig.kit.change(one, camera=rig.cams[1])
+    m = await two_frames(rig, [(one, d)], {"slide": 0}, {"slide": 50}, seconds=1)
+    auto = rig.switcher.auto
+    assert auto.turning_within(60) == set()
+    await rig.moves.change(m["id"], {"back": True, "runs": 0})
+    await rig.moves.play(m["id"])
+    await until(lambda: rig.moves.next[m["id"]] == 1)
+    assert auto.turning_within(1.5) == {rig.cams[1]}
+    await rig.moves.end(m["id"])
+
+
 async def test_moving_a_camera_that_is_live(rig, tmp_path):
     from multicam.kit import Kit, LiveThere
     one, d = await rig.add("One")
