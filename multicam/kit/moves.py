@@ -791,16 +791,16 @@ class Moves:
             while step:
                 run, index, before = step
                 again = again or before is None
-                frame = m["frames"][index]
-                to = self._places(m, index)
-                ease = {"in": frame["ease"] if again or before is None else m["frames"][before]["ease"], "out": frame["ease"], "from": passing}
-                # To the start: at the speeds that are set
-                seconds = eased(self._together(to), ease["in"], ease["out"]) if again or before is None else self._takes(m, before, index)
-                passing = ease["to"] = self._passing(m, step, then)
-                self.next[m["id"]] = index
-                self.legs[m["id"]] = {"from": None if again else before, "run": run, "seconds": round(seconds, 2), "hold": frame["hold"], "began": time.monotonic()}
-                self.kit.changed()
-                try:
+                try:      # working out where to go fails too, if one of them was lost at just that moment
+                    frame = m["frames"][index]
+                    to = self._places(m, index)
+                    ease = {"in": frame["ease"] if again or before is None else m["frames"][before]["ease"], "out": frame["ease"], "from": passing}
+                    # To the start: at the speeds that are set
+                    seconds = eased(self._together(to), ease["in"], ease["out"]) if again or before is None else self._takes(m, before, index)
+                    passing = ease["to"] = self._passing(m, step, then)
+                    self.next[m["id"]] = index
+                    self.legs[m["id"]] = {"from": None if again else before, "run": run, "seconds": round(seconds, 2), "hold": frame["hold"], "began": time.monotonic()}
+                    self.kit.changed()
                     await self._send(to, seconds, played=True, ease=ease)
                     await self._arrive(to, seconds, frame["hold"], self._places(m, then[1]) if then else None, bool(passing))
                 except KitError as exc:
