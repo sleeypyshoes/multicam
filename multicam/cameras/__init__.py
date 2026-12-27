@@ -1,6 +1,7 @@
 """Camera drivers. Register new drivers in DRIVERS."""
 
 from .base import SETTING_KEYS, SETTING_LABELS, Camera, CameraError, CameraState
+from .device import DeviceCamera
 from .dji_osmo import DjiOsmoCamera
 from .gphoto2_usb import GPhoto2Camera
 from .relay import RelayCamera
@@ -14,6 +15,7 @@ DRIVERS: dict[str, type[Camera]] = {
     SonyCrSdkCamera.driver: SonyCrSdkCamera,
     DjiOsmoCamera.driver: DjiOsmoCamera,
     RelayCamera.driver: RelayCamera,
+    DeviceCamera.driver: DeviceCamera,
     GPhoto2Camera.driver: GPhoto2Camera,
 }
 
@@ -33,6 +35,7 @@ DRIVER_FIELDS = {
         {"key": "host", "label": "Relay box name or IP address", "placeholder": "camrelay1.local"},
     ],
     "gphoto2_usb": [],
+    "device": [],
     "dji_osmo": [
         {"key": "address", "label": "Camera (use Find, or leave blank for the nearest one)",
          "placeholder": "Bluetooth address"},
