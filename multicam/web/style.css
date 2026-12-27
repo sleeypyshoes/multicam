@@ -1197,6 +1197,7 @@ body > :is(.move-head, .move-bar) { display: none; }
 .pos-gap .pos-add { position: relative; width: auto; height: 44px; padding: 0 8px; white-space: nowrap; background: var(--panel); }
 .pos-add { display: flex; align-items: center; justify-content: center; gap: 6px; padding: 0 10px; border: 2px dashed var(--muted); background: none; color: var(--text); cursor: pointer; line-height: 1.25; }
 .pos-add .icon { flex: none; width: 1.2em; height: 1.2em; }
+.move-off { margin: 0; padding: 10px 14px; border-radius: var(--radius); background: var(--warn); color: var(--on-warn); font-weight: 700; font-size: 18px; }
 .pos-hint { margin: 0 0 0 16px; color: var(--muted); }
 .move-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .move-row .btn { min-height: 48px; white-space: nowrap; }

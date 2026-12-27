@@ -639,3 +639,27 @@ async def test_a_long_move_goes_on_after_one_was_lost(rig, monkeypatch):
     await two[1].stop()
     await until(lambda: not rig.moves.playing)
     assert rig.kit.to_dict()["moves"][0]["problem"].startswith("Two"), "it stays away"
+
+
+async def test_nothing_sets_off_with_its_motors_off(rig, monkeypatch):
+    """Both stand still and say why. Positions can still be added, once it has said where the hand left it."""
+    monkeypatch.setattr("multicam.kit.moves.BY_HAND", 0.1)
+    one, two = await rig.add("One"), await rig.add("Two")
+    m = await two_frames(rig, [one, two], {"slide": 0}, {"slide": 100}, seconds=5)
+    await rig.moves.change(m["id"], {"back": True, "runs": 0})
+    await rig.moves.play(m["id"])
+    await until(lambda: rig.moves.next[m["id"]] == 1)
+    say = one[1].worker._said
+    monkeypatch.setattr(one[1].worker, "_said", lambda what, m: None if what == "note" else say(what, m))      # its own notes would end it
+    say("note", {"text": "Its motors are off", "off": True})
+    await until(lambda: not rig.moves.playing)
+    assert rig.kit.to_dict()["moves"][0]["problem"] == "One: Its motors are off" and rig.kit.to_dict()["devices"][0]["off"] == "Its motors are off"
+    await until(lambda: two[1].worker.note == "stopped")
+    for wrong in (rig.moves.play(m["id"]), rig.moves.go(one[0], {"slide": 5}), rig.moves.drive(one[0], {"slide": 1}), rig.moves.go_to(m["id"], 0)):
+        with pytest.raises(KitError, match="motors are off"):
+            await wrong
+    assert two[1].worker.note == "stopped", "the other one doesn't go alone"
+    await rig.moves.frame(m["id"], None, {})
+    assert len(m["frames"]) == 3
+    say("note", {"text": ""})
+    await rig.moves.go(one[0], {"slide": 5})

@@ -132,7 +132,7 @@ class Device:
         secrets = plugin.secrets() if plugin else set(self.entry["options"]) - {"address"}
         return {"id": self.entry["id"], "name": self.entry["name"], "plugin": self.entry["plugin"], "device": self.entry["device"],
                 "status": "ready" if self.ready else "off" if not plugin else "starting" if self.trying else "away",
-                "problem": "" if self.ready else self.problem, "note": w.note if w else "", "battery": w.battery if w else None,
+                "problem": "" if self.ready else self.problem, "note": w.note if w else "", "off": w.off if w and self.ready else "", "battery": w.battery if w else None,
                 "can": w.can if w else [], "controls": w.controls if w else [], "values": w.values if w else {},
                 "beside": self.entry.get("beside") is True, "axes": w.axes if w else [],
                 "at": {k: round(v, 1) for k, v in w.at.items()} if w else {}, "speed": self.speed, "camera": self.camera,

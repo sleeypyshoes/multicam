@@ -38,7 +38,9 @@ NEAR = 0.015                # how close is there, of the whole way it can go
 LATE = 3.0                  # seconds it may take longer than it should
 STEP = 0.05
 REST = 4.0                  # seconds that a move waits at most where it stands still, for one that wants to see where it really is
-BACK = 60.0                 # ... and for one that was lost, in a move that plays more than once
+BY_HAND = 1.5               # seconds that one that is moved by hand, with its motors off, has to begin to look where it is
+FOUND = 8.0                 # ... and to find out
+BACK = 60.0                 # seconds that a move waits for one that was lost, if it is one that plays more than once
 STICK, AHEAD = 0.6, 1.5     # seconds a joystick counts as held after a screen last said so, and that each move from it goes on for
 PICTURE = (320, 180)        # a position's small picture fits in this
 PICTURE_ID = re.compile(r"[0-9a-f]{8}")
@@ -169,6 +171,22 @@ class Moves:
             out[d] = device
         return out
 
+    def _can(self, ids: Iterable[str]) -> dict[str, "Device"]:
+        """The same, for setting off: none of them has its motors off."""
+        out = self._movers(ids)
+        for device in out.values():
+            if device.worker and device.worker.off:
+                raise KitError(f"{device.entry['name']}: {device.worker.off}")
+        return out
+
+    async def _by_hand(self, ids: Iterable[str]) -> None:
+        """One whose motors are off is moved by hand, and says a moment later where it is."""
+        if any(d.worker and d.worker.off for d in self._movers(ids).values()):
+            for looks, longest in ((True, BY_HAND), (False, FOUND)):      # until it has begun to look, and until it knows
+                end = time.monotonic() + longest
+                while time.monotonic() < end and any(d.worker and d.worker.off and d.worker.rest for d in self._movers(ids).values()) != looks:
+                    await asyncio.sleep(STEP)
+
     @staticmethod
     def _within(device: "Device", to: dict[str, Any]) -> dict[str, float]:
         assert device.worker
@@ -250,6 +268,7 @@ class Moves:
             raise KitError("There is no such place")
         spots = device.entry.setdefault("spots", [None] * SPOTS)
         if keep is True:
+            await self._by_hand([device_id])
             spots[index] = {k: round(v, 2) for k, v in device.worker.at.items()}
             await self._saved()
         elif spots[index] is None:
@@ -306,7 +325,7 @@ class Moves:
     async def _send(self, to: Places, seconds: float, ways: dict[str, dict[str, int]] | None = None, played: bool = False,
                     ease: dict[str, Any] | None = None) -> None:
         """ease: {in, out: seconds to pick up speed and to slow down, from, to: Places with how fast each goes at the start and at the end}"""
-        devices = self._movers(to)
+        devices = self._can(to)
         now = {d: dict(device.worker.at) for d, device in devices.items() if device.worker}
         orders = {d: device.order for d, device in devices.items()}
         turning = self._turning(now, to, {d: device.heading for d, device in devices.items()}, ways)
@@ -556,6 +575,7 @@ class Moves:
             if not here:
                 raise KitError("Say where it goes")
         elif index is None or data.get("here") is True:
+            await self._by_hand(m["devices"])
             leave = self.left_alone(m["devices"])
             here = {d: {k: round(v, 2) for k, v in device.worker.at.items() if k not in leave[d]} for d, device in self._movers(m["devices"]).items() if device.worker}
         if move_id in self.playing:
@@ -636,7 +656,7 @@ class Moves:
             return
         if len(m["frames"]) < 2:
             raise KitError("A move needs two positions or more")
-        self._movers(m["devices"])
+        self._can(m["devices"])
         for other in self.moves:
             if other["id"] in self.playing and (both := set(other["devices"]) & set(m["devices"])):
                 raise KitError(f"{self.kit.get(both.pop()).entry['name']} is in {other['name']}, which is playing. Stop that first")
@@ -812,6 +832,8 @@ class Moves:
             for d, device in devices.items():
                 if not device.ready or not device.worker:
                     raise KitError(f"{device.entry['name']}: {device.problem or 'lost'}")
+                if device.worker.off:
+                    raise KitError(f"{device.entry['name']}: {device.worker.off}")
             if not there and all(abs(device.worker.at.get(a["key"], 1e9) - to[d][a["key"]]) <= near * (a["max"] - a["min"])
                                  for d, device in devices.items() if device.worker for a in device.worker.axes if a["key"] in to[d]) and now >= end - 0.2:
                 there = max(now, end)

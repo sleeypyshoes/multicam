@@ -53,7 +53,7 @@ function closeStick() {
   if (took) closeFocus();
   renderAll();
 }
-let stickBox = null, moveHead = null, moveBar = null, stickShape = "";
+let stickBox = null, moveHead = null, moveBar = null, moveOff = null, stickShape = "";
 /** Puts it over the large view of its camera, or under it on a screen held upright, with what the camera stands on now. */
 function placeStick() {
   if (!stick.on) return;
@@ -70,6 +70,9 @@ function placeStick() {
 function showStick(movers) {
   fill(moveHead.querySelector(".rigs"), [stick.on, rigs().map((c) => [c.id, c.name, rigPlays(c.id)])], rigTabs);
   setText(stickBox.querySelector(".stick-tools output"), `${movers[0].speed}%`);
+  const off = movers.filter((d) => d.off);
+  setText(moveOff, off.map((d) => `${d.name}: ${d.off}`).join(". "));
+  moveOff.classList.toggle("hidden", !off.length);
   showTimeline(movers);
   stickBox.querySelector(".stick-spots").classList.toggle("hidden", !movers.some((d) => d.spots.some(Boolean)));      // keys 1 to 4 keep the first ones
   stickBox.querySelectorAll(".stick-spot").forEach((b, i) => {
@@ -253,6 +256,8 @@ function initStick() {
     el("div", { class: "rigs", role: "group", "aria-label": "The camera that is moved" }), el("button", { class: "btn quiet move-setup", onclick: openKitSetup }, "Set up"), el("div", { class: "move-menu hidden" }));
   moveBar = el("div", { class: "move-bar" }, el("div", { class: "pos-strip", role: "group", "aria-label": "The positions of the move",
     onpointerdown: lineDown, onpointermove: lineMove, onpointerup: lineUp, onpointercancel: lineUp }), el("div", { class: "move-row" }));
+  moveOff = el("p", { class: "move-off hidden", role: "alert" });
+  moveBar.prepend(moveOff);
   document.body.append(moveHead, moveBar);
   new ResizeObserver(() => { if (stick.on) placeStick(); }).observe(moveBar);
   addEventListener("pointerdown", (e) => { if (line.menu && !e.target.closest(".move-menu, .move-name")) { line.menu = false; placeStick(); } }, true);

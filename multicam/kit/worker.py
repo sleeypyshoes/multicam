@@ -91,6 +91,7 @@ class Worker:
         self.pretend = pretend
         self.ready = False
         self.note = ""
+        self.off = ""                         # why it can't move now, such as motors that are off
         self.rest = False
         self.can: list[str] = []
         self.controls: list[dict[str, Any]] = []
@@ -316,6 +317,7 @@ class Worker:
             self.rest = m.get("rest") is True      # it would like to stand still for a moment, to see where it really is
         elif say == "note":
             self.note = words(m.get("text"))
+            self.off = self.note if m.get("off") is True else ""
         elif say == "recording":
             self.recording = m["on"] is True
         elif say == "battery":
