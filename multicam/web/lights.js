@@ -12,6 +12,7 @@ function openLights() {
   if (studio.batteries.length) api("POST", "/api/batteries/check").catch((e) => toast(e.message, "error"));
 }
 function closeLights() {
+  if (window.ONLY_SETTINGS) return;
   $("#lightSheet").classList.add("hidden");
   Object.assign(studio, { found: null, adding: null, withPlugin: "", naming: false, setup: false, dragging: "" });
 }
@@ -220,7 +221,7 @@ function addPart() {
 
 function renderLights() {
   // Nothing is rebuilt under a finger or while someone types; the next message after it catches up
-  const focus = document.activeElement, typing = focus?.closest?.("#lightSheet") && /^(INPUT|SELECT)$/.test(focus.tagName) && focus.type !== "range";
+  const focus = document.activeElement, typing = focus?.closest?.("#lightSheet, #settingsPage") && /^(INPUT|SELECT)$/.test(focus.tagName) && focus.type !== "range";
   if (studio.dragging || kit.using) return;
   const form = [studio.naming, studio.adding?.key, studio.withPlugin, studio.renaming, studio.doing, studio.setup].join();
   if (typing && form === studio.form) return;
@@ -232,7 +233,7 @@ function renderLights() {
     el("div", { class: "choices" }, any ? el("button", { class: "btn", onclick: () => lightsApi("POST", "/api/lights/all", { on: true }) }, "All on") : null,
       any ? el("button", { class: "btn", onclick: () => lightsApi("POST", "/api/lights/all", { on: false }) }, "All off") : null,
       el("button", { class: `btn toggle${studio.setup ? " on" : ""}`, "aria-pressed": String(studio.setup),
-        onclick: () => { studio.setup = !studio.setup; studio.naming = false; studio.renaming = ""; renderLights(); } }, "Set up"),
+        onclick: () => { if (!studio.setup && window.toStudioSettings?.("cameras", "Lights")) return; studio.setup = !studio.setup; studio.naming = false; studio.renaming = ""; renderLights(); } }, "Set up"),
       studio.pretend ? el("span", { class: "hint" }, "Pretend lights, to try it") : null)] : []);
   fill($("#lightCards"), [studio.lights, studio.setup, studio.renaming], () => studio.lights.map((l) => studio.setup && studio.renaming === l.id ? renameForm(l) : lightCard(l)));
   fill($("#lightLooks"), [any, studio.looks, studio.naming, studio.setup], () => any ? [el("h3", {}, "Looks"),
