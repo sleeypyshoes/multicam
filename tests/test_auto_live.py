@@ -325,3 +325,79 @@ async def test_over_http_and_kept(studio, tmp_path):
     again = CameraManager(tmp_path / "config.json")
     again.load()
     assert again.switcher.to_dict()["auto"] is True and again.switcher.to_dict()["auto_rules"] == got
+
+
+# ----- a microphone for each person: it follows whoever is talking -----
+
+def listen(studio, seconds, camera, speaking=True, wide="Main"):
+    """As the prompter tells it: whose camera to be on, ten times a second here."""
+    ids = {c.name: c.id for c in studio.m.cameras}
+    for _ in range(round(seconds * 10)):
+        studio.t += 0.1
+        studio.auto.heard(speaking, 0.0, ids[camera], ids.get(wide))
+        studio.auto.step()
+
+
+def names(studio):
+    return [c[1] for c in studio.cuts]
+
+
+async def test_follows_whoever_is_talking(studio):
+    studio.on()
+    for who in ("Close", "Side", "Close"):
+        listen(studio, 8, who)
+        assert studio.s.live().name == who
+    assert names(studio) == ["Close", "Side", "Close"], "and no cuts of its own between them"
+
+
+async def test_quick_answers_make_no_flicker(studio):
+    studio.on()
+    listen(studio, 8, "Close")
+    for _ in range(10):
+        listen(studio, 0.5, "Side")
+        listen(studio, 0.5, "Close")
+    assert min(b[0] - a[0] for a, b in zip(studio.cuts, studio.cuts[1:], strict=False)) >= autolive.SOONEST
+
+
+async def test_the_wide_camera_now_and_then_in_a_long_answer(studio):
+    studio.on()
+    listen(studio, 300, "Close")
+    assert set(names(studio)) == {"Close", "Main"} and 3 <= names(studio).count("Main") <= 20
+    assert max(studio.lengths("Main")) < autolive.ASIDE + 0.3 and min(studio.lengths("Close")) >= 14.9
+    studio.cuts.clear()
+    listen(studio, 300, "Close", wide="")
+    assert names(studio) == [], "with none it stays"
+
+
+async def test_a_persons_cut_stays_while_others_talk(studio):
+    studio.on()
+    listen(studio, 8, "Close")
+    studio.s.cut(studio.m.cameras[0].id)
+    listen(studio, autolive.HELD - 1, "Side")
+    assert studio.s.live().name == "Main"
+    listen(studio, 2, "Side")
+    assert studio.s.live().name == "Side"
+
+
+async def test_goes_its_own_way_when_it_cannot_follow(studio):
+    """That camera has dropped out, or nobody listens any more."""
+    studio.on()
+    listen(studio, 8, "Close")
+    studio.m.cameras[1].state.connected = False
+    listen(studio, 30, "Close")
+    assert "Close" not in names(studio)[1:] and len(names(studio)) > 1
+    studio.m.cameras[1].state.connected = True
+    listen(studio, 8, "Close")
+    studio.cuts.clear()
+    studio.run(120)
+    assert len(names(studio)) > 4
+
+
+async def test_the_prompter_says_whose_camera(tmp_path):
+    manager = CameraManager(tmp_path / "config.json")
+    async with TestClient(TestServer(make_app(manager))) as client:
+        assert (await client.post("/api/speech", json={"speaking": True, "camera": "a1", "wide": "b2"})).status == 200
+        assert (manager.switcher.auto._talks, manager.switcher.auto._wide) == ("a1", "b2")
+        assert (await client.post("/api/speech", json={"speaking": True, "camera": 5})).status == 400
+        await client.post("/api/speech", json={"speaking": True})
+        assert manager.switcher.auto._talks is None, "one microphone again"

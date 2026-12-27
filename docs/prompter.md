@@ -334,6 +334,8 @@ does today.
   `not_now` (that camera has no picture, isn't recording while others are, or is about to turn round). From 0.32.0; 404 before.
 - `POST /api/speech` `{"speaking": false, "quiet_for": 0.8}`: whether somebody is speaking, and if not, for how many seconds nobody has.
   Send it at every change, and again at least every 10 seconds, while `auto` is true: Auto then waits for a pause of 0.7 seconds.
+  With a microphone for each person, `camera` is the one of whoever is talking (or talked last) and `wide` the one that shows
+  everybody, both ids and both optional: Auto then follows `camera`, with `wide` for a moment in a long answer. Older versions ignore them.
 
 In the take's log the first `switch` entry has `source: "start"`: the camera that was live as the
 take started (or `"on"` when switching was turned on during a take).
