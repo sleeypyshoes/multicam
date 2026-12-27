@@ -569,12 +569,16 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
 
     @routes.post("/api/speech")
     async def speech(request: web.Request):
-        """{speaking: bool, quiet_for?: seconds}: whether somebody speaks, from the prompter, so that Auto cuts between sentences."""
+        """{speaking: bool, quiet_for?: seconds, camera?, wide?: cameras' ids}: whether somebody speaks, from the prompter, so that Auto cuts
+        between sentences; and with a microphone for each person, whose camera that is, so that it follows them."""
         data = await body(request)
         quiet = data.get("quiet_for") or 0
         if not isinstance(data.get("speaking"), bool) or isinstance(quiet, bool) or not isinstance(quiet, (int, float)) or not 0 <= quiet <= 3600:
             return json_error("speaking must be true or false, and quiet_for a number of seconds")
-        manager.switcher.auto.heard(data["speaking"], float(quiet))
+        cameras = [data.get(k) or None for k in ("camera", "wide")]
+        if any(c is not None and not isinstance(c, str) for c in cameras):
+            return json_error("camera and wide are cameras' ids")
+        manager.switcher.auto.heard(data["speaking"], float(quiet), *cameras)
         return web.json_response({"ok": True, "auto": manager.switcher.auto.on})
 
     @routes.post("/api/script_camera")
