@@ -1,0 +1,153 @@
+"""LED strips, animations and the plan of the lights in a browser, with a made-up controller and house. Not part of the pytest run. In an
+empty folder D:
+
+    python tests/fake_wled.py 8126
+    python tests/fake_home.py 8124 http://127.0.0.1:8126
+    python -m multicam --config D/config.json --port 8128
+    python tests/e2e_shows.py [http://127.0.0.1:8128] [http://127.0.0.1:8124] [http://127.0.0.1:8126] [screenshot folder]
+"""
+import json
+import os
+import sys
+import time
+import urllib.request
+
+from playwright.sync_api import sync_playwright
+
+from fake_home import KEY
+
+BASE, HOUSE, ROW = [sys.argv[i] if len(sys.argv) > i else f"http://127.0.0.1:{port}" for i, port in ((1, 8128), (2, 8124), (3, 8126))]
+SHOTS = sys.argv[4] if len(sys.argv) > 4 else None
+failed = []
+
+
+def check(name, ok, detail=""):
+    print("ok  " if ok else "FAIL", name, "" if ok else detail)
+    if not ok:
+        failed.append(name)
+
+
+def call(method, path, body=None):
+    asked = urllib.request.Request(BASE + path, json.dumps(body).encode() if body is not None else None, {"Content-Type": "application/json", "Origin": BASE}, method=method)
+    return json.load(urllib.request.urlopen(asked))
+
+
+def row(what="json/state"):
+    return json.load(urllib.request.urlopen(f"{ROW}/{what}"))
+
+
+def soon(name, true, detail=lambda: ""):
+    until = time.monotonic() + 6
+    while time.monotonic() < until and not true():
+        time.sleep(0.1)
+    check(name, true(), detail())
+
+
+call("POST", "/api/lights/home", {"url": HOUSE, "token": KEY})
+for entity in ("light.wled_1", "light.desk"):
+    call("POST", "/api/lights/home/add", {"entity": entity})
+
+with sync_playwright() as p:
+    browser = p.chromium.launch(executable_path=os.environ.get("CHROMIUM"))
+    errors = []
+
+    def screen(w, h):
+        page = browser.new_context(viewport={"width": w, "height": h}, device_scale_factor=2).new_page()
+        page.set_default_timeout(8000)
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.goto(BASE)
+        page.wait_for_function("typeof openLights === 'function' && !!studio.home")
+        page.evaluate("document.querySelector('#showMe')?.classList.add('hidden'); openLights()")
+        return page
+
+    def shot(page, name, of=None):
+        if SHOTS:
+            page.wait_for_timeout(400)
+            if of:
+                page.locator(of).scroll_into_view_if_needed()
+            page.screenshot(path=f"{SHOTS}/{name}.png")
+
+    pc = screen(1280, 900)
+    pc.click("#lightTop >> text=Set up")
+    pc.click("text=Add an LED strip (WLED)")
+    pc.fill("[name=controller]", ROW)
+    pc.click(".light-form >> text=Look")
+    pc.wait_for_selector("text=Shelf strips 1")
+    check("one that came from Home Assistant counts as added", pc.locator(".home-pick .home-added").count() == 1)
+    pc.click("[aria-label='Add Shelf strips 1']")
+    pc.wait_for_selector(".home-pick .home-added >> nth=1")
+    pc.click(".home-pick >> text=Done")
+    pc.wait_for_selector(".light-cut >> nth=1")
+    shot(pc, "strip-set-up")
+    pc.locator(".light-cut").last.locator("[name=last]").fill("70")
+    pc.locator(".light-cut").last.locator("text=Set").click()
+    soon("a strip can be made shorter", lambda: row()["seg"][0]["stop"] == 70)
+    pc.click("#lightTop >> text=Set up")
+
+    pc.wait_for_selector("[data-effect]")
+    lights = call("GET", "/api/lights")["lights"]
+    strip, lamp, other = lights
+    card = pc.locator(f"[data-light='{strip['id']}']")
+    check("only strips have effects", pc.locator("[data-effect]").count() == 2)
+    card.locator("[data-effect]").select_option("Candle")
+    soon("choosing an effect sets it", lambda: row()["seg"][1]["fx"] == 3)
+    card.locator("[data-key=speed]").wait_for()
+    check("its own first speed shows", card.locator("[data-key=speed]").input_value() == "38", card.locator("[data-key=speed]").input_value())
+    card.locator("[data-key=speed]").fill("12")
+    soon("a slider sets its speed", lambda: row()["seg"][1]["sx"] == 31)
+    card.locator("input[type=color]").fill("#ff5533")
+    soon("a second colour in the effect", lambda: row()["seg"][1]["col"][1] == [255, 85, 51], lambda: row()["seg"][1]["col"])
+    card.locator("summary").click()
+    card.locator("text=Turn round").click()
+    soon("the other way round", lambda: row()["seg"][1]["rev"] is True)
+    check("More stays open", card.locator("details").get_attribute("open") is not None)
+    shot(pc, "strip-effect")
+    time.sleep(3.2)         # changes to the same light close together count as one
+    card.locator("text=Hold still").click()
+    soon("held still", lambda: row()["seg"][1]["frz"] is True)
+    pc.click("text=Put it back")
+    soon("Put it back undoes the last thing", lambda: row()["seg"][1]["frz"] is False and row()["seg"][1]["rev"] is True and row()["seg"][1]["fx"] == 3)
+
+    call("POST", f"/api/lights/{lamp['id']}/state", {"on": True, "brightness": 60, "mode": "colour", "hue": 20, "saturation": 90})
+    pc.click(".show-motions >> text=Travelling glow")
+    pc.wait_for_selector(".show-now")
+    soon("a glow paints the strips LED by LED", lambda: len(set(row("leds")[81:164])) > 5)
+    check("the lamp is in it", pc.locator("#lightShow .choices .btn.on").count() >= 3)
+    pc.locator(".show-now [data-key=seconds]").fill("30")
+    pc.click("text=Choose colours")
+    soon("its settings are changed while it runs", lambda: call("GET", "/api/lights")["animation"]["seconds"] == 30 and call("GET", "/api/lights")["animation"]["colours"] == ["#ff8800"])
+    pc.click("text=Save this animation")
+    pc.fill("[name=animation]", "Shelf glow")
+    pc.click(".show-now >> .btn.primary")
+    pc.wait_for_selector("#lightShow .look-group >> text=Shelf glow")
+    shot(pc, "together", "#lightShow")
+
+    handle = pc.locator(f"[aria-label^=\"{strip['name']}: first LED\"]")
+    handle.scroll_into_view_if_needed()
+    before, box = call("GET", "/api/lights")["places"][strip["id"]], handle.bounding_box()
+    pc.mouse.move(box["x"] + 22, box["y"] + 22)
+    pc.mouse.down()
+    pc.mouse.move(box["x"] + 60, box["y"] - 90, steps=5)
+    pc.mouse.up()
+    soon("dragging the end of a strip places it", lambda: call("GET", "/api/lights")["places"][strip["id"]][1] < before[1] - 0.1)
+    after = call("GET", "/api/lights")["places"][strip["id"]]
+    check("and only that end", after[2:] == before[2:], (before, after))
+    pc.click("text=Swap the ends of")
+    soon("its ends can be swapped", lambda: call("GET", "/api/lights")["places"][strip["id"]] == after[2:] + after[:2])
+    pc.locator(f"[aria-label^=\"{lamp['name']}\"].plan-handle").press("ArrowDown")
+    soon("the arrow keys move a lamp", lambda: call("GET", "/api/lights")["places"][lamp["id"]][1] == 0.52, lambda: call("GET", "/api/lights")["places"][lamp["id"]])
+    shot(pc, "plan", "#lightPlan .plan")
+
+    phone = screen(390, 844)
+    phone.wait_for_selector(".show-now")
+    check("nothing is wider than a phone", phone.evaluate("document.querySelector('#lightSheet .sheet-body').scrollWidth <= document.querySelector('#lightSheet .sheet-body').clientWidth"))
+    shot(phone, "phone-strip")
+    shot(phone, "phone-together", "#lightShow")
+    shot(phone, "phone-plan", "#lightPlan .plan")
+    pc.click(".show-now >> text=Stop")
+    soon("Stop gives the strip its own effect back", lambda: not row()["seg"][1]["frz"] and row()["seg"][1]["fx"] == 3)
+    check("no errors on the pages", not errors, errors)
+    browser.close()
+
+print("\nall ok" if not failed else f"\n{len(failed)} failed: {failed}")
+sys.exit(bool(failed))

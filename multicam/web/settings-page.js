@@ -35,7 +35,7 @@ function initSettingsPage() {
     has: [
       { entry: "cameras", name: "Your cameras", words: "camera order edit remove turn off" },
       { entry: "cameras", name: "Add a camera", words: "find sony dji osmo relay usb wifi plug-in" },
-      { entry: "cameras", name: "Lights", words: "add a light smallrig bluetooth rename remove" },
+      { entry: "cameras", name: "Lights", words: "add a light smallrig bluetooth rename remove home assistant smart plug led strip wled effect" },
       { entry: "devices", name: "Phones and tablets on this Wi-Fi", words: "pin qr code phone ipad cameras" },
     ],
     show: (entry) => {

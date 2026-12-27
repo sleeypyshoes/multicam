@@ -46,9 +46,10 @@ function renderScenes() {
 
 // ----- how far a scene is there: looked up each time, so it never says "set" once somebody changed something
 const nearly = (d, at) => d.axes.every((a) => at[a.key] === undefined || Math.abs((d.at?.[a.key] ?? Infinity) - at[a.key]) <= (a.max - a.min) * 0.005);
-const sameLight = (light, want) => light.state.on === want.on && (!want.on || (light.state.brightness === want.brightness && (light.kind === "white" || light.state.mode === want.mode)
+const sameEffect = (light, want) => !want.effect || !light.state.effect || JSON.stringify(want.effect) === JSON.stringify(light.state.effect);
+const sameLight = (light, want) => light.state.on === want.on && sameEffect(light, want) && (!want.on || light.kind === "switch" || (light.state.brightness === want.brightness && (light.kind === "dim" || ((light.kind === "white" || light.state.mode === want.mode)
   && (want.mode === "colour" && light.kind !== "white" ? light.state.hue === want.hue && light.state.saturation === want.saturation
-    : Math.abs(light.state.kelvin - Math.min(light.kelvin_range[1], Math.max(light.kelvin_range[0], want.kelvin))) < 100)));
+    : Math.abs(light.state.kelvin - Math.min(light.kelvin_range[1], Math.max(light.kelvin_range[0], want.kelvin))) < 100)))));
 /** [{what, state: "ok" | "wait" | "bad" | "off", says}] for each part of a scene. */
 function sceneRows(scene) {
   const going = scenes.going?.id === scene.id, not = going ? "wait" : "off", rows = [];
@@ -125,11 +126,11 @@ function renderSceneBar() {
   fill(bar.querySelector(".scene-tools"), [inOrder, order?.name, next?.name, scenes.all.length > 0], () => [
     ...(order ? [tab("order", "Running order"), tab("all", "All scenes")] : []),
     el("button", { class: "btn", onclick: () => openScenes("save") }, icon("plus"), "Save scene"),
-    ...(scenes.all.length ? [el("button", { class: "btn", onclick: () => openReady() }, "Get ready"), el("button", { class: "btn quiet", onclick: () => openScenes("list") }, "Set up")] : []),
+    ...(scenes.all.length ? [el("button", { class: "btn", onclick: () => openReady() }, "Get ready"), el("button", { class: "btn quiet", onclick: () => openScenes("list") }, "Change or delete")] : []),
     inOrder && next ? el("button", { class: "btn primary scene-next", onclick: () => goPart(next) }, el("span", {}, at < 0 ? `Start: ${next.name}` : `Next: ${next.name}`), icon("next")) : null]);
   const tiles = bar.querySelector(".scene-tiles"), on = scenes.going?.id || scenes.now;
-  fill(tiles, [inOrder, order?.parts, order?.part, inOrder ? null : on, scenes.all.map((s) => [s.id, s.name, s.project, s.live, s.saved, s.pictures]), state.cameras.map((c) => [c.name, c.rotation])], () => (inOrder
-    ? order.parts.map((p, i) => { const s = sceneById(p.scene); return sceneTile(p.id, `${i + 1}. ${p.name}`, s ? s.name : p.scene ? `${p.scene_name} isn’t on this computer` : "No scene", s, p.id === order.part, () => goPart(p)); })
+  fill(tiles, [inOrder, order?.parts, order?.part, inOrder ? null : on, scenes.all.map((s) => [s.id, s.name, s.project, s.live, s.saved, s.pictures]), studio.looks.map((l) => [l.id, l.name]), state.cameras.map((c) => [c.name, c.rotation])], () => (inOrder
+    ? order.parts.map((p, i) => { const s = sceneById(p.scene), look = studio.looks.find((l) => l.id === p.look), other = p.scene_name || p.look_name; return sceneTile(p.id, `${i + 1}. ${p.name}`, s ? s.name : look ? `Lights: ${look.name}` : other ? `${other} isn’t on this computer` : "No scene", s, p.id === order.part, () => goPart(p)); })
     : scenes.all.length ? sceneList().map((s) => { const cam = state.cameras.find((c) => c.id === s.live); return sceneTile(s.id, s.name, s.project || (cam ? `${cam.name} goes live` : "Live camera left as it is"), s, s.id === on, () => goScene(s)); })
       : [el("p", { class: "hint" }, "Set the lights, sliders, gimbals and live camera how you like them, then save them as a scene. One press brings them all back.")]));
   const chosen = tiles.querySelector(".on")?.dataset.key;      // kept in sight when it changes, not when somebody scrolls
@@ -233,13 +234,22 @@ function sceneCard(s) {
   const has = [s.lights && "Lights", s.places && "gimbals and sliders", cam && `${cam.name} live`].filter(Boolean).join(", ");
   return el("section", { class: "light-card scene-card" }, el("div", { class: "scene-card-head" }, scenePicture(s),
     el("div", {}, el("b", {}, s.name), el("span", { class: "hint" }, s.project || "Any project"), el("span", { class: "hint" }, has))),
-  el("form", { class: "scene-rename", autocomplete: "off", onsubmit: (e) => { e.preventDefault(); change({ name: e.target.elements.name.value, project: e.target.elements.project.value }); } },
-    el("input", { name: "name", maxlength: 40, required: "", value: s.name, "aria-label": `Name of ${s.name}` }),
-    el("input", { name: "project", maxlength: 80, value: s.project, placeholder: "Any project", "aria-label": `Project of ${s.name}` }), el("button", { class: "btn", type: "submit" }, "Rename")),
+  nameForm(s, change),
   secondsChoice(s.seconds, (n) => change({ seconds: n })), scenePlays(s, change),
   el("div", { class: "choices" }, el("button", { class: "btn", onclick: () => saveAgain(s) }, "Save again as it is now"),
     photoButton(s.room ? "New photo" : "Add a photo", async (jpeg) => { try { await sendPhoto(s.id, jpeg); } catch (e) { toast(e.message, "error"); } }),
-    el("button", { class: "btn", onclick: async () => { if (await ask(`Delete the scene ${s.name}?`, "Delete")) sceneApi("DELETE", `/${s.id}`); } }, "Delete")));
+    s.lights ? el("button", { class: "btn", onclick: () => sceneAsLook(s) }, "Save its lights as a look") : null,
+    el("button", { class: "btn", "aria-label": `Archive the scene ${s.name}`, onclick: () => removeScene(s, true) }, "Archive"),
+    el("button", { class: "btn", "aria-label": `Delete the scene ${s.name}`, onclick: () => removeScene(s) }, "Delete")));
+}
+async function removeScene(s, archive = false) {
+  const does = archive ? "Archive" : "Delete";
+  if (toasts.host && !await ask(`${does} the scene ${s.name}?`, does)) return;
+  const done = await sceneApi("DELETE", `/${s.id}${archive ? "?archive=1" : ""}`);
+  if (done) undoToast(`${does}d ${s.name}`, putBack(done.undo));
+}
+async function sceneAsLook(s) {
+  if (await lightsApi("POST", "/api/looks", { scene: s.id })) toast(`${s.name} is a look now, under Lights. The scene is still here`, "ok");
 }
 /** The move with keyframes that it starts, if there are any (kit/moves.py). */
 function scenePlays(s, change) {
@@ -251,8 +261,8 @@ function scenePlays(s, change) {
   return el("label", { class: "kit-choice" }, el("span", {}, "Then play"), select);
 }
 async function saveAgain(s) {
-  if (!await ask(`Change ${s.name} to how everything is now?`, "Change it")) return;
-  if (await sceneApi("POST", "", { id: s.id, name: s.name, project: s.project, seconds: s.seconds, lights: !!s.lights, kit: !!s.places, live: !!s.live })) toast("Scene saved", "ok");
+  const done = await sceneApi("POST", "", { id: s.id, name: s.name, project: s.project, seconds: s.seconds, lights: !!s.lights, kit: !!s.places, live: !!s.live });
+  if (done) undoToast(`${s.name} is how everything is now`, putBack(done.undo));
 }
 
 // ----- Get ready: is it all connected, and does each picture still match?

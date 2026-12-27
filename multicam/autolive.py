@@ -5,6 +5,9 @@ to it. Which other one comes next goes by how often each should be used; when th
 regular as a machine, at 100 very loose. The PiPrompter hears who is speaking and says so (``heard``); a cut then waits for a pause between
 sentences. With nobody listening it goes by time alone.
 
+With a microphone for each person (a podcast) whoever listens also says whose camera to be on, and Auto then follows whoever is talking,
+with the wide camera now and then in a long answer (_follow).
+
 A person always wins: a cut somebody else makes stays for at least HELD seconds before Auto goes on from it.
 During a recording only cameras that are recording are chosen, as the edit has no picture of the others, and
 never one that turns round on its slider or gimbal just now or in the next few seconds.
@@ -47,6 +50,9 @@ PAUSE = 0.7             # nobody speaking for this long is the end of a sentence
 SHORT_PAUSE = 0.35      # enough once a shot has run twice as long as wanted
 LATEST = 4.0            # times as long as wanted: then it cuts without a pause, as somebody may never stop for breath
 LISTENED = 10.0         # what was heard counts for this long. Whoever listens says it again before then
+SOONEST = 1.5           # following whoever talks: no shot is shorter, however quickly they answer each other
+STAYS = 3.0             # times the main camera's usual shot that one person talks before the wide camera is shown
+ASIDE = 4.0             # and for how long it is
 HELD = 15.0             # a person's cut stays at least this long
 LOST = 1.0              # the live camera has been gone for this long: cut to one that is there
 TICK = 0.1
@@ -67,6 +73,9 @@ class Auto:
         self._speaking: bool | None = None
         self._quiet_since = 0.0
         self._heard_at = -math.inf
+        self._talks: str | None = None          # the camera of whoever is talking, when that is known
+        self._wide: str | None = None           # and the one that shows everybody
+        self._stay = 0.0                        # how long this shot of one person lasts before the wide one
         self._gone_since: float | None = None
         self._theirs_until = -math.inf          # a person's cut stays until then
 
@@ -155,6 +164,7 @@ class Auto:
             self._shots.append(live.id)
         self._seen_pause = self._cut_at = None
         self._want = self._length(live)
+        self._stay = STAYS * PACES[self.pace][0] * max(0.5, min(2.0, math.exp(SPREAD * self.swing * self.rand.gauss(0, 1))))
         if source not in (SOURCE, SCRIPT, "kit", "camera_off"):
             self._want = max(HELD, self._want)
             self._theirs_until = self._since + HELD
@@ -177,8 +187,10 @@ class Auto:
         long = 2 if usual == main and self.rand.random() < LONG_HOLD * self.swing else 1
         return max(shortest, min(LONGEST, long * math.exp(SPREAD * self.swing * self.rand.gauss(0, 1))) * usual)
 
-    def heard(self, speaking: bool, quiet_for: float = 0.0) -> None:
-        """Whether somebody is speaking, from whoever listens (the PiPrompter), and if not, for how many seconds nobody has."""
+    def heard(self, speaking: bool, quiet_for: float = 0.0, camera: str | None = None, wide: str | None = None) -> None:
+        """Whether somebody is speaking, from whoever listens (the PiPrompter), and if not, for how many seconds nobody has.
+        ``camera``: the one to be on for whoever is talking, or talked last. ``wide``: the one that shows everybody."""
+        self._talks, self._wide = camera, wide
         now = self._now()
         if speaking:
             self._speaking = True
@@ -247,6 +259,23 @@ class Auto:
             self._cut_at = now + LINGER * self.swing * self.rand.random()
         return self._cut_at is not None and now >= self._cut_at
 
+    def _follow(self, live, now: float, ran: float) -> bool:
+        """The camera of whoever is talking, if that is known. False: Auto chooses as it does without."""
+        if self._talks is None or now - self._heard_at > LISTENED:
+            return False
+        good = self._choices()
+        talks, wide = (next((c for c in self.s.cameras if c.id == which), None) for which in (self._talks, self._wide))
+        if talks is None or (talks is not live and talks not in good):
+            return False
+        if now < self._theirs_until:
+            return True
+        if talks is live:
+            if ran >= self._stay and wide in good and wide is not live and self.often(wide) != "never":
+                self.s.cut(wide.id, source=SOURCE)
+        elif ran >= (ASIDE if live is wide else SOONEST):
+            self.s.cut(talks.id, source=SOURCE)
+        return True
+
     def step(self) -> None:
         """Cut now, if it is time to."""
         live = self.s.live()
@@ -257,6 +286,8 @@ class Auto:
         if live.state.connected and (live.state.recording or not recording):
             self._gone_since = None
             ran, pause = now - self._since, self._pause()
+            if self._follow(live, now, ran):
+                return
             if ran < self._want:
                 return
             if pause is not None and ran < LATEST * self._want and not self._lands(now, pause, ran):

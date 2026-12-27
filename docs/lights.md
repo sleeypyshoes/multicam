@@ -16,6 +16,48 @@ To go back to SmallGoGo: Lights, **Set up**, **Remove**, then add it in SmallGoG
 `python tools/ask_lights.py FOLDER` shows what your lights answer, for a kind that shows "the light didn't answer" though it obeys.
 `python tools/find_lights.py` only listens, and says which lights this computer hears.
 
+## Lights in Home Assistant
+
+If you have [Home Assistant](https://www.home-assistant.io), the lights in it can sit beside your studio lights, in looks and scenes too.
+
+1. Lights, **Set up**, **Add from Home Assistant**. Type in the address you open it with at home.
+2. In Home Assistant, press your name, then Security, then **Create token** at the bottom. Paste that key in Multicam. This is once per computer.
+3. Press **Add** beside each light you want, by room. A lamp on a smart plug is under Plugs and switches.
+
+**Only what you add is used.** Home Assistant can't limit a key to some lights, so Multicam does: it doesn't listen to anything you didn't
+add, or switch it. Locks, heating and the like are never offered. The key is in `home-assistant.json` beside `config.json`. No page, log or
+linked computer gets it, and it is only sent to an address on your home network. **Disconnect** deletes it here; delete the token in Home Assistant too.
+
+**All on**, **All off** and scenes switch a plug like any light, so don't add one that a computer or a drive is on.
+
+A light changed in Home Assistant, or at the wall, changes here too. Fades go in steps of half a second, which a Zigbee network can keep
+up with, and lights that can glide between the steps. More than one computer can use the same Home Assistant.
+
+## LED strips
+
+A strip on a [WLED](https://kno.wled.ge) controller (such as the QuinLED Dig-Quad) has more than a lamp: its effect, speed, intensity, palette, a
+second and third colour, and under **More** what else the effect has, turning it round, mirroring it, holding it still, and listening to sound.
+
+- **From Home Assistant**: add the strip like any lamp. Multicam finds out where its controller is and talks to it directly.
+- **Without it**: Lights, **Set up**, **Add an LED strip (WLED)**, and type in the controller's address.
+- **Set up** also has the first and last LED of each strip, for a strip that begins or ends in the wrong place.
+
+A controller that can't be reached is still a lamp through Home Assistant, without effects.
+
+## Moving together
+
+**Move together** plays one slow animation on several lights, strips and lamps alike: Flicker, Travelling glow, Flowing colours, Swap colours,
+Take turns or Breathe. The lights that are on take part. Say how slow, how strong and which colours, and give it a name to bring it back.
+Looks and scenes keep the animation that is on. A lamp in it can still be turned up or down; a new effect, or off, takes it out.
+
+**Where they are** is a plan of the room as you see it from the front. Drag each light to its place, and a strip by its two ends. A glow then
+goes from one light to the next as they really stand. An AI that is connected can also make an animation of its own, step by step.
+
+Multicam plays it, so it goes on only while Multicam runs. A strip gets a colour for each LED about 8 times a second. A lamp in Home Assistant gets
+one a second and glides there, which a Zigbee network can keep up with. A smart plug doesn't take part.
+
+**Put it back** undoes the last change to how the lights are set, up to 20 times. Changes to the same light within 3 seconds are one.
+
 ## Batteries
 
 **Find batteries** (in Lights, **Set up**) keeps every SmallRig V-lock battery with Bluetooth that is on and close by, wherever it is plugged
@@ -28,6 +70,8 @@ It only reads, and holds a battery for a second or so each time, so SmallRig's a
 |---|---|
 | RC 100C, RC 100B | Real ones, from a Windows laptop: on and off, brightness, warmth, and colour on the 100C. Each says its own model, so Multicam knows which can do colour |
 | RC 120B | Another project, [Lumen](https://github.com/moorew/lumen), controls a real one the same way. Not tried with Multicam |
+| Home Assistant 2026.12.3 | The real program with its own demo lights: finding, on and off, brightness, white, colour and fades. Not with lamps in a real home yet |
+| WLED 16.0.1 | Only a made-up controller (`tests/fake_wled.py`), written from WLED's own source. Not a real strip yet |
 | A made-up light | The whole protocol, in `tests/test_lights.py` |
 
 **Battery level is left out on purpose.** Both lights answer when asked for it, on V-lock batteries, but not with the truth: the RC 100C said
@@ -53,9 +97,33 @@ over and gives each computer an address of its own ([carry.md](carry.md)).
 | `POST /api/lights/all` | `{on}` |
 | `POST /api/lights/check` | asks each light how it is set |
 | `PATCH`, `DELETE /api/lights/{id}` | `{name, kind}`, the kind only to put it right; `?force=1` forgets a light that can't be reached |
+| `GET /api/lights/home` | what Home Assistant has: `{found: [{entity, name, area, kind, plug, away, added}]}` |
+| `POST`, `DELETE /api/lights/home` | `{url, token}`: connects. Both are needed every time, so nobody can have a kept key sent elsewhere. Delete: forgets it, and its lights |
+| `POST /api/lights/home/add` | `{entity}`: one that was found |
 | `POST /api/batteries/find`, `/check` | keeps the batteries nearby; reads the ones it has. They are in `batteries` of `GET /api/lights`: `{id, name, percent, celsius, at, low, missed}` |
 | `PATCH`, `DELETE /api/batteries/{id}` | `{name}` |
-| `POST /api/looks` | `{name, project, replace}`; 409 if there is one of that name |
-| `POST /api/looks/{id}/use`, `DELETE /api/looks/{id}` | |
+| `POST /api/looks` | `{name, project, replace}`; 409 if there is one of that name. `{scene, name}`: the lights of a scene |
+| `POST /api/looks/{id}/use` | |
+| `PATCH /api/looks/{id}` | `{name, project}`, or `{again: true}`: it is how the lights are now, which answers with `undo` |
+| `DELETE /api/looks/{id}` | answers with `undo`: see `/api/removed` in [scenes.md](scenes.md) |
+| `GET /api/lights/{id}/effects` | what a strip can do: `{effects: [{name, labels, colours, palette, sound}], palettes, listens}`. `labels` says which of the effect's settings it uses, and what they are called |
+| `POST /api/lights/{id}/strip` | `{first, last}`: its LEDs, from 1 |
+| `POST /api/lights/strips` | `{url}`: the strips of a WLED controller at home. `/strips/add` `{url, seg}` adds one |
+| `POST /api/lights/animate` | `{motion, lights, seconds, depth, width, colours, direction, back, frames}`, and with `change: true` only what changes in the one that is on |
+| `POST /api/lights/still` | stops it. Each light goes back to its own colour or effect |
+| `POST /api/lights/back` | as it was before the last change |
+| `PUT /api/lights/places` | `{light id: [x, y]}`, or for a strip `[x, y, x, y]` from its first LED to its last. From 0 to 1, from the top left |
+| `POST /api/animations` | `{name, replace}` saves the one that is on, or `animation` if it is given; 409 if there is one of that name |
+| `POST /api/animations/{id}/use`, `DELETE /api/animations/{id}` | |
+
+A strip's `state` also takes and gives `effect`: any of `{name, speed, intensity, palette, colours, reverse, mirror, freeze, grouping, spacing, c1, c2,
+c3, o1, o2, o3, sound}`, in per cent where it is a number. The motions are `flicker`, `glow`, `wave`, `swap`, `seesaw`, `breathe` and `frames`:
+`frames` is a list of `{seconds, lights: {light id or "*": ["#rrggbb", ...]}}`, gone through in a circle, each fading into the next. Several colours on a
+strip are spread along it (`multicam/animate.py`). `GET /api/lights` gives `animations`, `animation`, `places` and `back` (how many times it can be put back).
+
+A light's `kind` is `white`, `colour`, or from Home Assistant also `dim` (brightness only) or `switch` (on and off only), and `home` says that
+it is from there. `home` beside the lights is `{linked, url, problem}`, or null in a demo, which leaves your home alone.
+
+Home Assistant is in the app (`multicam/homeassistant.py`) and not a plug-in, because a plug-in reaches one device, and this key opens a whole house.
 
 A light's `status` is `ok`, `away` (not reached), `unsure` (sent, no answer) or empty (not asked since the start).

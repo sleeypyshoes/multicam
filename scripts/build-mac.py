@@ -36,6 +36,15 @@ def run(*command, **more) -> None:
     subprocess.run([str(c) for c in command], check=True, **more)
 
 
+def disk_image(*command: object, force: str = "") -> None:
+    """hdiutil, asked again for a while: the Mac itself may be busy with the image ("Resource busy", "temporarily unavailable")."""
+    for wait in (2, 5, 10, 20, 30):
+        if not subprocess.run(["hdiutil", *map(str, command)], check=False).returncode:
+            return
+        time.sleep(wait)
+    run("hdiutil", *command, *([force] if force else []))
+
+
 def make_icon() -> None:
     """An .icns has the sizes below, each at twice its size too."""
     from PIL import Image
@@ -114,15 +123,15 @@ def main() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         run("ditto", app, Path(tmp) / app.name)
         os.symlink("/Applications", Path(tmp) / "Applications")
-        run("hdiutil", "create", "-volname", "Multicam", "-srcfolder", tmp, "-format", "UDZO", "-ov", image)
+        disk_image("create", "-volname", "Multicam", "-srcfolder", tmp, "-format", "UDZO", "-ov", image)
 
     print("== the app, from the disk image", flush=True)
     with tempfile.TemporaryDirectory() as tmp:
-        run("hdiutil", "attach", image, "-nobrowse", "-readonly", "-mountpoint", Path(tmp) / "image")
+        disk_image("attach", image, "-nobrowse", "-readonly", "-mountpoint", Path(tmp) / "image")
         try:
             run("ditto", Path(tmp) / "image" / app.name, Path(tmp) / app.name)
         finally:
-            run("hdiutil", "detach", Path(tmp) / "image")
+            disk_image("detach", Path(tmp) / "image", force="-force")       # only read from: nothing can be lost
         program = Path(tmp) / app.name / "Contents/MacOS" / APP_NAME
         selftest(program, version)
         answers(program, version)

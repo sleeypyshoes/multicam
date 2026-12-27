@@ -7,6 +7,7 @@ import pytest
 from test_kit import studio, until  # noqa: F401 - studio is a fixture
 from test_moves import rig  # noqa: F401 - a fixture too
 
+from multicam import gone as gone_module
 from multicam import suite
 from multicam.kit import LiveThere
 from multicam.lights import START, LightError, part_way
@@ -37,7 +38,7 @@ async def room(rig, monkeypatch):  # noqa: F811
         for d, device, to in ((rig.one, rig.slider, one), (rig.two, rig.other, two)):
             rig.moves.answer(rig.switcher.live().id, None)
             await rig.moves.go(d, {"slide": to})
-            await until(lambda: abs(device.worker.at["slide"] - to) < 0.01)      # noqa: B023
+            await until(lambda: round(device.worker.at["slide"], 2) == to)      # noqa: B023  as near as a scene writes it down
         rig.switcher.cut(rig.cams[live])
         if light:
             rig.lights.set("key", light)
@@ -313,6 +314,15 @@ async def test_the_running_order(room, monkeypatch):
         await room.scenes.part("c")
     with pytest.raises(LightError):
         await room.scenes.part("d")
+    # Or only the lights, from a look
+    look = await room.lights.save_look("Evening")
+    used = []
+    monkeypatch.setattr(room.lights, "use_look", used.append)
+    room.log.clear()
+    await room.scenes.set_order({**order, "parts": [{"id": "a", "name": "Intro", "look": look["id"], "look_name": "Evening"}, {"id": "b", "name": "Ride", "look": "x", "look_name": "Dawn"}]})
+    assert await room.scenes.part("a", tell=False) == {} and used == [look["id"]] and not room.scenes.going
+    with pytest.raises(LightError, match="Dawn isn't on this computer"):
+        await room.scenes.part("b")
     for bad in ({"project": "p"}, {"project": "p", "name": "x", "parts": [{}]}, {"project": "p", "name": "x", "parts": 3}):
         with pytest.raises(LightError):
             await room.scenes.set_order(bad)
@@ -361,3 +371,85 @@ async def test_a_demo_leaves_nothing(tmp_path):
     m.no_kit()
     assert m.snapshot()["scenes"] is None
     await m.stop()
+
+
+async def test_deleted_and_put_back(room, tmp_path):
+    desk, machine = await two_scenes(room)
+    scenes, gone = room.scenes, room.lights.gone
+    pictures = {what: scenes.picture(desk["id"], what).read_bytes() for what in desk["pictures"]}
+    await scenes.photo(desk["id"], JPEG)
+    was = json.loads(json.dumps(desk))
+    undo = await scenes.remove(desk["id"])
+    assert [s["id"] for s in scenes.scenes] == [machine["id"]] and not list((tmp_path / "scenes").glob(f"{desk['id']}-*"))
+    assert [(e["kind"], e["name"], e["thing"]) for e in gone.shown()] == [("scene", "At the desk", desk["id"])]
+    # Another one has its name by now, and Multicam was closed in between
+    await scenes.keep({"name": "At the desk", **ALL})
+    again = Scenes(tmp_path, lambda _m: None, room.manager, room.lights, room.kit)
+    back = await again.restore(undo)
+    assert back["id"] == was["id"] and back["name"] == "At the desk (2)" and back["lights"] == was["lights"] and back["places"] == was["places"]
+    assert back["room"] is True and {what: again.picture(back["id"], what).read_bytes() for what in back["pictures"]} == pictures
+    assert not gone.shown() and not list((tmp_path / "scenes").glob("removed-*"))
+    with pytest.raises(LightError):
+        await again.restore(undo)
+    # For good
+    undo = await again.remove(back["id"])
+    await again.forget(undo)
+    assert not gone.kept and not list((tmp_path / "scenes").glob("removed-*")) and not list((tmp_path / "scenes").glob(f"{back['id']}-*"))
+
+
+async def test_undoing_a_save_over(room):
+    desk, _ = await two_scenes(room)
+    lights, places = json.loads(json.dumps([desk["lights"], desk["places"]]))
+    assert room.scenes.undo == ""
+    await room.place(33, 44, 1, brightness=5)
+    now = await room.scenes.keep({"id": desk["id"], "name": "Desk two", **ALL})
+    assert now["lights"]["key"]["brightness"] == 5 and not room.lights.gone.shown(), "saved over isn't deleted"
+    back = await room.scenes.restore(room.scenes.undo)
+    assert [back["lights"], back["places"]] == [lights, places] and (back["id"], back["name"]) == (desk["id"], "Desk two")
+    assert len(room.scenes.scenes) == 2 and room.scenes.get(desk["id"]) is back
+
+
+async def test_a_scene_as_a_look(room, aiohttp_client):
+    desk, _ = await two_scenes(room)
+    desk["animation"] = {"any": "thing"}      # something about its lights that is newer than this
+    client = await aiohttp_client(make_app(room.manager))
+    look = (await (await client.post("/api/looks", json={"scene": desk["id"]})).json())["id"]
+    made = room.lights.look(look)
+    assert made == {"id": look, "name": "At the desk", "project": "", "lights": desk["lights"], "animation": {"any": "thing"}}
+    made["lights"]["key"]["brightness"] = 1
+    assert desk["lights"]["key"]["brightness"] == 80
+    assert (await client.post("/api/looks", json={"scene": desk["id"]})).status == 409
+    assert (await client.post("/api/looks", json={"scene": desk["id"], "name": "Desk light"})).status == 200
+    kit = await room.scenes.keep({"name": "Kit", "kit": True})
+    assert (await client.post("/api/looks", json={"scene": kit["id"]})).status == 400
+    # Deleted, listed and back, for a page and for Studio
+    undo = (await (await client.delete(f"/api/scenes/{desk['id']}")).json())["undo"]
+    look_undo = (await (await client.delete(f"/api/looks/{look}")).json())["undo"]
+    listed = (await (await client.get("/api/removed")).json())["removed"]
+    assert [(e["id"], e["kind"]) for e in listed] == [(look_undo, "look"), (undo, "scene")]
+    r = await (await client.post(f"/api/removed/{undo}/restore")).json()
+    assert (r["kind"], r["id"], r["name"]) == ("scene", desk["id"], "At the desk")
+    assert (await client.delete(f"/api/removed/{look_undo}")).status == 200
+    assert (await client.post(f"/api/removed/{look_undo}/restore")).status == 400
+    assert (await (await client.get("/api/removed")).json())["removed"] == []
+
+
+async def test_archived_ones_stay_for_good(room, aiohttp_client, monkeypatch):
+    desk, machine = await two_scenes(room)
+    client = await aiohttp_client(make_app(room.manager))
+    look = (await (await client.post("/api/looks", json={"scene": desk["id"]})).json())["id"]
+    kept = (await (await client.delete(f"/api/scenes/{desk['id']}?archive=1")).json())["undo"]
+    also = (await (await client.delete(f"/api/looks/{look}?archive=1")).json())["undo"]
+
+    async def states():
+        return {e["id"]: e["state"] for e in (await (await client.get("/api/removed")).json())["removed"]}
+    assert await states() == {kept: "archived", also: "archived"}
+    # From the Archive to the recycle bin
+    assert (await client.post(f"/api/removed/{also}/state", json={"state": "deleted"})).status == 200
+    assert (await client.post(f"/api/removed/{also}/state", json={"state": "x"})).status == 400
+    # With no room for another, a deleted one goes, and never one that is archived
+    monkeypatch.setitem(gone_module.MOST, gone_module.DELETED, 1)
+    last = (await (await client.delete(f"/api/scenes/{machine['id']}")).json())["undo"]
+    assert await states() == {last: "deleted", kept: "archived"}
+    assert (await client.post(f"/api/removed/{kept}/restore")).status == 200
+    assert room.scenes.get(desk["id"])["name"] == "At the desk"

@@ -93,7 +93,7 @@ button, input, select { font: inherit; color: inherit; }
 .fit-2 .word { display: none; }
 .fit-2 .top-actions .btn:not(.rec-all) { width: var(--bar-btn); padding: 0; }
 .fit-3 #moreBtn { display: inline-flex; }
-.fit-3 #homeBtn, .fit-3 #fullBtn, .fit-3 #layoutBtn, .fit-3 #toolsBtn, .fit-3 #lightsBtn, .fit-3 #kitBtn, .fit-3 #scenesBtn, .fit-3 #showMeBtn, .fit-3 #camerasBtn { display: none; }
+.fit-3 #homeBtn, .fit-3 #fullBtn, .fit-3 #layoutBtn, .fit-3 #toolsBtn, .fit-3 #lightsBtn, .fit-3 #kitBtn, .fit-3 #scenesBtn, .fit-3 #addBtn, .fit-3 #showMeBtn, .fit-3 #camerasBtn { display: none; }
 .fit-4 .rec-all { width: 8em; }
 .fit-4 .rec-time { display: none; }
 .more-menu { position: absolute; top: var(--top); right: 8px; z-index: 14; min-width: 220px; display: flex; flex-direction: column;
@@ -613,6 +613,7 @@ canvas.can-focus { cursor: crosshair; }
 .glass .toast { font-size: clamp(15px, .95vw, 30px); }
 .toast.ok { --edge: var(--ok); } .toast.warning { --edge: var(--warn); } .toast.error { --edge: var(--rec); }
 .toast .t { flex: 1; min-width: 0; padding: 7px 0; overflow-wrap: anywhere; max-height: 9em; overflow-y: auto; }
+.toast .undo { width: auto !important; padding: 0 12px; font: inherit; font-weight: 700; color: var(--text) !important; }
 .toast button { flex: none; width: 44px; height: 44px; border: 0; border-radius: 10px; background: none; color: var(--muted);
   display: grid; place-items: center; cursor: pointer; }
 .toast button:hover { background: var(--raised-2); color: var(--text); }
@@ -1095,6 +1096,43 @@ html:not(.clean) .badge.held { display: none; }   /* the strip shows it */
 #lightBatteries .cam-row .info { flex: 1 1 120px; }
 .battery-level { font-size: 18px; font-variant-numeric: tabular-nums; }
 .light-form { max-width: 480px; }
+/* What moves (shows.js) */
+.light-choice { display: flex; align-items: center; gap: 12px; color: var(--muted); font-size: 15px; }
+.light-choice > span { flex: 1; }
+.light-choice select { flex: 0 1 62%; min-width: 0; min-height: 48px; padding: 0 12px; font: inherit; font-size: 16px; color: var(--text); background: var(--raised-2); border: 0; border-radius: var(--radius); }
+.light-colours { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; }
+.light-colour { display: flex; align-items: center; gap: 10px; min-height: 48px; color: var(--muted); font-size: 15px; }
+.light-colour input { width: 48px; height: 48px; padding: 4px; border: 0; border-radius: var(--radius); background: var(--raised-2); cursor: pointer; }
+.light-more > summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; color: var(--muted); }
+.light-more > summary::before { content: "▸"; width: 1.4em; }
+.light-more[open] > summary::before { content: "▾"; }
+.light-cut { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; }
+.light-cut label { display: flex; flex-direction: column; gap: 6px; flex: 1 1 96px; color: var(--muted); font-size: 14px; }
+.light-cut input { width: 100%; min-height: 48px; padding: 0 12px; font: inherit; color: var(--text); background: var(--raised-2); border: 0; border-radius: var(--radius); }
+.show-motions { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+.plan { position: relative; width: 100%; aspect-ratio: 2 / 1; min-height: 240px; background: var(--raised); border-radius: var(--radius); overflow: hidden; touch-action: pan-y; }
+.plan svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.plan line { vector-effect: non-scaling-stroke; stroke-linecap: round; }
+.plan-line { stroke: var(--muted); stroke-width: 6; }
+.plan-line.on { stroke: var(--accent-text); }
+.plan-grip { stroke: transparent; stroke-width: 44; cursor: grab; touch-action: none; }
+.plan-handle { position: absolute; width: 44px; height: 44px; margin: -22px; padding: 0; border: 0; background: transparent; cursor: grab; touch-action: none; }
+.plan-handle::before { content: ""; position: absolute; inset: 11px; border-radius: 50%; border: 3px solid var(--muted); background: var(--raised); }
+.plan-handle:is(.first, :not(.last))::before { background: var(--muted); }
+.plan-handle.on::before { border-color: var(--accent-text); }
+.plan-handle.on:is(.first, :not(.last))::before { background: var(--accent-text); }
+.plan-name { position: absolute; transform: translate(-50%, 14px); max-width: 40%; font-size: 14px; color: var(--text); text-align: center; pointer-events: none; }
+.home-pick { display: flex; flex-direction: column; gap: 10px; }
+.home-pick h3, .home-pick h4 { margin: 0; }
+.home-pick h4 { margin-top: 8px; font-size: 15px; color: var(--muted); }
+.home-pick details { display: flex; flex-direction: column; }
+.home-pick details > * + * { margin-top: 10px; }
+.home-pick summary { min-height: 48px; display: flex; align-items: center; cursor: pointer; font-weight: 600; }
+.home-pick summary::before { content: "▸"; width: 1.4em; }
+.home-pick details[open] > summary::before { content: "▾"; }
+.home-added { flex: none; padding: 0 12px; }
+.home-steps { margin: 0; padding-left: 1.4em; }
+.home-steps a { color: inherit; }
 
 /* ---------- kit that plug-ins control (kit.js) ---------- */
 .btn.kit-stop, .light-card .btn.kit-stop:not(.on), .kit-row .btn.kit-stop { background: var(--text); color: var(--bg); font-weight: 700; }      /* found at a glance, and red stays for recording */
@@ -1258,6 +1296,23 @@ body > :is(.move-head, .move-bar) { display: none; }
 .stick-open.hidden { display: none; }
 .glass .tile .stick-open { right: 72px; width: 56px; min-height: 56px; }
 .offline:not(.hidden) ~ .stick-open { display: none; }
+/* A phone's or tablet's own camera: flip it, and its lenses, in the picture's left bottom corner (fillLenses) */
+.lens-row { position: absolute; left: 10px; bottom: 10px; z-index: 1; display: flex; align-items: center; gap: 8px; --size: 44px; }
+.tile .lens-row { left: 8px; bottom: 8px; }
+.glass .lens-row { --size: 56px; }
+.lens-row.hidden, .is-frozen .lens-row, .offline:not(.hidden) ~ .lens-row, .clean .tile:not(.ctl) .lens-row { display: none; }
+.lens-row .btn { min-width: var(--size); min-height: var(--size); padding: 0; justify-content: center; border-radius: 999px; color: var(--gg-text); }
+.lens-row .flip, .lenses { background: color-mix(in srgb, var(--gg-picture) 72%, transparent); }
+.lens-row .flip { width: var(--size); }
+.lenses { display: flex; border-radius: 999px; }
+.lenses .btn { background: transparent; font-size: 15px; font-variant-numeric: tabular-nums; }
+.lenses .btn.on { background: var(--accent); color: var(--on-accent); }
+.lens-row .btn[aria-disabled] { opacity: .5; }
+.lens-row .btn.pending { opacity: .6; }
+.clean .tile.ctl .lens-row { bottom: 62px; }
+@container (max-width: 560px) { .clean .tile.ctl .lens-row { bottom: 116px; } }
+.phone .tile .lens-row, .phone.clean .tile.ctl .lens-row { left: 4px; bottom: 50px; --size: 40px; }
+@container (max-width: 300px) { .tile .lenses { display: none; } }     /* no room: the lens is under the three dots, in Image */
 :root { --kitbar: 72px; }
 .kit-bar { position: absolute; left: 0; right: 0; bottom: 0; height: var(--kitbar); display: flex; gap: 10px; padding: 0 6px 6px; overflow-x: auto; scrollbar-width: none; }
 .kit-row { flex: 1 0 auto; min-width: min(100%, 460px); display: flex; align-items: center; gap: 10px; padding: 0 12px; background: var(--panel); border-radius: var(--radius); }

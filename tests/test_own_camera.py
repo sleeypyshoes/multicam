@@ -4,6 +4,7 @@ import json
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
 
+from multicam.cameras import CameraError
 from multicam.manager import CameraManager
 from multicam.server import make_app
 
@@ -79,3 +80,80 @@ async def test_it_can_be_added_only_where_there_is_one(tmp_path, on_an_ipad, mon
     assert await offered()
     monkeypatch.delenv("GORILLAGEAR_OWN_CAMERA")
     assert not await offered()
+
+
+@pytest.fixture
+async def lenses(tmp_path, on_an_ipad, monkeypatch):
+    """The made-up iPad: a front camera, and a back one with three lenses."""
+    import fake_phone
+    monkeypatch.setenv("GORILLAGEAR_OWN_LENSES", json.dumps(fake_phone.LENSES))
+    app, runner = await fake_phone.app(on_an_ipad)
+    manager = begun(tmp_path)
+    yield app.get("own"), manager
+    for cam in manager.cameras:
+        await cam.stop()
+    await runner.cleanup()
+
+
+def now(cam):
+    return {e["key"]: e["value"] for e in cam.state.extra if e["key"].startswith("lens")}
+
+
+async def test_adding_it_asks_which_camera(tmp_path, lenses):
+    """Every camera the device has, and no other."""
+    _own, manager = lenses
+    async with TestClient(TestServer(make_app(manager))) as page:
+        offered = {d["id"]: d["fields"] for d in (await (await page.get("/api/drivers")).json())["drivers"]}
+    [which] = [f for f in offered["device"] if f.get("type") == "lens"]
+    assert which["lenses"] == {"Front": [], "Back": ["0.5×", "1×", "3×"]}
+
+
+@pytest.mark.parametrize("said", ["", "{", "[]", "null", '{"Back": 1}'])
+async def test_an_app_that_says_nothing_of_its_cameras(tmp_path, on_an_ipad, monkeypatch, said):
+    """An older app: it can be added as before."""
+    monkeypatch.setenv("GORILLAGEAR_OWN_LENSES", said)
+    async with TestClient(TestServer(make_app(begun(tmp_path)))) as page:
+        assert (await page.get("/api/drivers")).status == 200
+
+
+async def test_it_opens_as_it_was_added_and_as_it_was_left(tmp_path, lenses):
+    own, manager = lenses
+    manager.cameras[0].options.update(lens="Back", lens_zoom="3×")
+    cam = manager.cameras[0]
+    await manager.set_enabled(cam.id, True)
+    await wait_for(lambda: now(cam) == {"lens": "Back", "lens_zoom": "3×"})
+    await cam.set_setting("lens_zoom", "0.5×")
+    assert (own.side, own.zoom) == ("Back", "0.5×")
+    saved = json.loads((tmp_path / "config.json").read_text())["cameras"][0]["options"]
+    assert (saved["lens"], saved["lens_zoom"]) == ("Back", "0.5×")
+    await cam.set_setting("lens", "Front")
+    saved = json.loads((tmp_path / "config.json").read_text())["cameras"][0]["options"]
+    assert saved["lens"] == "Front" and "lens_zoom" not in saved
+
+
+async def test_while_recording_the_lens_changes_and_the_side_does_not(lenses):
+    own, manager = lenses
+    cam = manager.cameras[0]
+    await manager.set_enabled(cam.id, True)
+    await wait_for(lambda: cam.state.connected and now(cam))
+    await cam.set_setting("lens", "Back")
+    await manager.record_all(True)
+    await wait_for(lambda: own.state.recording)
+    with pytest.raises(CameraError, match="Stop recording first"):
+        await cam.set_setting("lens", "Front")
+    await cam.set_setting("lens_zoom", "3×")
+    assert (own.side, own.zoom) == ("Back", "3×") and own.state.recording
+    await manager.record_all(False)
+
+
+async def test_two_of_its_cameras_at_once_is_said_plainly(lenses):
+    """The second waits, says what to do, and opens once the first is off."""
+    _own, manager = lenses
+    first = manager.cameras[0]
+    await manager.set_enabled(first.id, True)
+    await wait_for(lambda: first.state.connected)
+    second = await manager.add({"name": "Back of it", "driver": "device", "options": {"lens": "Back"}})
+    await wait_for(lambda: second.state.error)
+    assert second.state.error == "This iPad can use one of its cameras at a time. Turn off This iPad, or flip it there"
+    await manager.set_enabled(first.id, False)
+    await wait_for(lambda: second.state.connected and now(second).get("lens") == "Back", 15)
