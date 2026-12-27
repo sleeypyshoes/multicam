@@ -745,6 +745,16 @@ async def test_one_that_plays_by_itself_leads_the_others(rig, studio, monkeypatc
     await rig.moves.go(one, {"slide": 5})
     assert not rig.moves.playing, "a person takes over"
 
+    # Out of reach on its way: nothing can stop it from here, so that is said
+    monkeypatch.setattr("multicam.kit.moves.BACK", 0.2)
+    await rig.moves.play(m["id"])
+    await until(lambda: rig.moves.legs[m["id"]]["from"] == 0)
+    await lead.stop()
+    await until(lambda: not rig.moves.playing)
+    assert "Lead may still be moving by itself" in rig.kit.to_dict()["moves"][0]["problem"]
+    lead.start()
+    await until(lambda: lead.ready and lead.worker.at)
+
     # A pause on the way isn't something that it can do
     await rig.moves.frame(m["id"], 1, {"hold": 0.1})
     await rig.moves.play(m["id"])

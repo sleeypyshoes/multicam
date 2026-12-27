@@ -848,8 +848,11 @@ class Moves:
                 again = False
             except KitError as exc:
                 run = self.legs[m["id"]]["run"]
-                if m["runs"] == 1 or not await self._back(m, str(exc)):
-                    raise
+                why = str(exc)
+                if self.legs[m["id"]]["from"] is not None and (lost := [self.kit.get(d).entry["name"] for d in own if not self.kit.get(d).ready]):
+                    why += f". {lost[0]} may still be moving by itself: stop it with its own button"
+                if m["runs"] == 1 or not await self._back(m, why):
+                    raise KitError(why) from exc
                 again = True
                 continue
             if m["runs"] and run >= m["runs"]:
