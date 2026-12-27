@@ -78,7 +78,7 @@ seconds, and stop. Multicam does the rest, the same for all of them (`moves.py`)
 | `POST /api/kit/{id}/drive` | `{ways: {axis: -1 to 1}}`: the joystick. Again several times a second, and all 0 to let go |
 | `POST /api/kit/{id}/spot` | `{spot: 0 to 3, keep}`: go to that place, or with `keep: true` keep where it is now there |
 | `POST /api/moves` | `{name, devices}`: a new move. `PATCH` `{name, back, runs, pace, seconds}` (`runs`: 0 is until it is stopped; `seconds`: one for each keyframe) and `DELETE` on `/api/moves/{id}` |
-| `POST /api/moves/{id}/frame` | `{}` adds a keyframe where everything is, `{time}` puts it that many seconds from the start. `{frame, here, seconds, hold, remove}` changes one |
+| `POST /api/moves/{id}/frame` | `{}` adds a keyframe where everything is, `{time}` puts it that many seconds from the start. `{at: {device: {axis: where}}}` gives the places as numbers. `{frame, here, seconds, hold, remove}` changes one |
 | `POST /api/moves/{id}/play`, `/stop`, `/go` | play it, stop it, or go to `{frame}` |
 | `POST /api/kit/{id}/stop`, `POST /api/kit/stop` | stop one, or everything |
 | `PATCH`, `DELETE /api/kit/{id}` | change it (`name`, `options`, `beside`, `speed`, `camera`), remove it |

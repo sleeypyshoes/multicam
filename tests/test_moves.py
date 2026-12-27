@@ -325,6 +325,31 @@ async def test_the_picture_leaves_before_a_turn(rig):
     await rig.moves.end(m["id"])
 
 
+async def test_knows_ahead_which_cameras_turn(rig):
+    one, d = await rig.add("One")
+    await rig.kit.change(one, camera=rig.cams[0])
+    m = await two_frames(rig, [(one, d)], {"slide": 0}, {"slide": 50}, seconds=1)
+    assert rig.moves.turning_within(60) == set(), "nothing plays"
+    await rig.moves.change(m["id"], {"back": True, "runs": 0})
+    await rig.moves.play(m["id"])
+    await until(lambda: rig.moves.next[m["id"]] == 1)
+    rig.moves.turned.clear()
+    assert rig.moves.turning_within(0.3) == set() and rig.moves.turning_within(1.5) == {rig.cams[0]}
+    await until(lambda: rig.moves.next[m["id"]] == 0)
+    assert rig.moves.turning_within(0) == {rig.cams[0]}, "it has just turned"
+    assert rig.moves.turning_within(0, after=0) == set()
+    await rig.moves.change(m["id"], {"back": False})
+    assert rig.moves.turning_within(5, after=0) == set(), "changed on the way: not known, and it doesn't search for ever"
+    await rig.moves.end(m["id"])
+    rig.moves.turned.clear()
+    await rig.moves.change(m["id"], {"back": False, "runs": 1})
+    await rig.moves.play(m["id"])
+    await until(lambda: rig.moves.next[m["id"]] == 1)
+    rig.moves.turned.clear()
+    assert rig.moves.turning_within(60) == set(), "it ends there"
+    await rig.moves.end(m["id"])
+
+
 async def test_moving_a_camera_that_is_live(rig, tmp_path):
     from multicam.kit import Kit, LiveThere
     one, d = await rig.add("One")
@@ -443,5 +468,10 @@ async def test_what_isnt_right_is_refused(rig):
         with pytest.raises(KitError):
             await rig.moves.change(m["id"], {"name": "New", **wrong})
     assert m["name"] == "A"
+    await rig.moves.frame(m["id"], None, {"at": {one: {"slide": 1000}, "nobody": {"slide": 1}}})
+    assert m["frames"][1]["at"] == {one: {"slide": 100.0}}, "given as numbers, within what it can do"
+    with pytest.raises(KitError):
+        await rig.moves.frame(m["id"], None, {"at": {"nobody": {"slide": 1}}})
+    await rig.moves.frame(m["id"], 1, {"remove": True})
     await rig.moves.frame(m["id"], 0, {"remove": True})
     assert m["frames"] == []
