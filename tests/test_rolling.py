@@ -265,7 +265,7 @@ async def together(tmp_path, monkeypatch, **options):
 
 
 async def test_stop_all_remembers_a_camera_that_is_away(tmp_path, monkeypatch):
-    mgr = await together(tmp_path, monkeypatch, drop_after=1.0, drop_for=0)
+    mgr = await together(tmp_path, monkeypatch)
     here, away = mgr.cameras
     try:
         await mgr.record_all(True)
@@ -275,12 +275,14 @@ async def test_stop_all_remembers_a_camera_that_is_away(tmp_path, monkeypatch):
             await let_back.wait()
             await run()
         away._run = later
+        away.away_until = float("inf")      # it drops out now, however slow this machine is
         await wait_for(lambda: away.state.recording_unsure == "lost")
         assert away._films and mgr.takes.current
         errors = await mgr.record_all(False)
         assert errors == {"s0": None, "s1": manager_module.AWAY} and away.rolling.stop_due and "stop_due" in mgr.alerts()
         assert mgr.takes.current is None and mgr.busy() == ["recording"]          # the take is over; the camera may not be
         stops = len(mgr.events())
+        away.away_until = 0
         let_back.set()
         await wait_for(lambda: not away._films)
         await wait_for(lambda: not away.rolling.stop_due and mgr.busy() == [] == mgr.unsure())
