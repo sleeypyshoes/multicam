@@ -2206,6 +2206,7 @@ async function loadDrivers() {
   } catch (e) { toast("Could not load camera types", "error"); }
 }
 function openManager() {
+  if (window.toStudioSettings?.("cameras")) return;      // Studio has the one Settings, with this in it (settings-page.js)
   $("#manager").classList.remove("hidden");
   resetForm();
   loadDrivers();      // a plug-in for a camera may have been switched on since
@@ -2257,6 +2258,7 @@ function firewallNote(fw) {
 
 // The suite's switch. Off, whoever is on the Wi-Fi is in, so that is asked once more
 function needSwitch(lan) {
+  if (window.ONLY_SETTINGS) return null;      // the PIN is a row of Studio's own there, as are the devices let in
   const turn = async () => {
     if (lan.needed && !await ask("Do without a PIN? Anyone on this Wi-Fi can then use Multicam and the PiPrompter, and delete what's on them.", "Turn off")) return;
     loadLan({ needed: !lan.needed });
@@ -2294,7 +2296,7 @@ function renderLan() {
     kids.push(el("span", { class: "hint" }, "Turn on to watch and control the cameras from a phone or tablet on the same Wi-Fi. " + (lan.needed ? "They need a PIN shown here." : "They don't need a PIN.")));
   } else if (lan.everywhere) {
     kids.push(el("span", { class: "hint" }, "This app was started to listen on the whole network" + (lan.needed ? "; phones need the PIN below." : ".")),
-      needSwitch(lan), ...(lan.needed ? [el("div", { class: "pin" }, lan.pin), pinForm()] : []));
+      needSwitch(lan), ...(lan.needed && !window.ONLY_SETTINGS ? [el("div", { class: "pin" }, lan.pin), pinForm()] : []));
   } else {
     const doors = lan.studio_urls?.length ? lan.studio_urls : lan.urls, url = doors[0];
     kids.push(el("div", { class: "lan-on" },
@@ -2302,7 +2304,7 @@ function renderLan() {
         el("span", { class: "hint" }, "On the phone, open"),
         ...(doors.length ? doors.map((u) => el("span", { class: "url" }, u)) : [el("span", { class: "warn" }, "No network address")]),
         lan.studio_urls?.length ? el("span", { class: "hint" }, "That is Studio. Press Multicam there.") : null,
-        ...(!lan.needed ? [] : [el("span", { class: "hint" }, "and enter the PIN"),
+        ...(!lan.needed || window.ONLY_SETTINGS ? [] : [el("span", { class: "hint" }, "and enter the PIN"),
         el("div", { class: "pin" }, lan.pin),
         el("div", { class: "row" }, el("button", { class: "btn quiet",
           onclick: async () => { if (await ask("Make a new PIN? Phones and computers already let in will need it, the PiPrompter's remotes too.", "New PIN")) loadLan({ new_pin: true }); } }, "New PIN"), el("button", { class: "btn quiet", onclick: (e) => { e.target.replaceWith(pinForm()); $("#lanBox .pin-form input").focus(); } }, "Choose a PIN"))])),
@@ -2310,7 +2312,7 @@ function renderLan() {
     needSwitch(lan),
     el("span", { class: "hint" }, "Phones get a lighter picture to save Wi-Fi. To make it a home screen app: Share > Add to Home Screen (iPhone) or ⋮ > Add to Home screen (Android)."));
   }
-  if (lan.enabled && lan.devices?.length) kids.push(el("div", { class: "lan-devices" },
+  if (lan.enabled && lan.devices?.length && !window.ONLY_SETTINGS) kids.push(el("div", { class: "lan-devices" },
     el("span", { class: "hint" }, lan.needed ? "Let in here and to the PiPrompter. Remove takes a device out of both" : "Let in, for when a PIN is asked for. Only these and this computer can change that"),
     ...lan.devices.map((d) => el("div", { class: "lan-device" },
       el("span", {}, d.name, el("small", {}, d.via === "internet" ? "from the internet" : d.via === "kiosk" ? "this computer's own screen" : d.via === "pin" ? "with the PIN" : "allowed in the PiPrompter")),
@@ -2744,6 +2746,7 @@ async function init() {
   initStick();
   initShowMe();
   connectWs();
+  if (window.ONLY_SETTINGS) initSettingsPage();
   window.studioReady?.();
 }
 
