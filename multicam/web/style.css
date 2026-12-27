@@ -1268,6 +1268,23 @@ body > :is(.move-head, .move-bar) { display: none; }
 .stick-open.hidden { display: none; }
 .glass .tile .stick-open { right: 72px; width: 56px; min-height: 56px; }
 .offline:not(.hidden) ~ .stick-open { display: none; }
+/* A phone's or tablet's own camera: flip it, and its lenses, in the picture's left bottom corner (fillLenses) */
+.lens-row { position: absolute; left: 10px; bottom: 10px; z-index: 1; display: flex; align-items: center; gap: 8px; --size: 44px; }
+.tile .lens-row { left: 8px; bottom: 8px; }
+.glass .lens-row { --size: 56px; }
+.lens-row.hidden, .is-frozen .lens-row, .offline:not(.hidden) ~ .lens-row, .clean .tile:not(.ctl) .lens-row { display: none; }
+.lens-row .btn { min-width: var(--size); min-height: var(--size); padding: 0; justify-content: center; border-radius: 999px; color: var(--gg-text); }
+.lens-row .flip, .lenses { background: color-mix(in srgb, var(--gg-picture) 72%, transparent); }
+.lens-row .flip { width: var(--size); }
+.lenses { display: flex; border-radius: 999px; }
+.lenses .btn { background: transparent; font-size: 15px; font-variant-numeric: tabular-nums; }
+.lenses .btn.on { background: var(--accent); color: var(--on-accent); }
+.lens-row .btn[aria-disabled] { opacity: .5; }
+.lens-row .btn.pending { opacity: .6; }
+.clean .tile.ctl .lens-row { bottom: 62px; }
+@container (max-width: 560px) { .clean .tile.ctl .lens-row { bottom: 116px; } }
+.phone .tile .lens-row, .phone.clean .tile.ctl .lens-row { left: 4px; bottom: 50px; --size: 40px; }
+@container (max-width: 300px) { .tile .lenses { display: none; } }     /* no room: the lens is under the three dots, in Image */
 :root { --kitbar: 72px; }
 .kit-bar { position: absolute; left: 0; right: 0; bottom: 0; height: var(--kitbar); display: flex; gap: 10px; padding: 0 6px 6px; overflow-x: auto; scrollbar-width: none; }
 .kit-row { flex: 1 0 auto; min-width: min(100%, 460px); display: flex; align-items: center; gap: 10px; padding: 0 12px; background: var(--panel); border-radius: var(--radius); }

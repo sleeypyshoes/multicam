@@ -43,7 +43,7 @@ const extraOf = (cam, key) => (cam?.state.extra || []).find((e) => e.key === key
 const labelOf = (cam, key) => extraOf(cam, key)?.label || SETTING_LABELS[key] || key;
 // A relay box's app version, and a warning if it isn't the same as this app's.
 function boxVersion(cam) {
-  const v = cam.state.box_version;
+  const v = cam.driver === "device" ? null : cam.state.box_version;     // this phone or tablet itself is no box
   if (v === null || v === undefined) return null;
   if (!v) return { text: "Relay box older than v0.7.2", warn: true };
   const same = !state.version || v === state.version;
@@ -710,6 +710,7 @@ function buildTile(cam) {
           const now = state.cameras.find((c) => c.id === cam.id);
           if (now) now.held ? heldToast(now) : turnCamera(now, false);
         } }, icon("power"), el("span", { class: "word" }, "Turn off")),
+      el("div", { class: "lens-row hidden" }),
       stickButton(cam.id, "btn stick-open hidden"),
       el("div", { class: "top-left" },
         el("span", { class: "badge tally hidden" }, "LIVE"),
@@ -741,6 +742,7 @@ function fillTile(tile, cam) {
   fill(off, [cam.name, text], () => [el("b", {}, cam.name), el("span", {}, text)]);
   tile.querySelector(".turn-off").setAttribute("aria-label", `Turn off ${cam.name}`);
   tile.querySelector(".stick-open").classList.toggle("hidden", !stickMovers(cam.id).length || stick.on === cam.id);
+  fillLenses(tile.querySelector(".lens-row"), cam);
   markFrozen(tile.querySelector(".pic"), cam);
   fillTouch(tile.querySelector(".pic canvas"), tile.querySelector(".focus-reset"), cam);
   const batt = tile.querySelector(".badge.batt");
@@ -772,6 +774,34 @@ function fillTile(tile, cam) {
   rec.classList.toggle("unsure", unsureRec(cam));
   setText(rec.querySelector(".timer"), recText(cam));
   rec.classList.toggle("hidden", !(s.recording || unsureRec(cam)) || (s.connected && !thumb && focusBar.on?.camId !== cam.id && !cleanHides(cam.id)));
+}
+
+// A phone's or tablet's camera, on its picture as in a camera app: flip between front and back, and the lenses of that side
+function fillLenses(row, cam) {
+  const s = cam.state, side = extraOf(cam, "lens"), lens = extraOf(cam, "lens_zoom");
+  const sides = side?.options || [], some = lens?.options || [];
+  const there = s.connected && (sides.length > 1 || some.length > 1);
+  row.classList.toggle("hidden", !there);
+  if (!there) return;
+  const asked = (item) => state.pending[`${cam.id}/${item.key}`];
+  const why = (item) => (cam.held ? HELD : item.readonly ? item.hint || "It can't be changed right now" : null);
+  const press = (item, value) => (e) => {
+    e.stopPropagation();
+    if (cam.held) heldToast(cam);
+    else if (item.readonly) toast(why(item));
+    else if (asked(item) === undefined && value !== item.value) applySetting(cam.id, item.key, value);
+  };
+  fill(row, [cam.id, cam.name, cam.held, side && [side.value, sides, side.readonly, asked(side)], lens && [lens.value, some, lens.readonly, asked(lens)]], () => {
+    const next = sides[(sides.indexOf(side?.value) + 1) % sides.length];
+    return [sides.length > 1 ? el("button", { class: "btn flip" + (asked(side) !== undefined ? " pending" : ""), "data-key": "flip",
+      title: why(side) || `Flip to the ${next.toLowerCase()} camera`, "aria-label": `Flip ${cam.name} to the ${next.toLowerCase()} camera`,
+      ...(why(side) ? { "aria-disabled": "true" } : {}), onclick: press(side, next) }, icon("flip")) : null,
+    some.length > 1 ? el("div", { class: "lenses", role: "group", "aria-label": `Lens of ${cam.name}` }, some.map((v) => {
+      const on = (asked(lens) ?? lens.value) === v;
+      return el("button", { class: "btn" + (on ? " on" : ""), "data-key": `lens-${v}`, "aria-pressed": on ? "true" : "false", title: why(lens) || `${v} lens`,
+        ...(why(lens) ? { "aria-disabled": "true" } : {}), onclick: press(lens, v) }, v);
+    })) : null];
+  });
 }
 
 function updateCamera(cam) {
@@ -928,6 +958,7 @@ function renderFocus() {
   const cam = focusCam();
   if (!cam) return closeFocus();
   const s = cam.state;
+  fillLenses($("#focusLens"), cam);
   markFrozen($(".focus-view"), cam);
   const [, text] = statusOf(cam);
   $("#focusOffline").classList.toggle("hidden", hasPicture(cam));
@@ -2411,6 +2442,7 @@ function renderDriverFields(values = {}) {
   box.innerHTML = "";
   for (const f of (drv && drv.fields) || []) {
     if (f.type === "wifi") { box.append(wifiField(f, values)); continue; }
+    if (f.type === "lens") { box.append(...lensFields(f, values)); continue; }
     box.append(el("label", {}, f.label,
       el("input", { name: f.key, placeholder: f.placeholder || "", type: f.secret ? "password" : "text",
         value: values[f.key] || "" })));
@@ -2422,11 +2454,31 @@ function renderDriverFields(values = {}) {
     sony_remote_api: "For the A7 III and older bodies. On the camera: Menu › Network › Ctrl w/ Smartphone › On, then join the camera's Wi-Fi from this device. One camera per Wi-Fi adapter.",
     sony_crsdk: "For the A7 IV and newer bodies. Put the camera on the same Wi-Fi network as this device (Menu › Network › Remote Shoot › PC Remote, connect via Access Point). Needs the Sony SDK helper installed (see docs/sony-sdk.md).",
     relay: "For an A7 III (or other USB camera) on a relay box: a Pi Zero plugged into the camera by USB and joined to the same Wi-Fi as this device. Enter the box's name, e.g. camrelay1.local, or its IP address. See docs/relay-box.md.",
-    device: "The camera of the phone or tablet Multicam is running on. It records only while Studio is on the screen.",
+    device: "The camera of the phone or tablet Multicam is running on. You can flip it, or change its lens, on its picture too. It records only while Studio is on the screen.",
     gphoto2_usb: "A camera plugged straight into this device by USB. On the A7 III set USB Connection to PC Remote.",
     dji_osmo: "Experimental and unofficial. Turn the camera on, close the DJI Mimo app on your phone, and keep the camera near this device. The first time, approve the prompt on the camera's screen. The camera then joins the Wi-Fi network you choose below (it must allow WPA2, and a VPN must be off). Joining can take a few minutes the first time. The Osmo 360 isn't supported yet.",
   }[id] || drv?.hint || "";
   $("#found").innerHTML = "";
+}
+
+// Which of a phone's or tablet's cameras: front or back, then the lens where that side has more than one
+function lensFields(field, values) {
+  const cam = state.cameras.find((c) => c.id === state.editingId);
+  const now = (key) => values[key] || extraOf(cam, key)?.value;
+  const taken = state.cameras.filter((c) => c.driver === "device" && c !== cam).map((c) => c.options?.lens || extraOf(c, "lens")?.value);
+  const sides = Object.keys(field.lenses), options = (some) => some.map((v) => el("option", { value: v }, v));
+  const side = el("select", { name: "lens" }, options(sides)), lens = el("select", { name: "lens_zoom" });
+  const lensLabel = el("label", {}, "Lens", lens);
+  const pick = (want) => {
+    const some = field.lenses[side.value] || [];
+    lens.replaceChildren(...options(some));
+    lens.value = some.includes(want) ? want : some.includes("1×") ? "1×" : some[0] || "";
+    lensLabel.classList.toggle("hidden", some.length < 2);
+  };
+  side.value = [now("lens"), sides.find((s) => !taken.includes(s)), sides[0]].find((s) => sides.includes(s));
+  side.onchange = () => pick();
+  pick(now("lens_zoom"));
+  return [el("label", {}, field.label, side), lensLabel];
 }
 
 // Wi-Fi networks to choose from. "Another network" swaps the list for a box to type in (hidden networks).
