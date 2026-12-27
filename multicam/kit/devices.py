@@ -389,13 +389,14 @@ class Kit:
 
     async def halt(self, device_id: str | None = None) -> None:
         """Stop: this one, or everything that can move, all at once."""
-        if device_id and not self.get(device_id).ready:
+        waiting = [m for m in self.moves.moves if m["id"] in self.moves.playing and device_id in m["devices"]]      # one that was lost, in a move that would go on
+        if device_id and not self.get(device_id).ready and not waiting:
             raise KitError(self.get(device_id).problem or "Not connected yet")
         if not device_id:
             self.on_halt()
         ids = {device_id} if device_id else {d.entry["id"] for d in self.devices if d.ready and d.worker and "stop" in d.worker.can}
         for m in self.moves.moves:      # and whatever moves together with it
-            if m["id"] in self.moves.playing and ids & set(m["devices"]):
+            if m["id"] in self.moves.playing and (not device_id or ids & set(m["devices"])):
                 self.moves.playing.pop(m["id"]).cancel()
                 ids |= set(m["devices"])
         self.changed()

@@ -91,6 +91,7 @@ class Worker:
         self.pretend = pretend
         self.ready = False
         self.note = ""
+        self.rest = False
         self.can: list[str] = []
         self.controls: list[dict[str, Any]] = []
         self.values: dict[str, Any] = {}
@@ -312,6 +313,7 @@ class Worker:
             self.axes, self.at = axes, {}
         elif say == "at":
             self.at.update({a["key"]: float(m["at"][a["key"]]) for a in self.axes if number(m["at"].get(a["key"]))})
+            self.rest = m.get("rest") is True      # it would like to stand still for a moment, to see where it really is
         elif say == "note":
             self.note = words(m.get("text"))
         elif say == "recording":

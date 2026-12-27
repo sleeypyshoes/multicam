@@ -595,3 +595,47 @@ async def test_another_order(rig):
     assert [f["name"] for f in m["frames"]] == ["C", "B", "A"], "the first free letter"
     old = read_move({"id": "1", "name": "Old", "devices": [one], "pace": 100, "frames": [{"at": {}, "seconds": 1, "hold": 0}, {"at": {}, "seconds": 1, "hold": 0, "name": "A"}]})
     assert [f["name"] for f in old["frames"]] == ["B", "A"] and old["frames"][0]["ease"] == 1.0
+
+
+async def test_a_long_move_waits_for_one_that_checks_where_it_is(rig, monkeypatch):
+    """Only where it stands still anyway, and not for ever."""
+    one, d = await rig.add("One")
+    m = await two_frames(rig, [(one, d)], {"slide": 0}, {"slide": 10}, seconds=0.2)
+    await rig.moves.change(m["id"], {"back": True, "runs": 0, "ease": 0})
+    await rig.moves.play(m["id"])
+    await until(lambda: rig.moves.next[m["id"]] == 1)
+    wants = [True]
+    monkeypatch.setattr(type(d.worker), "rest", property(lambda _: wants[0], lambda _, value: None), raising=False)
+    was = d.order
+    await asyncio.sleep(1)
+    assert d.order == was and rig.moves.playing, "it stands at a turn"
+    wants[0] = False
+    await until(lambda: d.order > was + 2)
+    await rig.kit.halt()
+    assert not rig.moves.playing
+
+
+async def test_a_long_move_goes_on_after_one_was_lost(rig, monkeypatch):
+    one, two = await rig.add("One"), await rig.add("Two")
+    m = await two_frames(rig, [one, two], {"slide": 0}, {"slide": 30}, seconds=0.3)
+    await rig.moves.change(m["id"], {"back": True, "runs": 0})
+    await rig.moves.play(m["id"])
+    await until(lambda: rig.moves.next[m["id"]] == 1)
+    await two[1].stop()
+    await until(lambda: one[1].worker.note == "stopped")
+    assert rig.kit.to_dict()["moves"][0]["problem"].endswith("goes on when it’s back") and rig.moves.playing
+    two[1].start()
+    await until(lambda: two[1].ready and two[1].worker.note.startswith("move") and one[1].worker.note.startswith("move"))
+    assert rig.kit.to_dict()["moves"][0]["problem"] == ""
+    await two[1].stop()
+    await until(lambda: one[1].worker.note == "stopped")
+    await rig.kit.halt(two[0])
+    await until(lambda: not rig.moves.playing and not rig.kit.to_dict()["moves"][0]["problem"])
+    two[1].start()
+    await until(lambda: two[1].ready)
+    monkeypatch.setattr("multicam.kit.moves.BACK", 0.2)
+    await rig.moves.play(m["id"])
+    await until(lambda: rig.moves.next[m["id"]] == 1)
+    await two[1].stop()
+    await until(lambda: not rig.moves.playing)
+    assert rig.kit.to_dict()["moves"][0]["problem"].startswith("Two"), "it stays away"

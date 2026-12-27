@@ -49,7 +49,9 @@ seconds, and stop. Multicam does the rest, the same for all of them (`moves.py`)
 - **Moves** are made of positions, each with the time to get there and a wait. One move can take several sliders and gimbals along, and they
   arrive together. Moves that share nothing can play at the same time.
   **Ease** is how many seconds it takes to slow down at a position and to pick up speed again (1 at first, 0 to 5). Where an axis goes on the same way without a
-  wait it doesn't stop, its speed only changes. Multicam works out the speeds (`Moves._passing`), the plug-in follows the way it is given (`along`, in Studio's `prelude.js`). **Go there** uses a position as a place to come back to, as on a PTZ.
+  wait it doesn't stop, its speed only changes. Multicam works out the speeds (`Moves._passing`), the plug-in follows the way it is given (`along`, in Studio's `prelude.js`). A plug-in that adds its place up can ask to stand still
+  for a moment (`rest` with `device.at`): the move then waits for it at the next stop, up to 4 seconds. In a move that plays more than once, one that is lost is waited for,
+  up to a minute, and then the move goes on (`Moves._back`). **Go there** uses a position as a place to come back to, as on a PTZ.
 - A move never asks anything to go faster than it can: the time gets longer instead. If one of them is lost or doesn't arrive, all of them stop.
 - Moving one by hand while a move has it stops that move.
 - **Camera on it** (under Set up): while live switching is on and that camera is live, another one is made live about a second before

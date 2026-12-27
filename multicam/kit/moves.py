@@ -37,6 +37,8 @@ SETTLE = 0.3                # ... when there was no telling in advance: the pict
 NEAR = 0.015                # how close is there, of the whole way it can go
 LATE = 3.0                  # seconds it may take longer than it should
 STEP = 0.05
+REST = 4.0                  # seconds that a move waits at most where it stands still, for one that wants to see where it really is
+BACK = 60.0                 # ... and for one that was lost, in a move that plays more than once
 STICK, AHEAD = 0.6, 1.5     # seconds a joystick counts as held after a screen last said so, and that each move from it goes on for
 PICTURE = (320, 180)        # a position's small picture fits in this
 PICTURE_ID = re.compile(r"[0-9a-f]{8}")
@@ -736,22 +738,30 @@ class Moves:
         try:
             steps = self._steps(m)
             step: tuple[int, int, int | None] | None = next(steps)
+            then = next(steps, None)
             passing: Places = {}
+            again = True      # its way there doesn't start at a position of the move
             while step:
                 run, index, before = step
+                again = again or before is None
                 frame = m["frames"][index]
                 to = self._places(m, index)
-                ease = {"in": frame["ease"] if before is None else m["frames"][before]["ease"], "out": frame["ease"], "from": passing}
+                ease = {"in": frame["ease"] if again or before is None else m["frames"][before]["ease"], "out": frame["ease"], "from": passing}
                 # To the start: at the speeds that are set
-                seconds = eased(self._together(to), ease["in"], ease["out"]) if before is None else self._takes(m, before, index)
-                then = next(steps, None)
+                seconds = eased(self._together(to), ease["in"], ease["out"]) if again or before is None else self._takes(m, before, index)
                 passing = ease["to"] = self._passing(m, step, then)
                 self.next[m["id"]] = index
-                self.legs[m["id"]] = {"from": before, "run": run, "seconds": round(seconds, 2), "hold": frame["hold"], "began": time.monotonic()}
+                self.legs[m["id"]] = {"from": None if again else before, "run": run, "seconds": round(seconds, 2), "hold": frame["hold"], "began": time.monotonic()}
                 self.kit.changed()
-                await self._send(to, seconds, played=True, ease=ease)
-                step = then
-                await self._arrive(to, seconds, frame["hold"], self._places(m, step[1]) if step else None, bool(passing))
+                try:
+                    await self._send(to, seconds, played=True, ease=ease)
+                    await self._arrive(to, seconds, frame["hold"], self._places(m, then[1]) if then else None, bool(passing))
+                except KitError as exc:
+                    if m["runs"] == 1 or not await self._back(m, str(exc)):
+                        raise
+                    again, passing = True, {}
+                    continue
+                step, then, again = then, next(steps, None), False
         except KitError as exc:
             self.problems[m["id"]] = str(exc)
             try:
@@ -759,6 +769,8 @@ class Moves:
             except KitError:
                 pass
         except asyncio.CancelledError:
+            if self.playing.get(m["id"]) is None:
+                self.problems.pop(m["id"], None)      # it was waiting for one that was lost
             raise
         except Exception:  # noqa: BLE001 - whatever went wrong, nothing is left moving
             log.exception("the move %s", m["id"])
@@ -768,6 +780,26 @@ class Moves:
             if self.playing.get(m["id"]) is asyncio.current_task():
                 del self.playing[m["id"]]
             self.kit.changed()
+
+    async def _back(self, m: dict[str, Any], why: str) -> bool:
+        """One of them was lost, such as when its Bluetooth dropped. The others stand still until it is there again. False if it wasn't that,
+        or if it stays away."""
+        devices = [self.kit.get(d) for d in m["devices"]]
+        if all(d.ready for d in devices):
+            return False
+        log.info("the move %s waits: %s", m["name"], why)
+        self.problems[m["id"]] = f"{why}. The move goes on when it’s back"
+        self.kit.changed()
+        await asyncio.gather(*(d.do("stop") for d in devices if d.ready), return_exceptions=True)
+        end = time.monotonic() + BACK
+        while not all(d.ready and d.worker and d.worker.at for d in devices):
+            if time.monotonic() > end:
+                return False
+            await asyncio.sleep(STEP)
+        await asyncio.sleep(SETTLE)
+        log.info("the move %s goes on", m["name"])
+        self.problems.pop(m["id"], None)
+        return True
 
     async def _arrive(self, to: Places, seconds: float, hold: float, then: Places | None, passing: bool = False) -> None:
         """Until everything is there and has paused. ``passing``: it goes on without a stop, so what is told next must not come late. Another camera is made live in time, if something turns round after it."""
@@ -788,7 +820,7 @@ class Moves:
             if turning and not cut and now >= (there or max(end, now)) + hold - self._lead():
                 self._cut_away(turning)
                 cut = True
-            if there and now >= there + hold:
+            if there and now >= there + hold and (passing or not then or now >= there + hold + REST or not any(d.worker and d.worker.rest for d in devices.values())):
                 return
             await asyncio.sleep(max(0.001, min(STEP, end - now)) if passing and now < end else STEP)
 
