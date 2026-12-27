@@ -742,36 +742,42 @@ class Lights:
         light_id = light["id"]
         gap = homeassistant.STEP if light["address"].startswith(HOME) else GAP
         while light_id in self._want:
-            self._want.discard(light_id)
-            state = dict(light["state"])
-            was_on, when = self._sent.get(light_id, (False, -TRUST))
-            try:
-                await self._of(light).send(light["address"], state, not was_on or time.monotonic() - when > TRUST)
-                self._sent[light_id] = (state["on"], time.monotonic())
-                if self._said.get(light_id, ("",))[0] != "unsure":
-                    self._say(light, "ok")
-            except LightError as exc:
-                self._sent.pop(light_id, None)
-                self._say(light, "away", str(exc))
-            await asyncio.sleep(gap)
-            if light_id in self._want:
-                continue
-            await asyncio.sleep(max(0.0, SETTLED - gap))
-            if light_id in self._want or light_id not in self._sent:
-                continue
-            if state["on"]:      # one that is off may well not answer
+            await self._send_newest(light, gap)
+            if light_id not in self._want:
                 try:
-                    said = await self._of(light).read(light["address"])
-                    self._say(light, *(("unsure", NO_ANSWER) if said is None else ("ok",)))
-                except LightError as exc:
-                    self._say(light, "away", str(exc))
+                    await self.save()      # a slow disk takes a while: what is asked for meanwhile is sent after it
+                except LightError:
+                    pass       # already in the log; the light itself is as asked
+        # Nothing is waited for from here on, or what is heard meanwhile would be lost
         if self.home and light["address"].startswith(HOME) and light_id in self._sent:
             self._as_home_says(light)      # what was changed there meanwhile
             self.changed()
+
+    async def _send_newest(self, light: dict[str, Any], gap: float) -> None:
+        light_id = light["id"]
+        self._want.discard(light_id)
+        state = dict(light["state"])
+        was_on, when = self._sent.get(light_id, (False, -TRUST))
         try:
-            await self.save()
-        except LightError:
-            pass       # already in the log; the light itself is as asked
+            await self._of(light).send(light["address"], state, not was_on or time.monotonic() - when > TRUST)
+            self._sent[light_id] = (state["on"], time.monotonic())
+            if self._said.get(light_id, ("",))[0] != "unsure":
+                self._say(light, "ok")
+        except LightError as exc:
+            self._sent.pop(light_id, None)
+            self._say(light, "away", str(exc))
+        await asyncio.sleep(gap)
+        if light_id in self._want:
+            return
+        await asyncio.sleep(max(0.0, SETTLED - gap))
+        if light_id in self._want or light_id not in self._sent:
+            return
+        if state["on"]:      # one that is off may well not answer
+            try:
+                said = await self._of(light).read(light["address"])
+                self._say(light, *(("unsure", NO_ANSWER) if said is None else ("ok",)))
+            except LightError as exc:
+                self._say(light, "away", str(exc))
 
     async def check(self) -> None:
         """Ask every light how it is set: someone may have used its knobs, or it is unplugged."""

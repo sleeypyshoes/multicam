@@ -307,3 +307,28 @@ async def test_a_demo_leaves_the_house_alone(aiohttp_client):
     client = await aiohttp_client(make_app(CameraManager(None)))
     assert (await (await client.get("/api/lights")).json())["home"] is None
     assert (await client.post("/api/lights/home", json={"url": "http://127.0.0.1:1", "token": KEY})).status == 400
+
+
+async def test_nothing_is_lost_while_it_saves(house, tmp_path, monkeypatch):
+    """A slow disk: what is changed during the save, here or in the house, still counts."""
+    lights, desk = await linked(house, tmp_path, "light.desk")
+    save, saving = lights.save, []
+
+    async def slowly():
+        saving.append(True)
+        await asyncio.sleep(0.15)
+        await save()
+
+    monkeypatch.setattr(lights, "save", slowly)
+    lights.set(desk, {"on": True, "brightness": 70})
+    await until(lambda: saving, "the save")
+    lights.set(desk, {"brightness": 20})
+    await idle(lights)
+    assert house.states["light.desk"][1]["brightness"] == 51
+    saving.clear()
+    lights.set(desk, {"brightness": 30})
+    await until(lambda: saving, "the save")
+    await house.now("light.desk", "off", {})
+    await idle(lights)
+    assert lights.get(desk)["state"]["on"] is False
+    await lights.close()
