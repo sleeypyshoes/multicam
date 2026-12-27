@@ -646,6 +646,30 @@ async def test_a_long_move_goes_on_after_one_was_lost(rig, monkeypatch):
     assert rig.kit.to_dict()["moves"][0]["problem"].startswith("Two"), "it stays away"
 
 
+async def test_a_long_move_waits_for_one_lost_between_two_positions(rig, monkeypatch):
+    """Just as the way to the next position is worked out, not while something moves."""
+    one, two = await rig.add("One"), await rig.add("Two")
+    m = await two_frames(rig, [one, two], {"slide": 0}, {"slide": 30}, seconds=0.3)
+    await rig.moves.change(m["id"], {"back": True, "runs": 0})
+    await rig.moves.play(m["id"])
+    await until(lambda: rig.moves.next[m["id"]] == 1)
+    where, gone = rig.moves._places, []
+
+    def lost(*args):
+        if not gone:
+            two[1].worker.ready = False
+            gone.append(asyncio.create_task(two[1].stop()))
+        return where(*args)
+    monkeypatch.setattr(rig.moves, "_places", lost)
+    await until(lambda: gone and one[1].worker.note == "stopped")
+    assert rig.kit.to_dict()["moves"][0]["problem"].endswith("goes on when it’s back") and rig.moves.playing
+    await gone[0]
+    two[1].start()
+    await until(lambda: two[1].ready and two[1].worker.note.startswith("move"))
+    assert rig.kit.to_dict()["moves"][0]["problem"] == ""
+    await rig.kit.halt()
+
+
 async def test_nothing_sets_off_with_its_motors_off(rig, monkeypatch):
     """Both stand still and say why. Positions can still be added, once it has said where the hand left it."""
     monkeypatch.setattr("multicam.kit.moves.BY_HAND", 0.1)
