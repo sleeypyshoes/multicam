@@ -285,7 +285,7 @@ class Kit:
         return w
 
     def moving(self) -> bool:
-        return bool(self.moves.playing) or any(d.ready and d.moves_until > time.monotonic() for d in self.devices)
+        return bool(set(self.moves.playing) - self.moves.waiting) or any(d.ready and d.moves_until > time.monotonic() for d in self.devices)
 
     # ----- what screens see ---------------------------------------------------------
     def to_dict(self) -> dict[str, Any]:
