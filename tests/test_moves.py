@@ -502,8 +502,10 @@ async def test_a_small_picture_of_each_position(rig):
     m, cam = await rig.moves.add("A", [one]), rig.manager.get(rig.cams[0])
     big = io.BytesIO()
     Image.new("RGB", (1280, 720), "red").save(big, "JPEG")
+    look, rig.moves.look = rig.moves.look, lambda _camera: None      # the pretend camera may have one already
     await rig.moves.frame(m["id"], None, {})
     assert "pic" not in m["frames"][0], "it works without a picture"
+    rig.moves.look = look
     await cam.frames.put(big.getvalue())
     cam.rotation = 90
     await rig.moves.frame(m["id"], None, {})
