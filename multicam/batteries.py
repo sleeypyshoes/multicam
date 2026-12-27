@@ -83,6 +83,10 @@ class Batteries:
         self.moving: Callable[[], bool] = lambda: False   # a slider or gimbal: listening now would hold up what it is told
         self._busy = asyncio.Lock()
         self._watch: asyncio.Task | None = None
+        self.read_again()
+
+    def read_again(self) -> None:
+        self.all = []
         if self.file:
             try:
                 for b in json.loads(self.file.read_text(encoding="utf-8")):

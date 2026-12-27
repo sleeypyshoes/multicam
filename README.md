@@ -31,6 +31,7 @@ for a slim Raspberry Pi touchscreen monitor (Pi 5 / CM5 with a ~7" screen).
   tried on a real light: see [docs/lights.md](docs/lights.md)
 - **Scenes**: lights, gimbals, sliders and the live camera saved under one name, and brought back with one press. New, and tried
   with pretend kit only: see [docs/scenes.md](docs/scenes.md)
+- **One set-up on two computers**, with GORILLAGEAR Studio: your cameras, lights and scenes come along. Tried with pretend kit only: see [docs/carry.md](docs/carry.md)
 - Add, edit, reorder and remove cameras on the device; settings are saved
 - A simulated camera so you can try everything without a camera
 - **Kit from plug-ins**: add your own cameras, lights, sliders and other devices with

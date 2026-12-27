@@ -9,6 +9,7 @@ and adding access control (see docs/architecture.md).
 from __future__ import annotations
 
 import asyncio
+import base64
 import ipaddress
 import json
 import logging
@@ -25,6 +26,7 @@ from yarl import URL
 
 from . import API_VERSION, __version__, boxkey, guides, practice, selfupdate, suite
 from .cameras.base import CameraHeld
+from .carry import CarryError
 from .cameras import DRIVER_FIELDS, DRIVERS, SETTING_LABELS, CameraError, device
 from .cameras.dji_osmo import discover as dji_discover
 from .cameras.preview import LightFeed
@@ -116,6 +118,23 @@ def from_another_website(request: web.Request) -> bool:
     return not theirs or not (theirs in ours or (theirs in LOCAL_NAMES and ours & LOCAL_NAMES))
 
 
+CARRIED = re.compile(r"/api/(lights|looks|batteries|kit|moves|scenes)(/|$)|/api/cameras$")
+
+
+@web.middleware
+async def used_elsewhere(request: web.Request, handler):
+    """While another computer uses the cameras and lights, nothing of them is changed here: it would be lost, or both would tell a
+    light or a gimbal what to do."""
+    m = request.app["manager"]
+    if m.carry and m.carry.elsewhere and request.method not in ("GET", "HEAD", "OPTIONS") and request.path != "/api/scenes/order":
+        parts = request.path.split("/")
+        theirs = parts[1:3] == ["api", "cameras"] and len(parts) > 3 and any(c.id == parts[3] and c.elsewhere for c in m.cameras)
+        if theirs or CARRIED.match(request.path):
+            return web.json_response({"ok": False, "elsewhere": True, "error": f"{m.carry.elsewhere} uses the cameras and lights now. "
+                                      "Press Use them here first"}, status=409)
+    return await handler(request)
+
+
 @web.middleware
 async def own_pages_only(request: web.Request, handler):
     """A website open in a browser here must not start a recording, or watch: refuse a name that isn't this
@@ -136,7 +155,7 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
     ``box``: set on a relay box ({"app_dir": ...}), which may then be updated by a monitor.
     ``lan``: a multicam.lan.LanAccess (phones on the Wi-Fi, with a PIN) on the monitor app."""
     app = web.Application(client_max_size=MAX_UPLOAD, middlewares=[
-        practice.practice_only] if practises else [own_pages_only, *([lan.middleware()] if lan else [])])
+        practice.practice_only] if practises else [own_pages_only, *([lan.middleware()] if lan else []), used_elsewhere])
     app["manager"] = manager
     if box is not None:
         manager.no_kit()
@@ -1372,6 +1391,74 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
     async def show_me(_request):
         return web.json_response({"offer": not practises and practice.offer(
             manager.config, len(manager.cameras), manager.config_path is not None and box is None)})
+
+    # ----- one set-up on more than one computer (carry.py) ----------------------------
+    if manager.carry:
+        carry = manager.carry
+
+        def studio_only(request: web.Request) -> None:
+            """The passwords of cameras and the keys of the lights are in it."""
+            if not on_this_computer(request):
+                raise web.HTTPForbidden(text="Only from this computer")
+
+        def carried(handler):
+            async def answered(request: web.Request):
+                try:
+                    return await handler(request)
+                except CarryError as exc:
+                    return json_error(exc, 409)
+            return answered
+
+        @routes.post("/api/setup/here")
+        @carried
+        async def setup_here(request: web.Request):
+            data = await body(request)
+            return web.json_response(await carry.here(isinstance(data, dict) and data.get("force") is True))
+
+        @routes.post("/api/setup/settle")
+        @carried
+        async def setup_settle(request: web.Request):
+            """Studio changed who uses them. {settled: false}: something records, so it is done after that."""
+            studio_only(request)
+            return web.json_response({"settled": await carry.settle(), "busy": bool(manager.busy())})
+
+        @routes.post("/api/setup/give")
+        @carried
+        async def setup_give(request: web.Request):
+            studio_only(request)
+            return web.json_response(await carry.give(), headers={"Cache-Control": "no-store"})
+
+        @routes.post("/api/setup/take")
+        @carried
+        async def setup_take(request: web.Request):
+            studio_only(request)
+            data = await body(request)
+            return web.json_response(await carry.take(data.get("setup"), data.get("mine_first") is True))
+
+        @routes.get("/api/setup/files")
+        async def setup_files(request: web.Request):
+            studio_only(request)
+            return web.json_response({"files": await asyncio.to_thread(carry.files)})
+
+        @routes.get("/api/setup/file")
+        @carried
+        async def setup_file(request: web.Request):
+            studio_only(request)
+            path = carry.file(request.query.get("name", ""))
+            if not path.is_file():
+                raise web.HTTPNotFound(text="That one is gone")
+            return web.Response(body=await asyncio.to_thread(path.read_bytes), content_type="application/octet-stream")
+
+        @routes.post("/api/setup/file")
+        @carried
+        async def setup_keep_file(request: web.Request):
+            studio_only(request)
+            data = await body(request)
+            try:
+                await asyncio.to_thread(carry.keep_file, str(data.get("name")), base64.b64decode(str(data.get("data")), validate=True))
+            except ValueError as exc:
+                raise CarryError("That file can't be read") from exc
+            return web.json_response({"ok": True})
 
     @routes.post("/api/show_me")
     async def show_me_seen(_request):

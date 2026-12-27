@@ -256,6 +256,7 @@ function connectWs() {
       state.update = msg.update || null;
       state.take = msg.take || null;
       state.holdRec = !!msg.hold_rec;
+      state.elsewhere = msg.elsewhere || "";
       setSwitcher(msg.switcher);
       takeLights(msg.lights);
       takeKit(msg.kit);
@@ -590,11 +591,11 @@ function renderGrid() {
     + (/^uu+$/.test(gridShape) ? " all-upright" : n === 2 && /^(uw|wu)$/.test(gridShape) ? ` ${gridShape}` : "");
   grid.style.setProperty("--shown", shown.length);
   const old = new Map([...grid.querySelectorAll(".tile[data-id]")].map((t) => [t.dataset.id, t]));
-  fill(grid, [n, shown.map((c) => c.id), state.cameras.length < state.maxCameras, off.map((c) => [c.id, c.name, isOn(c), unsureRec(c)])], () =>
+  fill(grid, [n, shown.map((c) => c.id), state.cameras.length < state.maxCameras, off.map((c) => [c.id, c.name, isOn(c), unsureRec(c), c.elsewhere])], () =>
     [...Array.from({ length: n }, (_, i) => {
       const cam = shown[i];
       if (cam) return old.get(cam.id) || buildTile(cam);
-      if (off.length && !on.length) return el("div", { class: "tile gg-on-picture empty" }, i ? null : "Every camera is off");
+      if (off.length && !on.length) return el("div", { class: "tile gg-on-picture empty" }, i || state.elsewhere ? null : "Every camera is off");
       return i === on.length && state.cameras.length < state.maxCameras
         ? el("div", { class: "tile gg-on-picture empty add", onclick: () => openManager() }, icon("plus"), "Add camera")
         : el("div", { class: "tile gg-on-picture empty" });
@@ -603,7 +604,7 @@ function renderGrid() {
     off.length ? el("div", { class: "off-row" }, off.map((c) => el("div", { class: "off-tile", "data-off": c.id },
       icon("power"), el("b", {}, c.name), el("span", { class: unsureRec(c) ? "unsure" : "", title: unsureRec(c) ? "It may still be recording" : null }, unsureRec(c) ? "REC?" : isOn(c) ? "Not connected" : "Off"),
       unsureRec(c) ? el("button", { class: "btn", "data-key": "settle", onclick: () => settleCamera(c) }, "It has stopped") : null,
-      el("button", { class: "btn", id: `turn-on-${c.id}`, onclick: () => turnCamera(c, !isOn(c)) }, isOn(c) ? "Turn off" : "Turn on")))) : null]);
+      c.elsewhere ? null : el("button", { class: "btn", id: `turn-on-${c.id}`, onclick: () => turnCamera(c, !isOn(c)) }, isOn(c) ? "Turn off" : "Turn on")))) : null]);
   fitGrid(grid, shown, gridShape);
   for (const cam of shown) fillTile(grid.querySelector(`.tile[data-id="${cam.id}"]`), cam);
   if (state.quick && !grid.querySelector(`.tile[data-id="${state.quick.camId}"]`)) closeQuick();
@@ -2668,8 +2669,27 @@ function initFullscreen() {
 }
 
 // ---------------------------------------------------------------- wiring
+// Another computer uses the cameras and lights: one at a time can.
+function renderAway() {
+  $("#awayBar").classList.toggle("hidden", !state.elsewhere);
+  document.body.classList.toggle("away", !!state.elsewhere);
+  setText($("#awayBar span"), `${state.elsewhere} uses the cameras and lights now.`);
+}
+async function useHere() {
+  const btn = $("#awayBar button");
+  btn.disabled = true;
+  try {
+    let said = await api("POST", "/api/setup/here", {});
+    if (said.ask && await ask(said.ask, "Use them here")) said = await api("POST", "/api/setup/here", { force: true });
+    if (said.wait) toast(said.wait);
+    for (const note of said.notes || []) toast(note, "warning", 0);
+  } catch (e) { toast(e.message, "error"); }
+  btn.disabled = false;
+}
+
 function renderAll() {
   renderTop();
+  renderAway();
   renderLive();   // the live bar, then the focus view or the grid
   if (!$("#manager").classList.contains("hidden")) renderCamList();
   if (!$("#toolSheet").classList.contains("hidden")) { renderPreviewRows(); renderHoldRows(); renderRotateRows(); }
@@ -2692,6 +2712,7 @@ async function init() {
       await api("POST", "/api/record_all", { on: !anyRec });
     } catch (e) { toast(recordProblems(e), "error"); }
   };
+  $("#awayBar button").onclick = useHere;
   $("#markBtn").onclick = doMark;
   $("#askYes").onclick = () => answer?.(true);
   $("#askNo").onclick = () => answer?.(false);
