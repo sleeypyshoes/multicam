@@ -41,7 +41,7 @@ STEP = 0.05
 REST = 4.0                  # seconds that a move waits at most where it stands still, for one that wants to see where it really is
 BY_HAND = 1.5               # seconds that one that is moved by hand, with its motors off, has to begin to look where it is
 # One that plays the positions by itself (put and run in its plug-in), which the others then follow
-OWN_MOST = 8                # positions
+OWN_MOST = 7                # positions
 OWN_SECONDS = (1, 59)       # whole seconds from one to the next
 # Measured on a Shark Slider Nano II, and put right on the way from what it says
 OWN_BEAT = 0.9013           # how long one of its seconds is
@@ -592,7 +592,7 @@ class Moves:
         elif index is None or data.get("here") is True:
             await self._by_hand(m["devices"])
             leave = self.left_alone(m["devices"])
-            here = {d: {k: round(v, 2) for k, v in device.worker.at.items() if k not in leave[d]} for d, device in self._movers(m["devices"]).items() if device.worker}
+            here = {d: {k: round(v, 2) for k, v in self._within(device, device.worker.at).items() if k not in leave[d]} for d, device in self._movers(m["devices"]).items() if device.worker}
         if move_id in self.playing:
             raise KitError("Stop the move first")
         if index is None and len(m["frames"]) >= MOST_FRAMES:
@@ -604,7 +604,7 @@ class Moves:
             if move_id in self.playing or index is not None and index >= len(m["frames"]):      # in the meantime
                 await self._tear([pic])
                 raise KitError("Its positions have changed in the meantime")
-        frames = m["frames"]
+        frames, marks = m["frames"], not isinstance(data.get("at"), dict) and (index is None or data.get("here") is True)
         if index is None:
             when = between(data["time"], (0.0, 1e6), "The time") if data.get("time") is not None and frames else None
             index, left = 0, 0.0        # the keyframe it comes before, and when the one before that is left
@@ -640,6 +640,15 @@ class Moves:
                 frames[index] = new
         await self._saved()
         await self._tear(was)
+        if marks:      # one that plays by itself keeps it at once
+            i = next((i for i, f in enumerate(m["frames"]) if f["at"] is here), None)
+            for d in here if i is not None else ():
+                device = self.kit.get(d)
+                if device.ready and device.worker and "mark" in device.worker.can:
+                    try:
+                        await device.do("mark", index=i)
+                    except KitError as exc:
+                        log.info("kit: a position isn't on %s yet: %s", device.entry["name"], exc)
 
     async def _saved(self) -> None:
         self.kit.changed()
@@ -862,18 +871,34 @@ class Moves:
         for d in own:
             devices[d].order += 1
             await devices[d].do("put", places=[p[d] for p in places])
-        if others:
-            seconds = eased(self._together(others), HAND, HAND)
-            await self._send(others, seconds, played=True, ease={"in": HAND, "out": HAND})
-            await self._arrive(others, seconds, 0, None)
-        end = time.monotonic() + OWN_WAIT
+        seconds, end = None if others else 0.0, time.monotonic() + OWN_WAIT
         while any(p.get("state") != "ready" for p in self._own_paths(own).values()):
+            puts = next((p["putting"] for p in self._own_paths(own).values() if p.get("state") == "putting"), None)
+            if puts != self.legs[m["id"]].get("putting"):
+                self.legs[m["id"]]["putting"] = puts
+                self.kit.changed()
             if time.monotonic() > end:
                 raise KitError("It didn't get to the start in time, so the move stopped")
+            if seconds is None and (p := self._own_paths(own)[own[0]]).get("state") == "start":
+                seconds = await self._own_others(m, others, p["seconds"])      # they go there together with it
             await asyncio.sleep(STEP)
+        if seconds is None:
+            seconds = await self._own_others(m, others, 0)
+        if others:
+            await self._arrive(others, max(0.0, self.legs[m["id"]]["began"] + seconds - time.monotonic()), 0, None)
         for d in own:
             devices[d].heading = {}
         await asyncio.sleep(m["frames"][0]["hold"])
+
+    async def _own_others(self, m: dict[str, Any], others: Places, seconds: float) -> float:
+        """Sends the others to the start, to be there in so many seconds, or as soon as they can."""
+        least = max(self._seconds(self.kit.get(d), to) for d, to in others.items())
+        ease = min(1.0, seconds / 4) or HAND
+        seconds = max(seconds, eased(least, ease, ease))
+        self.legs[m["id"]].update(seconds=round(seconds, 2), began=time.monotonic(), putting=None)
+        self.kit.changed()
+        await self._send(others, seconds, played=True, ease={"in": ease, "out": ease})
+        return seconds
 
     async def _own_way(self, m: dict[str, Any], own: list[str], run: int) -> int:
         """From the first position to the last without a stop, and there and back until all the runs are done. The others follow what

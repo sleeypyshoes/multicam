@@ -295,7 +295,7 @@ class Worker:
                 self.keep(m["value"])
             return
         if say == "can":
-            self.can = [c for c in ("set", "move", "stop", "put", "run", "light", "record") if c in m["can"]]
+            self.can = [c for c in ("set", "move", "stop", "mark", "put", "run", "light", "record") if c in m["can"]]
         elif say == "ready":
             self.ready = True
             if not self._ready.done():
@@ -319,9 +319,10 @@ class Worker:
             self.at.update({a["key"]: float(m["at"][a["key"]]) for a in self.axes if number(m["at"].get(a["key"]))})
             self.rest = m.get("rest") is True      # it would like to stand still for a moment, to see where it really is
         elif say == "path":
-            if m["state"] not in ("ready", "running", "done") or m["state"] == "running" and not (isinstance(m["leg"], int) and number(m["part"])):
+            if m["state"] not in ("putting", "start", "ready", "running", "done") or m["state"] == "running" and not (isinstance(m["leg"], int) and number(m["part"])):
                 raise ValueError("a path")
-            self.path = {"state": m["state"], "leg": m.get("leg", 0), "back": m.get("back") is True, "part": min(1.0, max(0.0, m.get("part", 0))), "at": time.monotonic()}
+            self.path = {"state": m["state"], "leg": m.get("leg", 0), "back": m.get("back") is True, "part": min(1.0, max(0.0, m.get("part", 0))), "at": time.monotonic(),
+                         "seconds": float(m.get("seconds", 0)), "putting": [int(m.get("putting", 0)), int(m.get("of", 0))]}
         elif say == "note":
             self.note = words(m.get("text"))
             self.off = self.note if m.get("off") is True else ""
