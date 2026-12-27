@@ -16,6 +16,23 @@ To go back to SmallGoGo: Lights, **Set up**, **Remove**, then add it in SmallGoG
 `python tools/ask_lights.py FOLDER` shows what your lights answer, for a kind that shows "the light didn't answer" though it obeys.
 `python tools/find_lights.py` only listens, and says which lights this computer hears.
 
+## Lights in Home Assistant
+
+If you have [Home Assistant](https://www.home-assistant.io), the lights in it can sit beside your studio lights, in looks and scenes too.
+
+1. Lights, **Set up**, **Add from Home Assistant**. Type in the address you open it with at home.
+2. In Home Assistant, press your name, then Security, then **Create token** at the bottom. Paste that key in Multicam. This is once per computer.
+3. Press **Add** beside each light you want, by room. A lamp on a smart plug is under Plugs and switches.
+
+**Only what you add is used.** Home Assistant can't limit a key to some lights, so Multicam does: it doesn't listen to anything you didn't
+add, or switch it. Locks, heating and the like are never offered. The key is in `home-assistant.json` beside `config.json`. No page, log or
+linked computer gets it, and it is only sent to an address on your home network. **Disconnect** deletes it here; delete the token in Home Assistant too.
+
+**All on**, **All off** and scenes switch a plug like any light, so don't add one that a computer or a drive is on.
+
+A light changed in Home Assistant, or at the wall, changes here too. Fades go in steps of half a second, which a Zigbee network can keep
+up with, and lights that can glide between the steps. More than one computer can use the same Home Assistant.
+
 ## Batteries
 
 **Find batteries** (in Lights, **Set up**) keeps every SmallRig V-lock battery with Bluetooth that is on and close by, wherever it is plugged
@@ -28,6 +45,7 @@ It only reads, and holds a battery for a second or so each time, so SmallRig's a
 |---|---|
 | RC 100C, RC 100B | Real ones, from a Windows laptop: on and off, brightness, warmth, and colour on the 100C. Each says its own model, so Multicam knows which can do colour |
 | RC 120B | Another project, [Lumen](https://github.com/moorew/lumen), controls a real one the same way. Not tried with Multicam |
+| Home Assistant 2026.12.3 | The real program with its own demo lights: finding, on and off, brightness, white, colour and fades. Not with lamps in a real home yet |
 | A made-up light | The whole protocol, in `tests/test_lights.py` |
 
 **Battery level is left out on purpose.** Both lights answer when asked for it, on V-lock batteries, but not with the truth: the RC 100C said
@@ -53,9 +71,17 @@ over and gives each computer an address of its own ([carry.md](carry.md)).
 | `POST /api/lights/all` | `{on}` |
 | `POST /api/lights/check` | asks each light how it is set |
 | `PATCH`, `DELETE /api/lights/{id}` | `{name, kind}`, the kind only to put it right; `?force=1` forgets a light that can't be reached |
+| `GET /api/lights/home` | what Home Assistant has: `{found: [{entity, name, area, kind, plug, away, added}]}` |
+| `POST`, `DELETE /api/lights/home` | `{url, token}`: connects. Both are needed every time, so nobody can have a kept key sent elsewhere. Delete: forgets it, and its lights |
+| `POST /api/lights/home/add` | `{entity}`: one that was found |
 | `POST /api/batteries/find`, `/check` | keeps the batteries nearby; reads the ones it has. They are in `batteries` of `GET /api/lights`: `{id, name, percent, celsius, at, low, missed}` |
 | `PATCH`, `DELETE /api/batteries/{id}` | `{name}` |
 | `POST /api/looks` | `{name, project, replace}`; 409 if there is one of that name |
 | `POST /api/looks/{id}/use`, `DELETE /api/looks/{id}` | |
+
+A light's `kind` is `white`, `colour`, or from Home Assistant also `dim` (brightness only) or `switch` (on and off only), and `home` says that
+it is from there. `home` beside the lights is `{linked, url, problem}`, or null in a demo, which leaves your home alone.
+
+Home Assistant is in the app (`multicam/homeassistant.py`) and not a plug-in, because a plug-in reaches one device, and this key opens a whole house.
 
 A light's `status` is `ok`, `away` (not reached), `unsure` (sent, no answer) or empty (not asked since the start).

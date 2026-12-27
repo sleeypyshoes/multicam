@@ -2,7 +2,8 @@
 // The computer that runs Multicam talks to the lights (lights.py); this only shows and asks.
 "use strict";
 
-const studio = { lights: [], looks: [], batteries: [], low: null, doing: "", pretend: false, plugins: [], found: null, adding: null, withPlugin: "", naming: false, setup: false, dragging: "" };
+const studio = { lights: [], looks: [], batteries: [], low: null, doing: "", pretend: false, plugins: [], found: null, adding: null, withPlugin: "", naming: false, setup: false, dragging: "",
+  home: null, homeOpen: false, homeKey: false, homeFound: null, homeBusy: "" };      // Home Assistant: {linked, url, problem}, and what is open of its part
 const lightsOpen = () => !$("#lightSheet").classList.contains("hidden");
 
 function openLights() {
@@ -14,10 +15,10 @@ function openLights() {
 function closeLights() {
   if (window.ONLY_SETTINGS) return;
   $("#lightSheet").classList.add("hidden");
-  Object.assign(studio, { found: null, adding: null, withPlugin: "", naming: false, setup: false, dragging: "" });
+  Object.assign(studio, { found: null, adding: null, withPlugin: "", naming: false, setup: false, dragging: "", homeOpen: false, homeKey: false, homeFound: null });
 }
 function takeLights(msg) {
-  Object.assign(studio, { lights: msg.lights, looks: msg.looks, batteries: msg.batteries, doing: msg.doing, pretend: msg.pretend, plugins: msg.plugins || [] });
+  Object.assign(studio, { lights: msg.lights, looks: msg.looks, batteries: msg.batteries, doing: msg.doing, pretend: msg.pretend, plugins: msg.plugins || [], home: msg.home || null });
   // Said once when a battery gets low, on every page. Those already low when the page opens only show here
   const low = studio.batteries.filter((b) => b.low), was = studio.low;
   if (was) for (const b of low) if (!was.includes(b.id)) toast(`${b.name} is low: ${b.percent}%`, "error");
@@ -78,7 +79,8 @@ function lightCard(light) {
   }
   if (light.kind === "colour") card.append(el("div", { class: "choices light-mode" }, [["White", "white"], ["Colour", "colour"]].map(([name, mode]) =>
     el("button", { class: `btn toggle${s.mode === mode ? " on" : ""}`, "aria-pressed": String(s.mode === mode), onclick: set({ mode, on: true }) }, name))));
-  card.append(lightSlider(light, "brightness", "Brightness", 0, 100, 1, "%"));
+  if (light.kind !== "switch") card.append(lightSlider(light, "brightness", "Brightness", 0, 100, 1, "%"));
+  if (light.kind === "switch" || light.kind === "dim") return card;
   if (s.mode === "colour") card.append(lightSlider(light, "hue", "Colour", 0, 360, 1, "°"), lightSlider(light, "saturation", "Strength", 0, 100, 1, "%"));
   else card.append(lightSlider(light, "kelvin", "Warm to cool", ...light.kelvin_range, 100, "K"));
   if (light.kit) {      // what its plug-in can do more
@@ -182,18 +184,94 @@ function renameForm(light) {
   const done = () => { studio.renaming = ""; renderLights(); };
   return el("form", { class: "light-form cam-form", autocomplete: "off", onsubmit: async (e) => {
     e.preventDefault();
-    if (await lightsApi("PATCH", `/api/lights/${light.id}`, { name: e.target.elements.light.value, ...(light.kit ? {} : { kind: e.target.elements.kind.value }) })) done();
-  } }, el("label", {}, "Name", el("input", { name: "light", maxlength: 40, required: "", value: light.name })), light.kit ? null : kindChoice(light.kind),
+    if (await lightsApi("PATCH", `/api/lights/${light.id}`, { name: e.target.elements.light.value, ...(light.kit || light.home ? {} : { kind: e.target.elements.kind.value }) })) done();
+  } }, el("label", {}, "Name", el("input", { name: "light", maxlength: 40, required: "", value: light.name })), light.kit || light.home ? null : kindChoice(light.kind),
   el("div", { class: "form-actions" }, el("button", { class: "btn quiet", type: "button", onclick: done }, "Cancel"),
     el("button", { class: "btn primary", type: "submit" }, "Save")));
 }
 async function removeLight(light) {
-  if (!await ask(`Remove ${light.name}? It leaves your looks${light.kit ? "" : ", and can then be added to SmallGoGo"}.`, "Remove")) return;
+  if (!await ask(`Remove ${light.name}? It leaves your looks${light.home ? ", and stays in Home Assistant" : light.kit ? "" : ", and can then be added to SmallGoGo"}.`, "Remove")) return;
   try { await api("DELETE", `/api/lights/${light.id}`); } catch (e) {
     if (await ask(`${light.name}: ${e.message} Remove it here anyway? You then have to reset the light's Bluetooth before anything else can use it.`, "Remove anyway")) {
       await lightsApi("DELETE", `/api/lights/${light.id}?force=1`);
     }
   }
+}
+
+// ----- Home Assistant: connected once, then only what is picked here is ever used -----
+const HOME_ADDRESS = "http://homeassistant.local:8123";
+const HOME_CAN = { colour: "White and colour", white: "White, warm to cool", dim: "Brightness only", switch: "On and off only" };
+async function homeDo(busy, method, path, body) {
+  Object.assign(studio, { homeBusy: busy });
+  renderLights();
+  const answer = await lightsApi(method, `/api/lights/home${path}`, body);
+  studio.homeBusy = "";
+  return answer;
+}
+async function openHome() {
+  studio.homeOpen = true;
+  if (studio.home.linked && !studio.homeKey) studio.homeFound = (await homeDo("finding", "GET", ""))?.found || null;
+  renderLights();
+}
+async function linkHome(form) {
+  if (studio.homeBusy) return;
+  const url = form.elements.address.value, token = form.elements.token.value;
+  // The form isn't drawn anew meanwhile, so what was typed is still there if the key or the address is wrong
+  const button = form.querySelector("[type=submit]");
+  button.disabled = true;
+  const answer = await lightsApi("POST", "/api/lights/home", { url, token });
+  button.disabled = false;
+  if (!answer) return;
+  studio.homeKey = false;
+  studio.home = { ...studio.home, linked: true, problem: "" };
+  toast("Home Assistant is connected", "ok");
+  openHome();
+}
+async function addFromHome(f) {
+  if (await homeDo(f.entity, "POST", "/add", { entity: f.entity })) f.added = true;
+  renderLights();
+}
+async function unlinkHome() {
+  const its = studio.lights.filter((l) => l.home).length;
+  if (!await ask(`Disconnect Home Assistant? Its access key is deleted from this computer${its ? `, and its ${its === 1 ? "light leaves" : `${its} lights leave`} this page, your looks and your scenes` : ""}. Nothing changes in Home Assistant.`, "Disconnect")) return;
+  if (await homeDo("leaving", "DELETE", "")) Object.assign(studio, { homeOpen: false, homeFound: null });
+  renderLights();
+}
+function homeForm() {
+  const address = studio.home.url || HOME_ADDRESS;
+  const link = el("a", { target: "_blank", rel: "noopener", href: `${address}/profile/security` }, "Open that page");
+  const form = el("form", { class: "light-form cam-form", autocomplete: "off", onsubmit: (e) => { e.preventDefault(); linkHome(e.target); } },
+    el("h3", {}, "Connect Home Assistant"),
+    el("label", {}, "Its address at home", el("input", { name: "address", maxlength: 300, required: "", inputmode: "url", autocapitalize: "off", spellcheck: "false", value: address,
+      oninput: (e) => { link.href = `${/^https?:/i.test(e.target.value) ? "" : "http://"}${e.target.value.trim().replace(/\/+$/, "")}/profile/security`; } })),
+    el("ol", { class: "hint home-steps" }, el("li", {}, "In Home Assistant, press your name at the bottom left, then Security. ", link),
+      el("li", {}, "At the bottom, under Long-lived access tokens, press Create token and call it Studio"), el("li", {}, "Copy it and paste it here")),
+    el("label", {}, "Access key", el("input", { name: "token", type: "password", maxlength: 2000, required: "", autocomplete: "off" })),
+    el("p", { class: "hint" }, "It stays on this computer. You then pick which lights to use, and everything else in your home is left alone."),
+    el("div", { class: "form-actions" }, el("button", { class: "btn quiet", type: "button", onclick: () => { Object.assign(studio, { homeOpen: false, homeKey: false }); renderLights(); } }, "Cancel"),
+      el("button", { class: "btn primary", type: "submit" }, "Connect")));
+  return form;
+}
+function homePart() {
+  if (!studio.home) return [];
+  if (!studio.homeOpen) return [el("button", { class: "btn wide", onclick: openHome }, icon("plus"), "Add from Home Assistant"),
+    studio.home.problem ? el("p", { class: "light-problem" }, studio.home.problem) : null];
+  if (!studio.home.linked || studio.homeKey) return [homeForm()];
+  const row = (f) => el("div", { class: "cam-row", "data-entity": f.entity }, el("div", { class: "info" }, el("b", {}, f.name),
+    el("span", {}, `${HOME_CAN[f.kind]}${f.away ? ". Not reached by Home Assistant now" : ""}`)),
+  f.added ? el("span", { class: "hint home-added" }, "Added") : el("button", { class: "btn", ...(studio.homeBusy ? { disabled: "" } : {}), "aria-label": `Add ${f.name}`, onclick: () => addFromHome(f) }, "Add"));
+  const found = studio.homeFound || [];
+  const rooms = (list) => [...new Set(list.map((f) => f.area))].flatMap((area) => [el("h4", {}, area || "No room"), ...list.filter((f) => f.area === area).map(row)]);
+  const lamps = found.filter((f) => !f.plug), plugs = found.filter((f) => f.plug);
+  return [el("section", { class: "home-pick" }, el("h3", {}, "From Home Assistant"),
+    el("p", { class: "hint" }, studio.homeBusy === "finding" ? "Looking…" : "Only what you add can be used here, in your scenes, or by an AI you've connected. The rest of your home is left alone."),
+    studio.homeFound && !found.length ? el("p", { class: "empty-note" }, "Home Assistant has no lights or plugs") : null,
+    ...rooms(lamps),
+    plugs.length ? el("details", { ...(studio.homePlugs ? { open: "" } : {}), ontoggle: (e) => { studio.homePlugs = e.target.open; } }, el("summary", {}, "Plugs and switches"),
+      el("p", { class: "hint" }, "For a lamp on a smart plug. All off, and your scenes, switch it off too, so never add one that a computer or a drive is on."), ...rooms(plugs)) : null,
+    el("div", { class: "choices" }, el("button", { class: "btn", onclick: () => { Object.assign(studio, { homeOpen: false, homeFound: null }); renderLights(); } }, "Done"),
+      el("button", { class: "btn quiet", onclick: () => { studio.homeKey = true; renderLights(); } }, "New access key"),
+      el("button", { class: "btn quiet", onclick: unlinkHome }, "Disconnect")))];
 }
 
 function addPart() {
@@ -214,8 +292,9 @@ function addPart() {
     studio.found && !rows.length ? el("p", { class: "empty-note" }, "No lights found. Switch the light on, bring it close, and close SmallGoGo on your phone") : null,
     el("div", { class: "found" }, rows),
     studio.plugins.map((p) => el("button", { class: "btn wide", onclick: () => { studio.withPlugin = p.id; renderLights(); $("#lightAdd input")?.focus(); } }, icon("plus"), `Add with ${p.name}`)),
+    homePart(),
     studio.lights.length && !studio.found ? null : el("p", { class: "hint" },
-      "For SmallRig lights that work with the SmallGoGo app. A light works with one app at a time, so remove it from SmallGoGo before you add it here. "
+      "Add a light is for SmallRig lights that work with the SmallGoGo app. A light works with one app at a time, so remove it from SmallGoGo before you add it here. "
       + "You can go back at any time: remove it here first."));
 }
 
@@ -223,7 +302,7 @@ function renderLights() {
   // Nothing is rebuilt under a finger or while someone types; the next message after it catches up
   const focus = document.activeElement, typing = focus?.closest?.("#lightSheet, #settingsPage") && /^(INPUT|SELECT)$/.test(focus.tagName) && focus.type !== "range";
   if (studio.dragging || kit.using) return;
-  const form = [studio.naming, studio.adding?.key, studio.withPlugin, studio.renaming, studio.doing, studio.setup].join();
+  const form = [studio.naming, studio.adding?.key, studio.withPlugin, studio.renaming, studio.doing, studio.setup, studio.homeOpen, studio.homeKey, studio.home?.linked, studio.homeBusy].join();
   if (typing && form === studio.form) return;
   studio.form = form;
   const key = focus?.closest?.("[data-light]") && [focus.closest("[data-light]").dataset.light, focus.dataset.key || focus.textContent];
@@ -240,7 +319,8 @@ function renderLights() {
     studio.looks.length || studio.naming ? null : el("p", { class: "hint" }, "Set the lights how you like them, then save that as a look to bring back with one tap."),
     ...lookRows(), studio.naming ? lookForm()
       : el("button", { class: "btn wide", onclick: () => { studio.naming = true; renderLights(); $("#lightLooks input").focus(); } }, icon("plus"), "Save this look")] : []);
-  fill($("#lightAdd"), [any, studio.setup, studio.found, studio.adding, studio.withPlugin, studio.plugins, studio.doing], () => !any || studio.setup ? [addPart()] : []);
+  fill($("#lightAdd"), [any, studio.setup, studio.found, studio.adding, studio.withPlugin, studio.plugins, studio.doing, studio.home, studio.homeOpen, studio.homeKey, studio.homeFound, studio.homeBusy], () => studio.homeOpen ? [el("div", { class: "light-add" }, homePart())]
+    : !any || studio.setup ? [addPart()] : []);
   fill($("#lightBatteries"), [studio.batteries, any, studio.setup, studio.renaming, studio.doing], batteryPart);
   if (key && !focus.isConnected) {
     [...document.querySelectorAll(`[data-light="${key[0]}"] :is(input, button)`)].find((x) => (x.dataset.key || x.textContent) === key[1])?.focus({ preventScroll: true });

@@ -6,6 +6,8 @@ The protocol is in vendor/meshlight, and is not SmallRig's own documentation: se
 
 Two files beside the config: lights.json (names, how they are set, looks) and lights-mesh.json (the keys of our light network: without it
 every light has to be reset). Pretend lights, in a demo, need no Bluetooth.
+
+Lights that a person's Home Assistant controls can be among them (homeassistant.py), and so can those of plug-ins (kit/).
 """
 
 from __future__ import annotations
@@ -20,13 +22,16 @@ import uuid
 from pathlib import Path
 from typing import Any, Callable
 
+from . import homeassistant
 from .batteries import Batteries
+from .homeassistant import Home, HomeError
 from .kit import Kit, KitError
 
 log = logging.getLogger(__name__)
 
-MOST_LIGHTS, MOST_LOOKS = 12, 100
+MOST_LIGHTS, MOST_LOOKS = 24, 100
 KELVIN = {"colour": (2700, 10000), "white": (2700, 6500)}      # RC 100C and RC 100B, from SmallRig's pages
+KINDS = (*KELVIN, "dim", "switch")      # those from Home Assistant can also be a lamp that only dims, or one that is only on or off
 RANGES = {"brightness": (0, 100), "hue": (0, 360), "saturation": (0, 100)}
 START = {"on": True, "mode": "white", "brightness": 50, "kelvin": 5600, "hue": 0, "saturation": 100}
 GAP = 0.08             # seconds between two commands to one light while a slider moves
@@ -75,7 +80,7 @@ def checked(state: dict[str, Any], change: Any, kind: str, kelvin: list[int] | N
         if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or not low <= value <= high:
             raise LightError(f"{key} must be from {low} to {high}")
         out[key] = round(value)
-    value, (low, high) = out["kelvin"], kelvin or KELVIN[kind]
+    value, (low, high) = out["kelvin"], kelvin or KELVIN.get(kind, KELVIN["white"])
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
         raise LightError("kelvin must be a number")
     out["kelvin"] = round(min(high, max(low, value)))      # a look made on a wider light still works
@@ -284,7 +289,33 @@ class KitLights:
         return {k: v for k, v in device.worker.values.items() if k in START}
 
 
+class HomeLights:
+    """The lights that Home Assistant controls. Their address here is "ha:" and what they are called there."""
+
+    def __init__(self, home: Home, lights: "Lights") -> None:
+        self.home, self._lights = home, lights
+
+    async def leave(self, address: str, force: bool) -> None:
+        pass      # Home Assistant keeps it
+
+    async def send(self, address: str, state: dict[str, Any], switch_on: bool) -> None:
+        try:
+            await self.home.send(address.removeprefix(HOME), state)
+        except HomeError as exc:
+            raise LightError(str(exc)) from exc
+
+    async def read(self, address: str) -> dict[str, Any] | None:
+        """Only what is different from how the light is set here."""
+        entity = address.removeprefix(HOME)
+        why = self.home.why_not(entity)
+        if why:
+            raise LightError(why)
+        state = next((x["state"] for x in self._lights.lights if x["address"] == address), dict(START))
+        return homeassistant.changed(self.home.states[entity], state)
+
+
 KIT = "kit:"
+HOME = "ha:"
 CONNECTS = 10.0      # seconds that a setting waits for a plug-in's light that is still connecting
 FADE = 0.1             # seconds between two steps of a fade
 
@@ -324,6 +355,9 @@ class Lights:
             kit.light_changed = self._kit_says
         self.file = folder / "lights.json" if folder else None
         self.lights: list[dict[str, Any]] = []
+        # Not in a demo: that must never switch anything in a real house
+        self.home = Home(folder, lambda: {x["address"].removeprefix(HOME) for x in self.lights if x["address"].startswith(HOME)}, self._home_says) if folder else None
+        self._home_lights = HomeLights(self.home, self) if self.home else None
         self.looks: list[dict[str, Any]] = []
         self.doing = ""          # "finding" or "adding", for every screen
         self._emit, self._ble = emit, ble
@@ -352,7 +386,7 @@ class Lights:
         data = data if isinstance(data, dict) else {}
         for entry in data.get("lights") or []:
             try:
-                kind = entry["kind"] if entry["kind"] in KELVIN else "white"
+                kind = entry["kind"] if entry["kind"] in KINDS else "white"
                 self.lights.append({"id": str(entry["id"]), "address": str(entry["address"]), "name": text(entry["name"], "A name"), "kind": kind,
                                     "state": checked({}, entry["state"], kind, entry.get("kelvin")), **({"kelvin": entry["kelvin"]} if entry.get("kelvin") else {})})
             except (LightError, KeyError, TypeError) as exc:
@@ -390,6 +424,8 @@ class Lights:
         """Another computer may use the lights from here on (carry.py). They stay as they are."""
         for light_id in self._by_hand:
             self._by_hand[light_id] += 1      # a fade that goes on leaves them alone
+        if self.home:
+            await self.home.close()
         work, self._work = list(self._work.values()), {}
         self._want.clear()
         for task in work:
@@ -415,11 +451,11 @@ class Lights:
         out = []
         for light in self.lights:
             how, words = self._said.get(light["id"], ("", ""))
-            low, high = light.get("kelvin") or KELVIN[light["kind"]]
+            low, high = light.get("kelvin") or KELVIN.get(light["kind"], KELVIN["white"])
             out.append({**{k: light[k] for k in ("id", "name", "kind", "state")}, "status": how, "problem": words, "kelvin_range": [low, high],
-                        "kit": self._kit_part(light)})
+                        "kit": self._kit_part(light), "home": light["address"].startswith(HOME)})
         return {"lights": out, "looks": self.looks, "batteries": self.batteries.to_list(), "doing": self.doing,
-                "pretend": self.file is None, "plugins": [p.shown() for p in self.kit.on.values() if p.device == "light"] if self.kit else []}
+                "pretend": self.file is None, "home": self.home.shown() if self.home else None, "plugins": [p.shown() for p in self.kit.on.values() if p.device == "light"] if self.kit else []}
 
     def changed(self) -> None:
         self._emit({"type": "lights", **self.to_dict()})
@@ -432,6 +468,10 @@ class Lights:
 
     def _of(self, light: dict[str, Any]) -> Any:
         """What reaches this light."""
+        if light["address"].startswith(HOME):
+            if not self._home_lights:
+                raise LightError("Home Assistant isn't used here")
+            return self._home_lights
         if not light["address"].startswith(KIT):
             return self.driver()
         if not self._kit_lights:
@@ -463,6 +503,9 @@ class Lights:
         else:
             self._sent.pop(light["id"], None)
             self._said[light["id"]] = ("away", device.problem) if device.problem else ("", "")
+        self._tell_soon()
+
+    def _tell_soon(self) -> None:
         if self._later is None:
             self._later = asyncio.get_running_loop().call_later(GAP, self._tell)
 
@@ -489,6 +532,87 @@ class Lights:
                  "state": checked({}, {"on": True}, kind, kelvin)}
         self.lights.append(light)
         await self.save()
+        self.changed()
+        return light
+
+    # ----- Home Assistant -------------------------------------------------------
+    def _home_says(self, entities: set[str]) -> None:
+        """These were changed there, or can be reached again, or not any more."""
+        for light in self.lights:
+            if light["address"].startswith(HOME) and light["address"].removeprefix(HOME) in entities:
+                if light["id"] not in self._work or self._work[light["id"]].done():      # else it is looked at when that is over
+                    self._as_home_says(light)
+        self._tell_soon()
+
+    def _as_home_says(self, light: dict[str, Any]) -> None:
+        assert self.home
+        entity = light["address"].removeprefix(HOME)
+        why = self.home.why_not(entity)
+        self._said[light["id"]] = ("away", why) if why else ("ok", "")
+        if why:
+            return
+        said = self.home.states[entity]
+        kind, kelvin = homeassistant.can(entity, said["a"])
+        try:
+            if (kind, kelvin) != (light["kind"], light.get("kelvin")):      # a light may only tell what it can do once it is reached
+                light["state"] = checked(light["state"], {"on": light["state"]["on"]}, kind, kelvin)
+                light.update(kind=kind, kelvin=kelvin)
+            change = homeassistant.changed(said, light["state"])
+            if change:
+                light["state"] = checked(light["state"], change, kind, kelvin)
+        except LightError as exc:
+            log.info("light %s says %r: %s", light["name"], said, exc)
+
+    def _home(self) -> Home:
+        if not self.home:
+            raise LightError("This is a demo, so it leaves your Home Assistant alone")
+        return self.home
+
+    async def link_home(self, url: Any, token: Any) -> None:
+        try:
+            await self._home().connect(url, token)
+        except HomeError as exc:
+            raise LightError(str(exc)) from exc
+        self.changed()
+
+    async def unlink_home(self) -> None:
+        """Its key is deleted here, and its lights go from the list."""
+        home = self._home()
+        for light in [x for x in self.lights if x["address"].startswith(HOME)]:
+            await self.remove(light["id"])
+        try:
+            await home.forget()
+        except HomeError as exc:
+            raise LightError(str(exc)) from exc
+        self.changed()
+
+    async def find_home(self) -> list[dict[str, Any]]:
+        """[{entity, name, area, kind, plug, away, added}]"""
+        try:
+            found = await self._home().find()
+        except HomeError as exc:
+            raise LightError(str(exc)) from exc
+        here = {x["address"] for x in self.lights}
+        return [{**{k: v for k, v in f.items() if k != "kelvin"}, "added": HOME + f["entity"] in here} for f in found]
+
+    async def add_home(self, entity: Any) -> dict[str, Any]:
+        """One that a person picked, under the name it has there. Nothing about how it is set changes."""
+        home = self._home()
+        try:
+            found = next((f for f in await home.find() if f["entity"] == entity), None)
+        except HomeError as exc:
+            raise LightError(str(exc)) from exc
+        if not found:
+            raise LightError("Home Assistant doesn't have that any more. Look again")
+        if any(x["address"] == HOME + found["entity"] for x in self.lights):
+            raise LightError("That is here already")
+        if len(self.lights) >= MOST_LIGHTS:
+            raise LightError(f"Up to {MOST_LIGHTS} lights")
+        light = {"id": uuid.uuid4().hex[:8], "address": HOME + found["entity"], "name": text(found["name"][:40], "The name"), "kind": found["kind"],
+                 "kelvin": found["kelvin"], "state": checked({}, {"on": False}, found["kind"], found["kelvin"])}
+        self.lights.append(light)
+        await self.save()
+        await home.picks_changed()
         self.changed()
         return light
 
@@ -544,7 +668,7 @@ class Lights:
         """``kind`` too, for one that was added as the wrong kind."""
         light, name = self.get(light_id), text(name, "The name")
         if kind is not None:
-            if not light["address"].startswith(KIT):      # a plug-in says itself what its light can do
+            if not light["address"].startswith((KIT, HOME)):      # a plug-in and Home Assistant say themselves what their light can do
                 light["state"] = checked(light["state"], {"on": light["state"]["on"]}, known_kind(kind))
                 light["kind"] = kind
         light["name"] = name
@@ -568,6 +692,8 @@ class Lights:
         self._sent.pop(light_id, None)
         self._by_hand.pop(light_id, None)
         await self.save()
+        if self.home and light["address"].startswith(HOME):
+            await self.home.picks_changed()
         self.changed()
 
     def set(self, light_id: str, change: Any) -> None:
@@ -614,6 +740,7 @@ class Lights:
 
     async def _follow(self, light: dict[str, Any]) -> None:
         light_id = light["id"]
+        gap = homeassistant.STEP if light["address"].startswith(HOME) else GAP
         while light_id in self._want:
             self._want.discard(light_id)
             state = dict(light["state"])
@@ -626,10 +753,10 @@ class Lights:
             except LightError as exc:
                 self._sent.pop(light_id, None)
                 self._say(light, "away", str(exc))
-            await asyncio.sleep(GAP)
+            await asyncio.sleep(gap)
             if light_id in self._want:
                 continue
-            await asyncio.sleep(SETTLED - GAP)
+            await asyncio.sleep(max(0.0, SETTLED - gap))
             if light_id in self._want or light_id not in self._sent:
                 continue
             if state["on"]:      # one that is off may well not answer
@@ -638,6 +765,9 @@ class Lights:
                     self._say(light, *(("unsure", NO_ANSWER) if said is None else ("ok",)))
                 except LightError as exc:
                     self._say(light, "away", str(exc))
+        if self.home and light["address"].startswith(HOME) and light_id in self._sent:
+            self._as_home_says(light)      # what was changed there meanwhile
+            self.changed()
         try:
             await self.save()
         except LightError:
@@ -732,6 +862,8 @@ class Lights:
 
     async def close(self) -> None:
         """The lights stay as they are."""
+        if self.home:
+            await self.home.close()
         await self.batteries.close()
         if self._later:
             self._later.cancel()
