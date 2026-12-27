@@ -222,6 +222,41 @@ async def test_a_person_while_auto_counts_down(studio):
     assert not studio.s.pending, "cancelled: what is live stays a while"
 
 
+async def test_a_mark_in_the_script(studio):
+    main, close, side = studio.m.cameras
+    assert studio.s.script(close.id) == "off", "Auto isn't on"
+    studio.on(countdown=True, countdown_seconds=5)
+    studio.run(1)
+    assert studio.s.script(close.id) == "cut" and studio.s.live() is close and not studio.s.pending, "at once, with no countdown"
+    assert studio.cuts[-1][2] == "script"
+    studio.s.configure(countdown=False)
+    studio.run(40)
+    assert studio.cuts[1][2] == "auto" and studio.cuts[1][0] - studio.cuts[0][0] < 25, "then Auto goes on"
+    # Auto was counting down to it, or to another
+    studio.s.configure(countdown=True)
+    for want in (main, close, side):
+        studio.auto._want = 0
+        studio.run(1)
+        pending = studio.s.pending["camera_id"]
+        assert studio.s.script(pending) in ("cut", "already") and studio.s.live().id == pending and not studio.s.pending
+    # a person's cut stays
+    studio.s.configure(countdown=False)
+    studio.s.cut(side.id)
+    if studio.s.live() is not side:
+        studio.s.cut(side.id)
+    assert studio.s.script(main.id) == "held" and studio.s.script(None) == "held" and studio.s.live() is side
+    studio.run(autolive.HELD + 0.2)
+    assert studio.s.script(main.id) in ("cut", "already")
+    # one that isn't recording, or has gone
+    main.state.recording = side.state.recording = True
+    assert studio.s.script(close.id) == "not_now" and studio.s.live() is main
+    main.state.recording = side.state.recording = False
+    assert studio.s.script(None) == "auto"
+    n = len(studio.cuts)
+    studio.run(0.3)
+    assert len(studio.cuts) >= n and studio.auto._want >= 0
+
+
 async def test_only_cameras_that_record_and_do_not_turn(studio):
     main, close, side = studio.m.cameras
     main.state.recording = side.state.recording = True
@@ -276,6 +311,9 @@ async def test_over_http_and_kept(studio, tmp_path):
         assert (await post("/api/switcher", {"on": True, "auto": True}))[1]["switcher"]["auto"] is True
         assert await post("/api/speech", {"speaking": False, "quiet_for": 0.8}) == (200, {"ok": True, "auto": True})
         ids = [c.id for c in studio.m.cameras]
+        assert await post("/api/script_camera", {"camera_id": ids[1]}) == (200, {"ok": True, "result": "cut"})
+        assert await post("/api/script_camera", {"auto": True}) == (200, {"ok": True, "result": "auto"})
+        assert [(await post("/api/script_camera", bad))[0] for bad in ({}, {"auto": 1}, {"camera_id": "x"})] == [400] * 3
         got = (await post("/api/switcher", {"auto_main": ids[1], "auto_often": {ids[2]: "often"}, "auto_pace": "calm", "auto_swing": 80}))[1]["switcher"]["auto_rules"]
         assert got == {"main": ids[1], "pace": "calm", "swing": 80, "often": {ids[0]: "sometimes", ids[2]: "often"}}
         for bad in ({"auto_swing": 101}, {"auto_swing": True}, {"auto_swing": "much"}, {"auto_main": "x"}, {"auto_main": [1]}, {"auto_pace": "slow"}, {"auto_pace": []}, {"auto_often": {ids[0]: "daily"}},
