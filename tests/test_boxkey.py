@@ -149,7 +149,8 @@ async def test_a_monitor_the_box_never_met_is_told_what_to_do(tmp_path, monkeypa
     cam = RelayCamera("r1", "A7 III", {"host": f"127.0.0.1:{unused_tcp_port}"})
     cam.start()
     try:
-        await asyncio.wait_for(_until(lambda: cam.state.connected), 8)
+        # It asks the box just after connecting, so on a slow computer the answer comes a moment later
+        await asyncio.wait_for(_until(lambda: cam.state.connected and cam.box_knows is not None), 8)
         assert cam.box_knows is False
         with pytest.raises(Exception, match="Switch the box off and on"):
             await cam.update_box(b"zip", __version__, wait=1)
