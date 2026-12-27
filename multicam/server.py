@@ -1209,13 +1209,16 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
         @routes.delete("/api/looks/{look_id}")
         @light_errors
         async def looks_remove(request: web.Request):
-            """{undo}: for /api/removed."""
-            return {"undo": await lights.remove_look(request.match_info["look_id"])}
+            """{undo}: for /api/removed. With ?archive=1 it goes in the Archive, not the recycle bin."""
+            undo = await lights.remove_look(request.match_info["look_id"])
+            if request.query.get("archive") == "1":
+                await lights.gone.archive(undo)
+            return {"undo": undo}
 
         # What was deleted, or saved over (gone.py)
         @routes.get("/api/removed")
         async def removed_list(_request):
-            """{removed: [{id, kind: "look" or "scene", at, thing: the id it had, name, project}]}, the last one first."""
+            """{removed: [{id, kind: "look" or "scene", at, thing: the id it had, name, project, state: "deleted" or "archived"}]}, the last one first."""
             return web.json_response({"removed": lights.gone.shown()})
 
         def whose(gone_id: str) -> str:
@@ -1232,6 +1235,15 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
             kind = whose(gone_id)
             thing = await (manager.scenes.restore(gone_id) if kind == "scene" else lights.restore_look(gone_id))
             return {"kind": kind, "id": thing["id"], "name": thing["name"]}
+
+        @routes.post("/api/removed/{gone_id}/state")
+        @light_errors
+        async def removed_state(request: web.Request):
+            """{state: "archived" or "deleted"}: from the recycle bin to the Archive, or the other way."""
+            state = (await fields(request)).get("state")
+            if state not in ("archived", "deleted"):
+                raise LightError("That wasn't understood")
+            await lights.gone.archive(request.match_info["gone_id"], state == "archived")
 
         @routes.delete("/api/removed/{gone_id}")
         @light_errors
@@ -1460,8 +1472,11 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
         @routes.delete("/api/scenes/{scene_id}")
         @light_errors
         async def scene_remove(request: web.Request):
-            """{undo}: for /api/removed."""
-            return {"undo": await scenes.remove(request.match_info["scene_id"])}
+            """{undo}: for /api/removed. With ?archive=1 it goes in the Archive, not the recycle bin."""
+            undo = await scenes.remove(request.match_info["scene_id"])
+            if request.query.get("archive") == "1":
+                await lights.gone.archive(undo)
+            return {"undo": undo}
 
     @routes.post("/api/layout")
     async def layout(request: web.Request):

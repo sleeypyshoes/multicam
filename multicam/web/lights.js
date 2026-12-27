@@ -105,6 +105,7 @@ function lookCard(look) {
   return el("section", { class: "light-card" },
     nameForm(look, (body) => lightsApi("PATCH", `/api/looks/${look.id}`, body)),
     el("div", { class: "choices" }, el("button", { class: "btn", onclick: () => lookAgain(look) }, "Save again as it is now"),
+      el("button", { class: "btn", "aria-label": `Archive the look ${look.name}`, onclick: () => removeLook(look, true) }, "Archive"),
       el("button", { class: "btn", "aria-label": `Delete the look ${look.name}`, onclick: () => removeLook(look) }, "Delete")));
 }
 /** The name and the project of a look or a scene, to change. */
@@ -132,10 +133,12 @@ async function saveLook(form, replace = false) {
   toast("Look saved", "ok");
   renderLights();
 }
-async function removeLook(look) {
-  if (toasts.host && !await ask(`Delete the look ${look.name}?`, "Delete")) return;      // no Undo is shown there
-  const done = await lightsApi("DELETE", `/api/looks/${look.id}`);
-  if (done) undoToast(`Deleted ${look.name}`, putBack(done.undo));
+/** Archived or deleted, it is on that page of Studio's projects, and can be restored there. */
+async function removeLook(look, archive = false) {
+  const does = archive ? "Archive" : "Delete";
+  if (toasts.host && !await ask(`${does} the look ${look.name}?`, does)) return;      // no Undo is shown there
+  const done = await lightsApi("DELETE", `/api/looks/${look.id}${archive ? "?archive=1" : ""}`);
+  if (done) undoToast(`${does}d ${look.name}`, putBack(done.undo));
 }
 function lookForm() {
   return el("form", { class: "light-form cam-form", autocomplete: "off", onsubmit: (e) => { e.preventDefault(); saveLook(e.target); } },

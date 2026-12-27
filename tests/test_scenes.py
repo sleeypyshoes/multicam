@@ -7,6 +7,7 @@ import pytest
 from test_kit import studio, until  # noqa: F401 - studio is a fixture
 from test_moves import rig  # noqa: F401 - a fixture too
 
+from multicam import gone as gone_module
 from multicam import suite
 from multicam.kit import LiveThere
 from multicam.lights import START, LightError, part_way
@@ -431,3 +432,24 @@ async def test_a_scene_as_a_look(room, aiohttp_client):
     assert (await client.delete(f"/api/removed/{look_undo}")).status == 200
     assert (await client.post(f"/api/removed/{look_undo}/restore")).status == 400
     assert (await (await client.get("/api/removed")).json())["removed"] == []
+
+
+async def test_archived_ones_stay_for_good(room, aiohttp_client, monkeypatch):
+    desk, machine = await two_scenes(room)
+    client = await aiohttp_client(make_app(room.manager))
+    look = (await (await client.post("/api/looks", json={"scene": desk["id"]})).json())["id"]
+    kept = (await (await client.delete(f"/api/scenes/{desk['id']}?archive=1")).json())["undo"]
+    also = (await (await client.delete(f"/api/looks/{look}?archive=1")).json())["undo"]
+
+    async def states():
+        return {e["id"]: e["state"] for e in (await (await client.get("/api/removed")).json())["removed"]}
+    assert await states() == {kept: "archived", also: "archived"}
+    # From the Archive to the recycle bin
+    assert (await client.post(f"/api/removed/{also}/state", json={"state": "deleted"})).status == 200
+    assert (await client.post(f"/api/removed/{also}/state", json={"state": "x"})).status == 400
+    # With no room for another, a deleted one goes, and never one that is archived
+    monkeypatch.setitem(gone_module.MOST, gone_module.DELETED, 1)
+    last = (await (await client.delete(f"/api/scenes/{machine['id']}")).json())["undo"]
+    assert await states() == {last: "deleted", kept: "archived"}
+    assert (await client.post(f"/api/removed/{kept}/restore")).status == 200
+    assert room.scenes.get(desk["id"])["name"] == "At the desk"

@@ -239,12 +239,14 @@ function sceneCard(s) {
   el("div", { class: "choices" }, el("button", { class: "btn", onclick: () => saveAgain(s) }, "Save again as it is now"),
     photoButton(s.room ? "New photo" : "Add a photo", async (jpeg) => { try { await sendPhoto(s.id, jpeg); } catch (e) { toast(e.message, "error"); } }),
     s.lights ? el("button", { class: "btn", onclick: () => sceneAsLook(s) }, "Save its lights as a look") : null,
+    el("button", { class: "btn", "aria-label": `Archive the scene ${s.name}`, onclick: () => removeScene(s, true) }, "Archive"),
     el("button", { class: "btn", "aria-label": `Delete the scene ${s.name}`, onclick: () => removeScene(s) }, "Delete")));
 }
-async function removeScene(s) {
-  if (toasts.host && !await ask(`Delete the scene ${s.name}?`, "Delete")) return;
-  const done = await sceneApi("DELETE", `/${s.id}`);
-  if (done) undoToast(`Deleted ${s.name}`, putBack(done.undo));
+async function removeScene(s, archive = false) {
+  const does = archive ? "Archive" : "Delete";
+  if (toasts.host && !await ask(`${does} the scene ${s.name}?`, does)) return;
+  const done = await sceneApi("DELETE", `/${s.id}${archive ? "?archive=1" : ""}`);
+  if (done) undoToast(`${does}d ${s.name}`, putBack(done.undo));
 }
 async function sceneAsLook(s) {
   if (await lightsApi("POST", "/api/looks", { scene: s.id })) toast(`${s.name} is a look now, under Lights. The scene is still here`, "ok");
