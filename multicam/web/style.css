@@ -138,6 +138,9 @@ html.only-settings { overflow: hidden auto; scrollbar-width: none; }   /* its fr
   padding: 0 6px 6px; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
 .grid.n2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .grid.n4 { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(2, minmax(0, 1fr)); }
+/* More than four, all of them: see columnsFor(). It scrolls when they would get too small */
+.grid.many { grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); grid-template-rows: none; grid-auto-rows: minmax(var(--least), 1fr); overflow-y: auto; }
+.grid.low-tiles :is(.quick-actions, .fps-badge) { display: none; }
 /* Upright pictures (turned 90 or 270 degrees). See settleGrid(): tiles keep their order, and change size once. */
 .grid.n2.uw { grid-template-columns: minmax(0, .6fr) minmax(0, 1fr); }
 .grid.n2.wu { grid-template-columns: minmax(0, 1fr) minmax(0, .6fr); }
@@ -939,11 +942,11 @@ html:not(.clean) .badge.held { display: none; }   /* the strip shows it */
 .phone .tile .focus-reset, .phone.clean .tile.ctl .focus-reset { bottom: 50px; min-height: 40px; }
 .phone .tile { border-radius: 0; }
 /* Placed by fitGrid(): every tile knows its part of the whole */
-.grid.fitted { display: block; }
-.grid.fitted > .tile { position: absolute; left: calc(100% * var(--x)); top: calc((100% - var(--offs)) * var(--y));
-  width: calc(100% * var(--w) - 2px); height: calc((100% - var(--offs)) * var(--h) - 2px); }
+.grid.fitted { display: block; overflow-y: auto; }
+.grid.fitted > .tile { position: absolute; left: calc(100% * var(--x)); top: calc(var(--high) * var(--y));
+  width: calc(100% * var(--w) - 2px); height: calc(var(--high) * var(--h) - 2px); }
 .grid.fitted > .tile.empty { display: none; }
-.grid.fitted > .off-row { position: absolute; left: 0; right: 0; bottom: 0; }
+.grid.fitted > .off-row { position: absolute; left: 0; right: 0; top: var(--high); }
 .phone .tile.upright > .pic, .clean .tile.upright > .pic { background: var(--gg-picture); }
 .clean .tile.empty.add ~ .tile.empty, .clean .tile ~ .tile.empty.add { visibility: hidden; }
 .phone .tile > .bottom { position: absolute; inset: 0; z-index: 2; padding: 0; background: none; display: block; pointer-events: none; }
@@ -1035,7 +1038,7 @@ html:not(.clean) .badge.held { display: none; }   /* the strip shows it */
 #ask { z-index: 40; }
 #ask:not(.hidden) ~ .toasts { top: 12px; bottom: auto; }   /* never over the question */
 .ask-text { margin: 0; padding: 22px 22px 8px; font-size: 20px; line-height: 1.4; }
-.ask-more:not(:empty) { display: flex; flex-wrap: wrap; gap: 10px; padding: 14px 22px 0; }
+.ask-more:not(:empty) { max-height: 50vh; overflow-y: auto; display: flex; flex-wrap: wrap; gap: 10px; padding: 14px 22px 0; }
 .ask-more .btn { flex: 1 1 40%; justify-content: center; }
 .ask-buttons { display: flex; gap: 10px; padding: 14px 22px 22px; }
 .ask-buttons .btn { flex: 1; justify-content: center; }

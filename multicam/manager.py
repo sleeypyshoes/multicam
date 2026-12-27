@@ -1,4 +1,4 @@
-"""Owns the cameras (up to MAX_CAMERAS), the config file, and change notifications."""
+"""Owns the cameras (any number: the computer and the Wi-Fi set the limit), the config file, and change notifications."""
 
 from __future__ import annotations
 
@@ -29,7 +29,6 @@ from .takes import TakeLog, now_iso, stamp, summary
 
 log = logging.getLogger(__name__)
 
-MAX_CAMERAS = 4
 TICK_SECONDS = 20   # how often time-based readouts (battery time left) are checked for a change
 ROLL_SECONDS = 2    # ... and whether a camera's recording has become unsure, or it stopped by itself (cameras/rolling.py)
 BACK_SETTLE = 6.0   # seconds a camera that is back gets to say whether it records, before it is told to stop
@@ -126,7 +125,7 @@ class CameraManager:
         if self.config_path and self.config_path.exists():
             self.config.update(self._read_config())
         cameras = self.config.get("cameras")
-        for entry in (cameras if isinstance(cameras, list) else [])[:MAX_CAMERAS]:
+        for entry in (cameras if isinstance(cameras, list) else []):
             try:
                 self._create(entry)
             except Exception as exc:   # one camera this version can't make must not keep the others away
@@ -138,7 +137,7 @@ class CameraManager:
     def _own_camera(self) -> None:
         """On a phone or tablet, its own camera is in the list from the first start: off, as it is a person's to turn on. One
         that was removed stays away, until it is added again by hand."""
-        if not device.address() or self.config.get("own_camera_offered") or len(self.cameras) >= MAX_CAMERAS:
+        if not device.address() or self.config.get("own_camera_offered"):
             return
         self.config["own_camera_offered"] = True
         if not any(cam.driver == device.DeviceCamera.driver for cam in self.cameras):
@@ -324,8 +323,6 @@ class CameraManager:
         raise KeyError(cam_id)
 
     async def add(self, entry: dict[str, Any]) -> Camera:
-        if len(self.cameras) >= MAX_CAMERAS:
-            raise CameraError(f"Up to {MAX_CAMERAS} cameras are supported")
         entry = dict(entry)
         entry.pop("id", None)
         entry["options"] = asked_options(entry.get("options"))
@@ -630,7 +627,6 @@ class CameraManager:
             "preview_quality": self.config.get("preview_quality", ""),
             "preview_presets": list(pv.PRESETS),
             "update": self.updater.state() if self.updater else None,
-            "max_cameras": MAX_CAMERAS,
             "hold_rec": bool(self.config.get("hold_rec")),
             "elsewhere": self.carry.elsewhere if self.carry else "",
             "take": summary(self.takes.current, recording=True) if self.takes.current else None,

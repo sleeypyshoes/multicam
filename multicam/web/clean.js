@@ -80,8 +80,11 @@ const ASPECT = { u: 9 / 16, w: 16 / 9 };
 const fitted = (shape) => phoneLook() || (clean.on && shape.includes("u"));
 
 // The ways to split a list into groups that follow each other: [[1, 2], [3]], [[1], [2, 3]], ...
+// Of a long list only the even ones, as every camera doubles their number.
 function splits(list) {
   if (list.length < 2) return [[list]];
+  if (list.length > 8) return list.map((_, k) => Array.from({ length: k + 1 }, (_g, g) =>
+    list.slice(Math.round(g * list.length / (k + 1)), Math.round((g + 1) * list.length / (k + 1)))));
   return splits(list.slice(1)).flatMap((rest) => [[[list[0]], ...rest], [[list[0], ...rest[0]], ...rest.slice(1)]]);
 }
 // The best places in W x H, one per letter of the shape, as parts of the whole: [{x, y, w, h}, ...]
@@ -129,8 +132,14 @@ function fitGrid(grid, shown, shape) {
   $(".topbar").classList.toggle("gg-on-picture", phoneLook() && IN_FRAME);
   grid.classList.toggle("fitted", fit);
   const tiles = [...grid.querySelectorAll(".tile")];
-  const cells = fit ? placePictures(shape, grid.clientWidth, grid.clientHeight - offs) : [];
-  grid.style.setProperty("--offs", `${offs}px`);
+  // More pictures than fit at a size that can be used: it gets taller than the screen, and scrolls
+  let high = grid.clientHeight - offs, cells = fit ? placePictures(shape, grid.clientWidth, high) : [];
+  const least = phoneLook() ? 124 : 90;
+  while (cells.length > 4 && high < cells.length * least && Math.min(...cells.map((c) => c.h)) * high < least) {
+    high = Math.min(high * 1.1, cells.length * least);
+    cells = placePictures(shape, grid.clientWidth, high);
+  }
+  grid.style.setProperty("--high", high > grid.clientHeight - offs ? `${high}px` : `calc(100% - ${offs}px)`);
   tiles.forEach((tile, i) => { for (const k of ["x", "y", "w", "h"]) if (cells[i]) tile.style.setProperty(`--${k}`, cells[i][k]); });
   // The tile whose badges make room for the button in the top right corner
   const oneColumn = getComputedStyle(grid).gridTemplateColumns.split(" ").length === 1;
@@ -237,6 +246,7 @@ function initLongPress() {
 
 function initClean() {
   addEventListener("resize", () => renderGrid());
+  new ResizeObserver(() => { if (gridCams().n > 4) renderGrid(); }).observe($("#grid"));   // the bars under it come and go
   initLongPress();
   markClean();
   for (const id of ["#cleanBtn", "#cleanFloat"]) $(id).onclick = () => setClean(!clean.on);

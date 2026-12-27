@@ -261,14 +261,13 @@ async def test_what_a_page_may_ask(two, aiohttp_client):
     assert json.loads(pc.shared.joinpath(C.STATE).read_text())["late"] is True
 
 
-async def test_too_many_cameras_changes_nothing(two):
+async def test_the_cameras_of_both_are_joined_however_many(two):
     pc, pi, _ = two
     for n in range(3):
         await pc.m.add({"driver": "simulated", "name": f"PC {n}"})
         await pi.m.add({"driver": "simulated", "name": f"Pi {n}"})
-    with pytest.raises(CarryError, match="room for 4.*Pi 0, Pi 1, Pi 2"):
-        await pi.carry.take(await pc.carry.give())
-    assert set(pi.cams()) == {"Pi 0", "Pi 1", "Pi 2"} and all(c.enabled for c in pi.m.cameras)
+    await pi.carry.take(await pc.carry.give())
+    assert set(pi.cams()) == {"Pi 0", "Pi 1", "Pi 2", "PC 0", "PC 1", "PC 2"}
 
 
 async def test_unreadable_keys_are_left_alone(two):

@@ -1,9 +1,9 @@
 # Multicam viewer (working name)
 
-A free and open-source live viewer for up to **4 Sony and DJI cameras over Wi-Fi**, built
+A free and open-source live viewer for **Sony and DJI cameras over Wi-Fi**, as many as your computer and Wi-Fi can handle, built
 for a slim Raspberry Pi touchscreen monitor (Pi 5 / CM5 with a ~7" screen).
 
-- 1, 2 or 4 camera grid with live view, camera name, battery, REC status, ISO,
+- Every camera in one grid, however many (or only the first 1, 2 or 4), with live view, camera name, battery, REC status, ISO,
   shutter, aperture and white balance on each tile
 - Battery time left, recording time left on the card, and the relay box's own power
 - Quick settings under each tile: tap ISO, shutter, aperture, white balance (with a

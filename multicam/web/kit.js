@@ -253,7 +253,7 @@ async function openMove(devices, id) {
   let cam = here.map((d) => d.camera).find((c) => state.cameras.some((x) => x.id === c));
   if (!cam) {
     if (!state.cameras.length) return toast("Add a camera first, under Cameras");
-    cam = await ask("Which camera is on it?", "Another one", false, state.cameras.slice(0, 6).map((c) => [c.name, c.id]));
+    cam = await ask("Which camera is on it?", "Another one", false, state.cameras.map((c) => [c.name, c.id]));
     if (cam === true) { kit.setup = true; renderKit(); return; }      // chosen on its card
     if (!cam) return;
     for (const d of here) if (!await kitApi("PATCH", `/${d.id}`, { camera: cam })) return;

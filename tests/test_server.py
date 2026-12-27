@@ -45,12 +45,47 @@ async def test_api_flow(aiohttp_client, tmp_path):
     for i in range(3):
         r = await client.post("/api/cameras", json={"driver": "simulated", "name": f"C{i}"})
         assert r.status == 200
-    r = await client.post("/api/cameras", json={"driver": "simulated", "name": "too many"})
-    assert r.status == 400
-
     r = await client.delete(f"/api/cameras/{cam_id}")
     assert r.status == 200
     assert len(mgr.cameras) == 3
+
+
+async def test_as_many_cameras_as_wanted(aiohttp_client, tmp_path):
+    """No fixed number: twelve are added, all are live and record together, and all are there after a restart."""
+    import asyncio
+    cfg = tmp_path / "config.json"
+    mgr = CameraManager(cfg)
+    mgr.load()
+    client = await aiohttp_client(make_app(mgr))
+    for i in range(12):
+        r = await client.post("/api/cameras", json={"driver": "simulated", "name": f"C{i}", "options": {"width": 160, "height": 90, "fps": 5}})
+        assert r.status == 200
+    for _ in range(200):
+        if all(c.state.connected and c.frames.latest for c in mgr.cameras):
+            break
+        await asyncio.sleep(0.05)
+    assert all(c.state.battery > 0 for c in mgr.cameras)
+    assert (await (await client.post("/api/record_all", json={"on": True})).json())["ok"]
+    assert sum(c.state.recording for c in mgr.cameras) == 12
+
+    again = CameraManager(cfg)
+    again.load()
+    assert [c.name for c in again.cameras] == [f"C{i}" for i in range(12)]
+
+
+async def test_cameras_that_hold_a_thread_leave_room_for_the_rest(aiohttp_client):
+    """A connected DJI camera keeps a thread busy. Forty of them don't stop everything else that needs one."""
+    import asyncio
+    import threading
+    client = await aiohttp_client(make_app(CameraManager(None)))
+    done = threading.Event()
+    held = [asyncio.ensure_future(asyncio.to_thread(done.wait, 20)) for _ in range(40)]
+    try:
+        assert (await client.get("/")).status == 200
+        assert await asyncio.wait_for(asyncio.to_thread(lambda: "there"), 5) == "there"
+    finally:
+        done.set()
+        await asyncio.gather(*held)
 
 
 async def test_copy_settings(aiohttp_client):

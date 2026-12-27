@@ -309,8 +309,6 @@ class Carry:
         return {"ok": True, "notes": notes, "cameras": len(cameras), "lights": len(self.m.lights.lights)}
 
     def _joined(self, theirs: dict[str, Any], mine_first: bool) -> tuple[dict[str, Any], list, dict, list[str], dict[str, str]]:
-        from .manager import MAX_CAMERAS
-
         m, mine, agreed, notes = self.m, self._own(), set(self.m.config.get("carried") or []), []
         # The same camera, set up on both: from now on it has one id
         names: dict[str, str] = {}
@@ -359,10 +357,9 @@ class Carry:
                 notes.append(f"{both['lights'].pop(k)['name']} didn't come along, because this computer has lights of its own. "
                              "Remove those here first, or reset that light and add it again")
 
-        for what, most, words in (("cameras", MAX_CAMERAS, "cameras"), ("lights", MOST_LIGHTS, "lights")):
-            if len(both[what]) + (sum(not self.moving(c) for c in m.cameras) if what == "cameras" else 0) > most:
-                extra = [e["name"] for k, e in both[what].items() if k in by_id(mine[what]) and k not in by_id(theirs[what])]
-                raise CarryError(f"There is room for {most} {words}, and together there are more. Remove one here first: {', '.join(extra) or 'any of them'}")
+        if len(both["lights"]) > MOST_LIGHTS:
+            extra = [e["name"] for k, e in both["lights"].items() if k in by_id(mine["lights"]) and k not in by_id(theirs["lights"])]
+            raise CarryError(f"There is room for {MOST_LIGHTS} lights, and together there are more. Remove one here first: {', '.join(extra) or 'any of them'}")
 
         nothing = not any(theirs[k] for k in ("cameras", "lights", "devices"))      # not set up yet, so its settings are nobody's choice
         config = mine["config"] if mine_first or nothing else {k: v for k, v in theirs["config"].items() if k in SAME_FOR_ALL}
