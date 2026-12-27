@@ -45,6 +45,7 @@ SETTLED = 0.5          # ... without a change before the light is asked how it i
 AFTER_ON = 0.6         # an RC 120B leaves out a command that comes right after "on"
 TRUST = 30.0           # seconds our idea of whether a light is on holds: someone may have pressed its button
 
+LATE = 1.0             # seconds in which a message to a lamp can still arrive
 TOGETHER = 3.0         # seconds in which changes to the same light are one, for putting it back
 ASKING = 2.0           # seconds a light gets to answer
 
@@ -458,6 +459,7 @@ class Lights:
         self._driver: Pretend | MeshLights | None = None
         self._work: dict[str, asyncio.Task] = {}
         self._want: set[str] = set()
+        self._late: dict[str, float] = {}       # light id -> until when an "on" can still be the last word of the animation it left
         self._by_hand: dict[str, int] = {}      # light id -> how often anybody set it, so a fade leaves alone what a person took over
         self._sent: dict[str, tuple[bool, float]] = {}      # light id -> (on?, when) of the last command that went out
         self._said: dict[str, tuple[str, str]] = {}         # light id -> (how it is: "" ok away unsure, in words)
@@ -984,7 +986,11 @@ class Lights:
                 if change.get("on") is not False or self.show.settling:
                     return
                 self.show.leave(light["id"])
+                self._late[light["id"]] = time.monotonic() + LATE
                 change = {"on": False}
+            elif change.get("on") and time.monotonic() < self._late.pop(light["id"], 0.0):
+                self._put(light, {"on": False})      # that was already on its way when somebody switched it off
+                return
             if change:
                 light["state"] = checked(light["state"], change, kind, kelvin)
         except LightError as exc:

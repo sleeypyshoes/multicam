@@ -157,6 +157,34 @@ async def test_a_strip_from_home_assistant_is_reached_directly(row, tmp_path, ai
     await again.close()
 
 
+async def test_a_lamp_switched_off_while_the_animation_speaks_to_it(row, tmp_path, aiohttp_server):
+    """Its last message was on the way, and switches the lamp on again. It goes off, as the person wanted. After that, on is on."""
+    fake = FakeHome()
+    house = await aiohttp_server(fake.app())
+    lights = Lights(tmp_path, lambda msg: None)
+    await lights.link_home(f"http://127.0.0.1:{house.port}", KEY)
+    desk = (await lights.add_home("light.desk"))["id"]
+    await until(lambda: lights.home.ready, "the house")
+    lights.animate({"motion": "flicker", "seconds": 1, "depth": 80, "lights": [desk]})
+    await until(lambda: len(fake.calls) > 1, "the animation")
+    lights.show.began -= 3
+    fake.slow, busy = 0.4, lambda: desk in lights.show._busy and not lights.show._busy[desk].done()
+    await until(lambda: not busy(), "a pause")
+    await until(busy, "a message")
+    await asyncio.sleep(0.1)
+    heard = len(fake.calls)
+    await fake.now("light.desk", "off", {})
+    await until(lambda: not lights.show.has(desk), "the lamp to leave")
+    await until(lambda: len(fake.calls) > heard, "the late message")
+    fake.slow = 0
+    await until(lambda: fake.states["light.desk"][0] == "off", "the lamp to go off again")
+    await idle(lights)
+    assert not lights.get(desk)["state"]["on"]
+    await fake.now("light.desk", "on", {})
+    await until(lambda: lights.get(desk)["state"]["on"], "somebody to switch it on")
+    await lights.close()
+
+
 async def test_a_strip_and_a_lamp_flicker_together(row, tmp_path, aiohttp_server):
     fake = FakeHome()
     house = await aiohttp_server(fake.app())
