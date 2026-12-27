@@ -569,7 +569,7 @@ class Moves:
         """The cameras that turn round in the next so many seconds, or did in the last ``after``. Only a move that plays is known ahead:
         what a person does by hand counts once it has turned."""
         now = time.monotonic()
-        out = {camera for camera, when in self.turned.items() if now - when <= after}
+        out = {camera for camera, when in self.turned.items() if now - when < after}
         for m in self.moves:
             leg = self.legs.get(m["id"]) if m["id"] in self.playing else None
             if not leg:
