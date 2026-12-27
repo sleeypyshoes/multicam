@@ -25,7 +25,7 @@ from yarl import URL
 
 from . import API_VERSION, __version__, boxkey, guides, practice, selfupdate, suite
 from .cameras.base import CameraHeld
-from .cameras import DRIVER_FIELDS, DRIVERS, SETTING_LABELS, CameraError
+from .cameras import DRIVER_FIELDS, DRIVERS, SETTING_LABELS, CameraError, device
 from .cameras.dji_osmo import discover as dji_discover
 from .cameras.preview import LightFeed
 from .lan import LOCAL_NAMES, give, on_this_computer, own_host
@@ -338,7 +338,7 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
     async def drivers(_request):
         return web.json_response({
             "drivers": [{"id": k, "label": v.driver_label, "fields": DRIVER_FIELDS.get(k, []) + COMMON_FIELDS}
-                        for k, v in DRIVERS.items()] + [
+                        for k, v in DRIVERS.items() if k != "device" or device.address()] + [
                 {"id": KIT + p.id, "label": p.name, "fields": p.all_fields() + COMMON_FIELDS, "find": p.how == "bluetooth",
                  "hint": f"{p.what}. From a plug-in".lstrip(". ")}
                 for p in (manager.kit.on.values() if manager.kit else []) if p.device == "camera"],

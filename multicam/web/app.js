@@ -2411,6 +2411,7 @@ function renderDriverFields(values = {}) {
     sony_remote_api: "For the A7 III and older bodies. On the camera: Menu › Network › Ctrl w/ Smartphone › On, then join the camera's Wi-Fi from this device. One camera per Wi-Fi adapter.",
     sony_crsdk: "For the A7 IV and newer bodies. Put the camera on the same Wi-Fi network as this device (Menu › Network › Remote Shoot › PC Remote, connect via Access Point). Needs the Sony SDK helper installed (see docs/sony-sdk.md).",
     relay: "For an A7 III (or other USB camera) on a relay box: a Pi Zero plugged into the camera by USB and joined to the same Wi-Fi as this device. Enter the box's name, e.g. camrelay1.local, or its IP address. See docs/relay-box.md.",
+    device: "The camera of the phone or tablet Multicam is running on. It records only while Studio is on the screen.",
     gphoto2_usb: "A camera plugged straight into this device by USB. On the A7 III set USB Connection to PC Remote.",
     dji_osmo: "Experimental and unofficial. Turn the camera on, close the DJI Mimo app on your phone, and keep the camera near this device. The first time, approve the prompt on the camera's screen. The camera then joins the Wi-Fi network you choose below (it must allow WPA2, and a VPN must be off). Joining can take a few minutes the first time. The Osmo 360 isn't supported yet.",
   }[id] || drv?.hint || "";
