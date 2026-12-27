@@ -147,6 +147,8 @@ async def use_here(force: bool) -> dict[str, Any] | None:
 
 WINDOWS = os.name == "nt"
 LOCK_WAIT = 3.0      # seconds; the others hold it for a moment only
+LOCK_TURN = 0.06     # seconds an app leaves a lock alone after letting it go: longer than the others wait between two tries
+_let_go: dict[Path, float] = {}
 
 
 @contextmanager
@@ -156,6 +158,8 @@ def locked(path: Path, wait: float | None = None) -> Iterator[None]:
     Windows on the first byte. The lock ends with the program, and the .lock file stays: removing it would let
     two apps in at once. TimeoutError if another app keeps it."""
     path.parent.mkdir(parents=True, exist_ok=True)
+    # Saving again and again on a slow disk, it would take the lock straight back each time and the others never got it
+    time.sleep(max(0.0, _let_go.get(path, 0.0) + LOCK_TURN - time.monotonic()))
     end = time.monotonic() + (LOCK_WAIT if wait is None else wait)
     with open(path.with_name(path.name + ".lock"), "a+b") as f:
         while True:
@@ -180,6 +184,7 @@ def locked(path: Path, wait: float | None = None) -> Iterator[None]:
                 msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
             else:
                 fcntl.flock(f.fileno(), fcntl.LOCK_UN)
+            _let_go[path] = time.monotonic()
 
 
 def _read(path: Path) -> dict[str, Any]:

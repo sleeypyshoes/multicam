@@ -5,11 +5,12 @@ import hmac
 import json
 import os
 import threading
+import time
 
 import pytest
 from aiohttp import web
 
-from multicam import lan as lanmod, signin
+from multicam import lan as lanmod, signin, suite
 from multicam.lan import LanAccess
 from multicam.manager import CameraManager
 from multicam.server import make_app
@@ -83,6 +84,29 @@ def test_two_apps_at_once_lose_nothing(folder):
     both = [threading.Thread(target=many, args=(w,)) for w in "ab"]
     [t.start() for t in both], [t.join() for t in both]
     assert len(SignIns(folder).rows()) == 30
+
+
+def test_an_app_that_saves_again_and_again_lets_the_others_have_a_turn(folder):
+    """On a slow disk, one that took the lock straight back kept the other out until it gave up, and a let-in device was lost
+    (Windows, 27 Dec 2026)."""
+    folder.mkdir(parents=True, exist_ok=True)
+    path, done, started = folder / DEVICES, threading.Event(), threading.Event()
+
+    def busy():
+        while not done.is_set():
+            with suite.locked(path):
+                started.set()
+                time.sleep(0.1)
+    other = threading.Thread(target=busy)
+    other.start()
+    try:
+        assert started.wait(5)
+        for _ in range(3):
+            with suite.locked(path, wait=1.5):
+                pass
+    finally:
+        done.set()
+        other.join()
 
 
 def test_missing_or_damaged_lets_nobody_in_until_a_person_here_puts_it_right(folder):
