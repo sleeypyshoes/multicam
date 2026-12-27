@@ -386,6 +386,30 @@ class Lights:
                 log.error("couldn't save the lights: %s", exc)
                 raise LightError("Couldn't save the lights on this computer. Is its disk full?") from exc
 
+    async def let_go(self) -> None:
+        """Another computer may use the lights from here on (carry.py). They stay as they are."""
+        for light_id in self._by_hand:
+            self._by_hand[light_id] += 1      # a fade that goes on leaves them alone
+        work, self._work = list(self._work.values()), {}
+        self._want.clear()
+        for task in work:
+            task.cancel()
+        await asyncio.gather(*work, return_exceptions=True)
+        driver, self._driver = self._driver, None      # made again when a light is used, with the keys as they are then
+        if driver:
+            try:
+                await asyncio.wait_for(driver.close(), 5)
+            except Exception as exc:  # noqa: BLE001
+                log.info("letting go of the lights: %s", exc)
+        self._sent.clear()
+        self._said.clear()
+
+    def read_again(self) -> None:
+        """The files were changed (carry.py). Nothing is connected now."""
+        self.lights, self.looks = [], []
+        self._load()
+        self.batteries.read_again()
+
     # ----- what screens see -----------------------------------------------------
     def to_dict(self) -> dict[str, Any]:
         out = []

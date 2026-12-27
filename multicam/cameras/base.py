@@ -282,7 +282,9 @@ class Camera:
         # Called when only the focus frames moved (many times a second, so apart from ``notify``)
         self.on_boxes: Callable[[Camera], None] | None = None
         # Turned off by the user: kept in the list, but nothing looks for it or connects to it
-        self.enabled = True
+        self.wanted = True
+        # Another computer uses it now (carry.py): the same, until it is used here again
+        self.elsewhere = False
         # On hold (locked) by the user: nobody can change its settings, on any screen
         self.held = False
         # How far every screen turns its picture, in degrees clockwise: 0, 90, 180 or 270. For viewing only: the
@@ -291,6 +293,14 @@ class Camera:
         # Lines every screen draws over its preview (guides.py), None until somebody chose some
         self.guides: dict[str, Any] | None = None
         self.restarting = asyncio.Lock()   # held while it is stopped or started, so quick changes don't cross
+
+    @property
+    def enabled(self) -> bool:
+        return self.wanted and not self.elsewhere
+
+    @enabled.setter
+    def enabled(self, on: bool) -> None:
+        self.wanted = on
 
     def check_hold(self) -> None:
         if self.held:
@@ -504,6 +514,7 @@ class Camera:
             "driver_label": self.driver_label,
             "options": {k: v for k, v in self.options.items() if k not in secret},
             "enabled": self.enabled,
+            "elsewhere": self.elsewhere,
             "held": self.held,
             "rotation": self.rotation,
             "guides": self.guides,

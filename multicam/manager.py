@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterator
 
 from . import __version__
+from .carry import Carry
 from .cameras import DRIVERS, Camera, CameraError, device
 from .cameras import preview as pv
 from .guides import saved as saved_guides
@@ -113,10 +114,12 @@ class CameraManager:
         if self.kit:
             self.lights.batteries.moving = self.kit.moving
         self.scenes = Scenes(config_path.parent if config_path else None, self._emit, self, self.lights, self.kit) if self.kit else None
+        # The set-up on more than one computer (carry.py). A demo, the practice and a relay box have only their own
+        self.carry = Carry(self, config_path.parent) if config_path and self.kit else None
 
     def no_kit(self) -> None:
         """A relay box: nothing that plug-ins control."""
-        self.kit = self.lights.kit = self.scenes = None
+        self.kit = self.lights.kit = self.scenes = self.carry = None
 
     # ----- config ---------------------------------------------------------
     def load(self) -> None:
@@ -191,13 +194,16 @@ class CameraManager:
         except OSError:
             log.warning("couldn't save which cameras are recording")    # never worth disturbing a recording for
 
+    @staticmethod
+    def entry_of(c: Camera) -> dict[str, Any]:
+        """A camera as config.json has it."""
+        return {"id": c.id, "name": c.name, "driver": c.driver, "enabled": c.wanted, "held": c.held,
+                "rotation": c.rotation, "guides": c.guides, "options": c.options}
+
     def save(self) -> None:
         if not self.config_path:
             return
-        self.config["cameras"] = [
-            {"id": c.id, "name": c.name, "driver": c.driver, "enabled": c.enabled, "held": c.held,
-             "rotation": c.rotation, "guides": c.guides, "options": c.options} for c in self.cameras
-        ] + self._unmade      # kept as they were: a newer version may know what they are
+        self.config["cameras"] = [self.entry_of(c) for c in self.cameras] + self._unmade      # kept as they were: a newer version may know what they are
         tmp = self.config_path.with_suffix(".tmp")
         with open(tmp, "w", encoding="utf-8") as f:
             f.write(json.dumps(self.config, indent=2))
@@ -248,6 +254,8 @@ class CameraManager:
 
     # ----- lifecycle --------------------------------------------------------
     def start(self) -> None:
+        if self.carry:
+            self.carry.begin()
         if self.kit:
             self.kit.start()
         for c in self.cameras:
@@ -298,6 +306,8 @@ class CameraManager:
                 task.cancel()
         self._ticker = self._roll_ticker = None
         self.switcher.auto.stop()
+        if self.carry:
+            await self.carry.close()
         await self.pictures.close()
         if self.scenes:
             await self.scenes.close()
@@ -622,6 +632,7 @@ class CameraManager:
             "update": self.updater.state() if self.updater else None,
             "max_cameras": MAX_CAMERAS,
             "hold_rec": bool(self.config.get("hold_rec")),
+            "elsewhere": self.carry.elsewhere if self.carry else "",
             "take": summary(self.takes.current, recording=True) if self.takes.current else None,
             "switcher": self.switcher.to_dict(),
             "lights": self.lights.to_dict(),

@@ -40,7 +40,9 @@ Batteries: two real SmallRig-X99 gave 92% and 3%.
 ## For developers
 
 `lights.json` (names, settings, looks) and `lights-mesh.json` (the keys of our light network) are beside `config.json`. **Without
-`lights-mesh.json` every light has to be reset**, so keep it when you move to another computer, and never use it on two computers at once.
+`lights-mesh.json` every light has to be reset**, so keep it when you move to another computer.
+Never copy it to a second one by hand: two computers that speak from one address confuse the lights. GORILLAGEAR Studio brings the lights
+over and gives each computer an address of its own ([carry.md](carry.md)).
 
 | | |
 |---|---|
