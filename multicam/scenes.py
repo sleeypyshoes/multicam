@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING, Any, Callable
 
 from . import suite
 from .kit import Kit, KitError, LiveThere
-from .kit.moves import LATE, SETTLE, STEP
+from .kit.moves import HAND, LATE, SETTLE, STEP, eased
 from .kit.worker import number
 from .lights import LightError, Lights, checked, text
 
@@ -427,7 +427,7 @@ class Scenes:
         ready = {}
         for d, at in to.items():
             try:
-                ready[d] = moves._seconds(moves._movers([d])[d], at)
+                ready[d] = eased(moves._seconds(moves._movers([d])[d], at), HAND, HAND)
             except KitError as exc:
                 astray.add(d)
                 self.notes.append(str(exc))
@@ -439,7 +439,7 @@ class Scenes:
                 if device.order != orders[d]:
                     raise _Taken
                 self._under_way.add(d)
-                await moves._send({d: to[d]}, seconds)
+                await moves._send({d: to[d]}, seconds, ease={"in": HAND, "out": HAND})
                 mine = device.order
                 there = asyncio.create_task(self._still(d, to[d], seconds))
                 try:

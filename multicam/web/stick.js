@@ -68,8 +68,7 @@ function placeStick() {
   showStick(movers);
 }
 function showStick(movers) {
-  const { x, y, s } = stickAxes(movers);
-  setText(moveHead.querySelector(".stick-at"), [s, x, y].filter(Boolean).map(([d, a]) => `${a.label} ${axisSays(a, d.at[a.key])}`).join("   "));
+  fill(moveHead.querySelector(".rigs"), [stick.on, rigs().map((c) => [c.id, c.name, rigPlays(c.id)])], rigTabs);
   setText(stickBox.querySelector(".stick-tools output"), `${movers[0].speed}%`);
   showTimeline(movers);
   stickBox.querySelector(".stick-spots").classList.toggle("hidden", !movers.some((d) => d.spots.some(Boolean)));      // keys 1 to 4 keep the first ones
@@ -231,6 +230,15 @@ const stickButton = (camId, className) => el("button", { class: className, "data
   onclick: (e) => { e.stopPropagation(); openStick(camId); } }, icon("stick"));
 const fillStickOpen = () => $("#focusStick").classList.toggle("hidden", !stickMovers(state.focusId).length || stick.on === state.focusId);
 
+/** Every camera that something moves: a slider, a gimbal, or the two together. Each has its own moves, and goes on while another is shown. */
+const rigs = () => state.cameras.filter((c) => stickMovers(c.id).length);
+const rigPlays = (camId) => { const on = stickMovers(camId); return kit.moves.some((m) => m.playing !== null && m.devices.some((id) => on.some((d) => d.id === id))); };
+function rigTabs() {
+  const all = rigs();
+  return all.length < 2 ? [] : all.map((c) => el("button", { class: `btn${c.id === stick.on ? " on" : ""}`, "aria-pressed": String(c.id === stick.on),
+    onclick: () => { if (c.id !== stick.on) openStick(c.id); } }, rigPlays(c.id) ? icon("play") : null, el("span", {}, c.name)));
+}
+
 /** The names, the parts and the cables: the Kit page, with Set up on. */
 function openKitSetup() {
   line.menu = false;
@@ -242,7 +250,7 @@ function initStick() {
   stickBox = $("#stickPad");
   moveHead = el("div", { class: "move-head" }, el("button", { class: "btn quiet stick-close", title: "Back to the cameras", onclick: closeStick }, icon("back"), el("span", {}, "Back")),
     el("button", { class: "btn move-name", title: "Another move, or a new one", "aria-haspopup": "true", onclick: () => { line.menu = !line.menu; placeStick(); } }),
-    el("span", { class: "stick-at" }), el("button", { class: "btn quiet move-setup", onclick: openKitSetup }, "Set up"), el("div", { class: "move-menu hidden" }));
+    el("div", { class: "rigs", role: "group", "aria-label": "The camera that is moved" }), el("button", { class: "btn quiet move-setup", onclick: openKitSetup }, "Set up"), el("div", { class: "move-menu hidden" }));
   moveBar = el("div", { class: "move-bar" }, el("div", { class: "pos-strip", role: "group", "aria-label": "The positions of the move",
     onpointerdown: lineDown, onpointermove: lineMove, onpointerup: lineUp, onpointercancel: lineUp }), el("div", { class: "move-row" }));
   document.body.append(moveHead, moveBar);

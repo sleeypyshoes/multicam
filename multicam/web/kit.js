@@ -243,18 +243,10 @@ function kitChange(d) {
 
 // ----- moves: positions that take one or more of them along. They are made on the camera's picture (stick.js, timeline.js)
 const secondsSay = (s) => `${Math.round(s * 10) / 10} s`;
-const moveSays = (m) => (m.playing !== null ? `Playing: on its way to ${letter(m.playing)}` : m.frames.length < 2 ? "Not finished: it needs two positions or more"
+const moveSays = (m) => (m.playing !== null ? `Playing: on its way to ${letter(m, m.playing)}` : m.frames.length < 2 ? "Not finished: it needs two positions or more"
   : `${m.frames.length} positions, ${secondsSay(roundTakes(m))}${m.back ? " there and back" : ""}, ${runsSay(m)}`);
 const playButton = (m) => (m.playing !== null ? el("button", { class: "btn kit-stop", onclick: () => moveApi("POST", `/${m.id}/stop`, {}) }, icon("stop"), "Stop")
   : el("button", { class: "btn primary", disabled: m.frames.length < 2 ? "" : null, onclick: () => moveApi("POST", `/${m.id}/play`, {}) }, "Play"));
-/** Where everything is at a position, a line for each axis. */
-function frameWhere(m, f) {
-  return m.devices.flatMap((id) => {
-    const d = kit.devices.find((x) => x.id === id), at = f.at[id] || {};
-    return d ? d.axes.filter((a) => a.key in at).map((a) => `${a.label} ${axisSays(a, Math.round(at[a.key] * 10) / 10)}`) : [];
-  });
-}
-const frameSays = (m, f) => frameWhere(m, f).join(", ");
 /** Opens a move on the picture of the camera that goes along with it. Asks which one that is if nobody has said so yet. */
 async function openMove(devices, id) {
   const here = devices.map((d) => kit.devices.find((x) => x.id === d)).filter(Boolean);

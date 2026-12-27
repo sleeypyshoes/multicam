@@ -9,7 +9,7 @@ from PIL import Image
 from test_kit import studio, until  # noqa: F401 - studio is a fixture
 
 from multicam.kit import KitError
-from multicam.kit.moves import read_move
+from multicam.kit.moves import eased, read_move
 from multicam.manager import CameraManager
 
 MOVER = """
@@ -74,7 +74,7 @@ async def test_speed_and_where(rig):
     one, d = await rig.add("One")
     await rig.kit.change(one, speed=50)
     await rig.moves.go(one, {"slide": 250})
-    assert d.worker.note == "move [('slide', 100.0)] 2.0", "kept in its range, at half the speed"
+    assert d.worker.note == "move [('slide', 100.0)] 2.5", "kept in its range, at half the speed, with half a second for a soft start and stop"
     await rig.kit.halt(one)
     await asyncio.sleep(0.2)
     here = d.worker.at["slide"]
@@ -176,6 +176,8 @@ async def test_two_sliders_arrive_together(rig, tmp_path):
     one, two = await rig.add("One"), await rig.add("Two")
     await rig.kit.change(two[0], speed=50)
     m = await two_frames(rig, [one, two], {"slide": 0}, {"slide": 40}, seconds=0.6)
+    await rig.moves.change(m["id"], {"ease": 0})
+    assert [f["ease"] for f in m["frames"]] == [0, 0]
     began = time.monotonic()
     await rig.moves.play(m["id"])
     assert rig.kit.to_dict()["moves"][0]["playing"] == 0
@@ -191,7 +193,7 @@ async def test_two_sliders_arrive_together(rig, tmp_path):
     await until(lambda: one[1].worker.note.endswith("0.4"))
     # Another move can't take the same slider, and a person who takes one over stops them both
     other = await rig.moves.add("Other", [two[0]])
-    other["frames"] = [{"at": {two[0]: {"slide": v}}, "seconds": 1.0, "hold": 0.0} for v in (0, 9)]
+    other["frames"] = [{"at": {two[0]: {"slide": v}}, "seconds": 1.0, "hold": 0.0, "ease": 0.0} for v in (0, 9)]
     with pytest.raises(KitError, match="Two is in Slide"):
         await rig.moves.play(other["id"])
     await rig.moves.go(two[0], {"slide": 5})
@@ -537,3 +539,57 @@ async def test_a_sliders_own_pan_head_stands_still_under_a_gimbal(rig, studio): 
     assert round(d.worker.at["slide"]) == 20 and d.worker.at["pan"] == 0 and round(g.worker.at["pan"]) == 20
     await rig.kit.change(gimbal, camera=rig.cams[2])
     assert rig.moves.left_alone([one, gimbal])[one] == set(), "each has its own camera"
+
+
+async def test_easing(rig):
+    """Softly off and to a stop, on through a position where nothing turns, and never faster than it can."""
+    assert (eased(4, 1, 1), eased(0.5, 1, 1), eased(3, 0, 0)) == (5, 1, 3), "a short way has less easing"
+    one, d = await rig.add("One")
+    m = await rig.moves.add("A", [one])
+    for slide in (0, 20, 60, 10):
+        await rig.moves.frame(m["id"], None, {"at": {one: {"slide": slide}}})
+    assert [f["ease"] for f in m["frames"]] == [1.0] * 4
+    assert [f["least"] for f in rig.moves.to_list()[0]["frames"]] == [0, 0.4, 0.8, 1.0], "at 100 a second"
+    await rig.moves.change(m["id"], {"seconds": [1, 2, 2, 2]})
+    assert rig.moves._passing(m, (1, 1, 0), (1, 2, 1)) == {one: {"slide": 10.0}}, "as fast as the slower of the two"
+    assert rig.moves._passing(m, (1, 2, 1), (1, 3, 2)) == {} == rig.moves._passing(m, (1, 3, 2), None), "it turns, and it ends"
+    await rig.moves.frame(m["id"], 1, {"hold": 1, "ease": 9})
+    assert rig.moves._passing(m, (1, 1, 0), (1, 2, 1)) == {} and m["frames"][1]["ease"] == 5.0
+    sent = []
+    do = d.do
+
+    async def listen(what, **more):
+        sent.append(more)
+        await do(what, **more)
+    d.do = listen
+    await rig.moves.change(m["id"], {"seconds": [1, .5, .5, .5]})
+    await rig.moves.frame(m["id"], 1, {"hold": 0, "ease": 0})
+    await rig.moves.play(m["id"])
+    await until(lambda: not rig.moves.playing, 8)
+    assert [s["ease"]["out"] for s in sent] == [1.0, 0.0, 1.0, 1.0]
+    assert sent[1]["ease"]["to"] == sent[2]["ease"]["from"] != {} and sent[2]["ease"]["to"] == {}
+
+
+async def test_another_order(rig):
+    """A position keeps its letter, its wait and its easing. The times stay between the first and the second and so on."""
+    one, _ = await rig.add("One")
+    m = await rig.moves.add("A", [one])
+    for slide in (0, 20, 60):
+        await rig.moves.frame(m["id"], None, {"at": {one: {"slide": slide}}})
+    await rig.moves.change(m["id"], {"seconds": [1, 2, 5]})
+    await rig.moves.frame(m["id"], 2, {"hold": 3})
+
+    def now():
+        return [(f["name"], f["seconds"], f["hold"]) for f in m["frames"]]
+    await rig.moves.change(m["id"], {"order": [1, 0, 2]})
+    assert now() == [("B", 1, 0), ("A", 2, 0), ("C", 5, 3)]
+    await rig.moves.change(m["id"], {"order": [2, 1, 0]})
+    assert now() == [("C", 1, 3), ("A", 5, 0), ("B", 2, 0)], "the other way round, in the same times"
+    for wrong in ([0, 1], [0, 0, 1], "abc", [0, 1, 3], [True, 0, 2]):
+        with pytest.raises(KitError):
+            await rig.moves.change(m["id"], {"order": wrong})
+    await rig.moves.frame(m["id"], 1, {"remove": True})
+    await rig.moves.frame(m["id"], None, {"at": {one: {"slide": 5}}})
+    assert [f["name"] for f in m["frames"]] == ["C", "B", "A"], "the first free letter"
+    old = read_move({"id": "1", "name": "Old", "devices": [one], "pace": 100, "frames": [{"at": {}, "seconds": 1, "hold": 0}, {"at": {}, "seconds": 1, "hold": 0, "name": "A"}]})
+    assert [f["name"] for f in old["frames"]] == ["B", "A"] and old["frames"][0]["ease"] == 1.0

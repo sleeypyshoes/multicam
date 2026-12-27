@@ -495,6 +495,27 @@ async def on_light(m):
     assert (await client.get("/practice/api/kit")).status in (403, 404)
 
 
+async def test_a_light_set_while_it_connects(studio, tmp_path):
+    """What a person chose before the plug-in was ready reaches the light."""
+    studio.add("mine.lamp", "light", {"how": "none"}, """
+import asyncio
+async def connect():
+    say("can", can=["light"])
+    await asyncio.sleep(0.6)
+async def on_light(m): say("note", text="Now %s" % m["state"]["brightness"])
+""", light={"colour": False, "kelvin": [3000, 5000]})
+    m = CameraManager(tmp_path / "config.json")
+    m.kit.start()
+    light = await m.lights.add_kit("mine.lamp", "Desk", {})
+    m.lights.set(light["id"], {"brightness": 40})
+    await asyncio.sleep(0.1)
+    m.lights.set(light["id"], {"brightness": 70})
+    device = m.kit.devices[0]
+    assert not device.ready
+    await until(lambda: device.worker and device.worker.note == "Now 70")
+    await m.kit.close()
+
+
 async def test_a_relay_box_has_none(tmp_path):
     m = CameraManager(tmp_path / "config.json")
     make_app(m, box={"app_dir": tmp_path})

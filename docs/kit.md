@@ -38,7 +38,7 @@ seconds, and stop. Multicam does the rest, the same for all of them (`moves.py`)
   straight ahead and level. A gimbal or a slider also keeps four places to come back to: keys 1 to 4, and buttons once one is kept.
 - **Its move**, under the picture (`web/timeline.js`): **Add this position** keeps where everything is now, with a small picture of what the camera sees.
   Positions stand as far apart as the time between them. Drag one (with a finger: tap it first) to change when it is reached: the ones beside it stay when
-  they are. Tap one to change its time or its wait, go there, move it to where the camera is, put another one after it, or remove it. **Slower** and
+  they are. Tap one to change its time, its wait or its ease, swap it with the one beside it, go there, move it to where the camera is, put another one after it, or remove it. **Slower** and
   **Faster** change the whole move. It plays once, a number of times or on repeat, and there and back if you like. Without that, each round
   begins with going back to the start. The name at the top is for another move, a new one, or another name.
 - The **Kit** page lists the moves, to play or open them. The parts themselves are under **Set up** there.
@@ -47,7 +47,9 @@ seconds, and stop. Multicam does the rest, the same for all of them (`moves.py`)
   and stops, the D-pad goes from button to button. **A touchpad**: two fingers over a stick push it along.
 - **With a scene**: a scene can start a move ("Then play", under Scenes) once everything is in its place. The next scene ends it.
 - **Moves** are made of positions, each with the time to get there and a wait. One move can take several sliders and gimbals along, and they
-  arrive together. Moves that share nothing can play at the same time. **Go there** uses a position as a place to come back to, as on a PTZ.
+  arrive together. Moves that share nothing can play at the same time.
+  **Ease** is how many seconds it takes to slow down at a position and to pick up speed again (1 at first, 0 to 5). Where an axis goes on the same way without a
+  wait it doesn't stop, its speed only changes. Multicam works out the speeds (`Moves._passing`), the plug-in follows the way it is given (`along`, in Studio's `prelude.js`). **Go there** uses a position as a place to come back to, as on a PTZ.
 - A move never asks anything to go faster than it can: the time gets longer instead. If one of them is lost or doesn't arrive, all of them stop.
 - Moving one by hand while a move has it stops that move.
 - **Camera on it** (under Set up): while live switching is on and that camera is live, another one is made live about a second before
@@ -80,8 +82,8 @@ seconds, and stop. Multicam does the rest, the same for all of them (`moves.py`)
 | `POST /api/kit/{id}/jog` | `{axis, way: -1 or 1, on}`: `on` is `true` again every 500 ms, then `false` |
 | `POST /api/kit/{id}/drive` | `{ways: {axis: -1 to 1}}`: the joystick. Again several times a second, and all 0 to let go |
 | `POST /api/kit/{id}/spot` | `{spot: 0 to 3, keep}`: go to that place, or with `keep: true` keep where it is now there |
-| `POST /api/moves` | `{name, devices}`: a new move. `PATCH` `{name, back, runs, pace, seconds}` (`runs`: 0 is until it is stopped; `seconds`: one for each position) and `DELETE` on `/api/moves/{id}` |
-| `POST /api/moves/{id}/frame` | `{}` adds a position where everything is, `{time}` puts it that many seconds from the start. `{at: {device: {axis: where}}}` gives the places as numbers. `{frame, here, seconds, hold, remove}` changes one |
+| `POST /api/moves` | `{name, devices}`: a new move. `PATCH` `{name, back, runs, pace, seconds, order, ease}` (`runs`: 0 is until it is stopped; `seconds`: one for each position; `order`: the numbers they have now, in the new order; `ease`: for all of them) and `DELETE` on `/api/moves/{id}` |
+| `POST /api/moves/{id}/frame` | `{}` adds a position where everything is, `{time}` puts it that many seconds from the start. `{at: {device: {axis: where}}}` gives the places as numbers. `{frame, here, seconds, hold, ease, remove}` changes one |
 | `GET /api/moves/{id}/pictures/{pic}.jpg` | what the camera saw at a position (`pic` in it, if there was a picture) |
 | `POST /api/moves/{id}/play`, `/stop`, `/go` | play it, stop it, or go to `{frame}` |
 | `POST /api/kit/{id}/stop`, `POST /api/kit/stop` | stop one, or everything |

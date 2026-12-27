@@ -4,13 +4,14 @@
 "use strict";
 
 const LINE_SNAP = 0.1, LINE_TAP = 5;      // seconds, and px a finger may slip before it is a drag
-const GAP_LEAST = 72, GAP_PX = 20;        // px between two positions at least, and px a second when the row is full
+const GAP_LEAST = 84, GAP_PX = 20;        // px between two positions at least, and px a second when the row is full
+const MOST_SECONDS = 600, MOST_EASE = 5;      // kit/moves.py
 const RUNS = [2, 3, 4, 5, 6, 7, 8, 9, 10];
 // chosen: camera → its move that is shown, or "new". picked: the position that is being changed. after: the next one goes after this one.
 // drag: {i, x, moved, px: a second, seconds} until it is saved. menu: the list of moves is open
 const line = { id: "", chosen: new Map(), picked: null, after: null, drag: null, menu: false, problem: "" };
 
-const letter = (i) => (i < 26 ? "" : "A") + String.fromCharCode(65 + (i % 26));
+const letter = (m, i) => m.frames[i].name;      // it keeps it when the order changes
 const lineMovers = () => stickMovers(stick.on);
 const movesOf = (movers) => kit.moves.filter((m) => m.devices.some((id) => movers.some((d) => d.id === id)));
 /** The move that is shown: the one that was chosen, or the last one made for just these devices. */
@@ -129,36 +130,81 @@ function rowScale(m, seconds = lineSeconds(m)) {
 }
 
 // ----- what it looks like
-const stepper = (name, value, less, more) => el("div", { class: "stick-speed", role: "group", "aria-label": name }, el("span", {}, name),
-  el("button", { class: "btn", "aria-label": `${name}: less`, onclick: less }, "−"), el("output", {}, value), el("button", { class: "btn", "aria-label": `${name}: more`, onclick: more }, "+"));
+const AGAIN = 400, AGAIN_EACH = 110;      // ms to hold − or + before it goes on by itself, and between two steps then
+/** Seconds to type over. It says what it became, or what it was if that was no number. */
+function secondsBox(name, value, save) {
+  const box = el("input", { class: "secs", inputmode: "decimal", autocomplete: "off", maxlength: 5, value: tenth(value), "aria-label": `${name}, in seconds`, onfocus: () => box.select(),
+    onkeydown: (e) => { if (e.key === "Enter") box.blur(); }, onchange: () => { const v = parseFloat(box.value.replace(",", ".")); box.value = tenth(v >= 0 ? save(v) ?? v : value); } });
+  return el("label", { class: "secs-box" }, box, " s");
+}
+/** − and +, which go on while they are held, faster and faster, and the number between them to type. It is saved on letting go. */
+function stepper(name, value, least, save) {
+  let now = value, timer = null, steps = 0;
+  const box = secondsBox(name, value, save), input = box.firstElementChild;
+  const step = (way) => { now = Math.max(least, Math.min(MOST_SECONDS, now + way * (steps < 6 ? 0.5 : steps < 16 ? 1 : 5))); steps++; input.value = tenth(now); };
+  const end = () => { if (!timer) return; clearTimeout(timer); timer = null; if (now !== value) save(now); };
+  const again = (way, wait) => { timer = setTimeout(() => { if (!input.isConnected) { timer = null; return; } step(way); again(way, AGAIN_EACH); }, wait); };
+  const button = (way, sign, says) => el("button", { class: "btn", "aria-label": `${name}: ${says}`, oncontextmenu: (e) => e.preventDefault(),
+    onpointerdown: (e) => { if (e.button || timer) return; e.currentTarget.setPointerCapture(e.pointerId); steps = 0; step(way); again(way, AGAIN); },
+    onpointerup: end, onpointercancel: end, onlostpointercapture: end, onclick: (e) => { if (!e.detail) { steps = 0; step(way); save(now); } } }, sign);      // detail 0: the keyboard
+  return el("div", { class: "stick-speed", role: "group", "aria-label": name }, el("span", {}, name), button(-1, "−", "less"), box, button(1, "+", "more"));
+}
+/** Typed: position i takes that long to get to. */
+function typeSeconds(m, i, v) {
+  const to = takesFrame(m, i, Math.min(MOST_SECONDS, v));
+  if (to[i] > v + 0.05) toast(`${secondsSay(to[i])} is as fast as it can go there. Less easing or more speed makes it faster`);
+  saveLine(m, to);
+  return to[i];
+}
+/** The same for a whole round. How long it waits anywhere stays. */
+function typeRound(m, v) {
+  const was = lineSeconds(m), waits = roundWays(m, was).reduce((n, w) => n + w.hold, 0), by = Math.max(0, v - waits) / (roundTakes(m, was) - waits);
+  const now = was.map((s, i) => Math.min(MOST_SECONDS, Math.max(0.2, m.frames[i].least, s * by))), takes = roundTakes(m, now);
+  if (takes > v + 0.05) toast(`${secondsSay(takes)} is as fast as it can go`);
+  saveLine(m, now);
+  return takes;
+}
+/** The positions in another order. The times stay where they are. */
+async function orderFrames(m, order, picked = null) {
+  if (await moveApi("PATCH", `/${m.id}`, { order })) { line.picked = picked; placeStick(); }
+}
+function swapFrames(m, i, j) {
+  const order = m.frames.map((_, k) => k);
+  [order[i], order[j]] = [j, i];
+  orderFrames(m, order, j);
+}
 function posCard(m, f, i) {
   const last = m.frames.length - 1, next = m.playing === i, says = m.playing !== null ? next ? "Next" : "" : i === 0 ? "Start" : i === last ? "End" : "";
-  return el("button", { class: `pos${line.picked === i ? " on" : ""}${next ? " next" : ""}`, "data-frame": i, title: frameSays(m, f), "aria-pressed": String(line.picked === i),
-    "aria-label": `Position ${letter(i)}${says ? `, ${says.toLowerCase()}` : ""}`, onclick: (e) => { if (!e.detail) pickFrame(i); } },      // a finger or a mouse: lineUp
-  el("b", { class: "pos-letter" }, letter(i)), says ? el("span", { class: "pos-tag" }, says) : null,
-  f.pic ? el("img", { src: `/api/moves/${m.id}/pictures/${f.pic}.jpg`, alt: "", draggable: "false" }) : el("span", { class: "pos-where" }, frameWhere(m, f).join("\n")),
+  return el("button", { class: `pos${line.picked === i ? " on" : ""}${next ? " next" : ""}`, "data-frame": i, "aria-pressed": String(line.picked === i),
+    "aria-label": `Position ${letter(m, i)}${says ? `, ${says.toLowerCase()}` : ""}`, onclick: (e) => { if (!e.detail) pickFrame(i); } },      // a finger or a mouse: lineUp
+  el("b", { class: "pos-letter" }, letter(m, i)), says ? el("span", { class: "pos-tag" }, says) : null,
+  f.pic ? el("img", { src: `/api/moves/${m.id}/pictures/${f.pic}.jpg`, alt: "", draggable: "false" }) : null,
   f.hold ? el("span", { class: "pos-wait" }, `Waits ${secondsSay(f.hold)}`) : null);
 }
 function posRow(m, movers, seconds, px) {
   const n = m?.frames.length || 0, free = !m || m.playing === null;
   const add = (label) => el("button", { class: "pos-add stick-frame", title: "Where the camera is now (K, or X on a controller)", onclick: () => stickFrame(movers) }, icon("plus"), label);
   const cards = m ? m.frames.flatMap((f, i) => [i ? el("span", { class: "pos-gap", "data-gap": i, style: `width:${Math.round(GAP_LEAST + px * seconds[i])}px` },
-    line.after === i - 1 ? add("Add here") : el("span", {}, secondsSay(seconds[i]))) : null, posCard(m, f, i)]) : [];
+    line.after === i - 1 ? add("Add here") : free ? secondsBox(`From ${letter(m, i - 1)} to ${letter(m, i)}`, seconds[i], (v) => typeSeconds(m, i, v)) : el("span", {}, secondsSay(seconds[i]))) : null, posCard(m, f, i)]) : [];
   return [...cards, n && free && line.after === null ? el("span", { class: "pos-gap end" }) : null, free && line.after === null ? add("Add this position") : null,
     n < 2 && free ? el("p", { class: "pos-hint" }, n ? "Now move the camera to the next place, and add that." : "Move the camera to where it should start, and add that.") : null];
 }
 function posPop(m) {
   const i = line.picked, f = m?.frames[i];
   if (!f || m.playing !== null) return [];
-  const send = (what) => moveApi("POST", `/${m.id}/frame`, { frame: i, ...what }), seconds = lineSeconds(m), step = (s) => (s >= 10 ? 1 : 0.5);
-  return [el("div", { class: "stick-row" }, el("b", { class: "pos-letter" }, letter(i)),
-    i ? stepper("Get here in", secondsSay(seconds[i]), () => saveLine(m, takesFrame(m, i, seconds[i] - step(seconds[i] - 0.1))), () => saveLine(m, takesFrame(m, i, seconds[i] + step(seconds[i])))) : null,
-    stepper("Wait here", secondsSay(f.hold), () => send({ hold: Math.max(0, f.hold - 0.5) }), () => send({ hold: f.hold + 0.5 })),
+  const send = (what) => moveApi("POST", `/${m.id}/frame`, { frame: i, ...what }), seconds = lineSeconds(m), last = m.frames.length - 1;
+  const swap = (j) => el("button", { class: "btn", title: "They change places", onclick: () => swapFrames(m, i, j) }, `Swap with ${letter(m, j)}`);
+  return [el("div", { class: "stick-row" }, el("b", { class: "pos-letter" }, letter(m, i)),
+    i ? stepper("Get here in", seconds[i], Math.max(0.2, f.least), (v) => typeSeconds(m, i, v)) : null,
+    stepper("Wait here", f.hold, 0, (v) => { const hold = Math.min(MOST_SECONDS, v); send({ hold }); return hold; }),
+    stepper("Ease", f.ease, 0, (v) => { const ease = Math.min(MOST_EASE, v); send({ ease }); return ease; }),
     el("button", { class: "btn pos-close", "aria-label": "Close", onclick: () => pickFrame(i) }, icon("close"))),
+  el("div", { class: "stick-row" }, i ? swap(i - 1) : null, i < last ? swap(i + 1) : null,
+    m.frames.some((x) => x.ease !== f.ease) ? el("button", { class: "btn", onclick: () => moveApi("PATCH", `/${m.id}`, { ease: f.ease }) }, "Ease all like this") : null,
+    i < last ? el("button", { class: "btn", title: "Another position between this one and the next", onclick: () => { Object.assign(line, { after: i, picked: null }); showTimeline(lineMovers()); } }, "Add one after") : null),
   el("div", { class: "stick-row" }, el("button", { class: "btn", onclick: () => moveApi("POST", `/${m.id}/go`, { frame: i }) }, "Go there"),
     el("button", { class: "btn", title: "Where the camera is now becomes this position", onclick: () => send({ here: true }) }, "Move it to here"),
-    i + 1 < m.frames.length ? el("button", { class: "btn", title: "Another position between this one and the next", onclick: () => { Object.assign(line, { after: i, picked: null }); showTimeline(lineMovers()); } }, "Add one after") : null,
-    el("button", { class: "btn", "aria-label": `Remove position ${letter(i)}`, onclick: () => { line.picked = null; send({ remove: true }); } }, "Remove"),
+    el("button", { class: "btn", "aria-label": `Remove position ${letter(m, i)}`, onclick: () => { line.picked = null; send({ remove: true }); } }, "Remove"),
     el("button", { class: "btn kit-stop", onclick: stopAllHere }, icon("stop"), "Stop"))];
 }
 function runsChoice(m) {
@@ -175,8 +221,9 @@ function playRow(m, movers) {
   const playing = m.playing !== null;
   return [runsChoice(m), el("button", { class: `btn toggle${m.back ? " on" : ""}`, "aria-pressed": String(m.back), title: "Each round goes back the way it came",
     onclick: () => moveApi("PATCH", `/${m.id}`, { back: !m.back }) }, "There and back"),
+  playing ? null : el("button", { class: "btn", title: "The last position first", onclick: () => orderFrames(m, m.frames.map((_, i) => i).reverse()) }, "Reverse"),
   playing ? null : el("div", { class: "move-pace", role: "group", "aria-label": "The whole move" }, el("button", { class: "btn", onclick: () => paceLine(m, 1.25) }, "Slower"),
-    el("output", { title: "How long one round takes" }, secondsSay(roundTakes(m))), el("button", { class: "btn", onclick: () => paceLine(m, 0.8) }, "Faster")),
+    secondsBox("One round takes", roundTakes(m), (v) => typeRound(m, v)), el("button", { class: "btn", onclick: () => paceLine(m, 0.8) }, "Faster")),
   el("button", { class: `btn stick-play ${playing ? "kit-stop" : "primary"}`, title: "Space, or Y on a controller", onclick: () => playStick(movers) }, icon(playing ? "stop" : "play"), playing ? "Stop" : "Play")];
 }
 function moveMenu(m, movers) {
@@ -221,7 +268,7 @@ function lineHead() {
   gaps.forEach((g) => g.style.setProperty("--done", `${Math.max(0, Math.min(1, at - Number(g.dataset.gap) + 1)) * 100}%`));
   const ways = roundWays(m), k = ways.findIndex((w) => w.from === leg.from && w.to === m.playing), before = ways.slice(0, Math.max(0, k)).reduce((n, w) => n + w.seconds + w.hold, 0);
   const waits = part === 1 && leg.hold > 0;
-  setText(stickBox.querySelector(".prog-to"), start ? leg.run > 1 ? "Going back to the start" : "Going to the start" : waits ? `Waiting at ${letter(m.playing)}` : `On its way to ${letter(m.playing)}`);
+  setText(stickBox.querySelector(".prog-to"), start ? leg.run > 1 ? "Going back to the start" : "Going to the start" : waits ? `Waiting at ${letter(m, m.playing)}` : `On its way to ${letter(m, m.playing)}`);
   setText(stickBox.querySelector(".prog-run"), m.runs === 1 ? "" : `Round ${leg.run}${m.runs ? ` of ${m.runs}` : ""}`);
   setText(stickBox.querySelector(".prog-time"), start ? "" : `${minutes(Math.min(before + gone, roundTakes(m)))} of ${minutes(roundTakes(m))}`);
   requestAnimationFrame(lineHead);
