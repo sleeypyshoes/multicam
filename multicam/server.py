@@ -533,17 +533,28 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
 
     @routes.post("/api/switcher")
     async def switcher_change(request: web.Request):
-        """{on?, countdown?, countdown_seconds?}: live switching on or off, the countdown on or off,
-        and its length in seconds."""
+        """{on?, auto?, countdown?, countdown_seconds?}: live switching on or off, choosing cameras by itself on or
+        off, the countdown on or off, and its length in seconds."""
         data = await body(request)
         try:
             s = manager.switcher.configure(
                 on=None if "on" not in data else bool(data["on"]),
+                auto=None if "auto" not in data else bool(data["auto"]),
                 countdown=None if "countdown" not in data else bool(data["countdown"]),
                 countdown_seconds=None if data.get("countdown_seconds") is None else float(data["countdown_seconds"]))
         except (TypeError, ValueError) as exc:
             return json_error(str(exc) if "countdown" in str(exc) else "countdown_seconds must be a number")
         return web.json_response({"ok": True, "switcher": s})
+
+    @routes.post("/api/speech")
+    async def speech(request: web.Request):
+        """{speaking: bool, quiet_for?: seconds}: whether somebody speaks, from the prompter, so that Auto cuts between sentences."""
+        data = await body(request)
+        quiet = data.get("quiet_for") or 0
+        if not isinstance(data.get("speaking"), bool) or isinstance(quiet, bool) or not isinstance(quiet, (int, float)) or not 0 <= quiet <= 3600:
+            return json_error("speaking must be true or false, and quiet_for a number of seconds")
+        manager.switcher.auto.heard(data["speaking"], float(quiet))
+        return web.json_response({"ok": True, "auto": manager.switcher.auto.on})
 
     @routes.post("/api/switch")
     async def switch(request: web.Request):

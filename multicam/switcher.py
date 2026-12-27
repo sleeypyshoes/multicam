@@ -17,6 +17,7 @@ import time
 from collections import deque
 from typing import TYPE_CHECKING, Any
 
+from .autolive import SOURCE as AUTO, Auto
 from .cameras import CameraError
 from .takes import now_iso, stamp
 
@@ -37,6 +38,7 @@ class Switcher:
         self.recent: deque[dict[str, Any]] = deque(maxlen=RECENT_CUTS)
         self.pending: dict[str, Any] | None = None   # {camera_id, due (time.time())}
         self._timer: asyncio.TimerHandle | None = None
+        self.auto = Auto(self)      # chooses the cameras by itself, when it is on
 
     # ----- saved with the config ----------------------------------------------------
     @property
@@ -87,7 +89,7 @@ class Switcher:
             pending = {"camera_id": self.pending["camera_id"], "camera_name": target.name if target else "",
                        "cut_at": now_iso(self.pending["due"]), "cut_ts": round(self.pending["due"] * 1000),
                        "remaining_ms": max(0, round((self.pending["due"] - time.time()) * 1000))}
-        return {"on": self.on, "camera_id": live.id if live else None, "camera_name": live.name if live else "",
+        return {"on": self.on, "auto": bool(self._cfg.get("auto")), "camera_id": live.id if live else None, "camera_name": live.name if live else "",
                 "countdown": self.countdown, "countdown_seconds": self.countdown_seconds, "pending": pending,
                 "recent": list(reversed(self.recent))}
 
@@ -96,9 +98,9 @@ class Switcher:
 
     # ----- changing it --------------------------------------------------------------------
     def configure(self, on: bool | None = None, countdown: bool | None = None,
-                  countdown_seconds: float | None = None) -> dict[str, Any]:
+                  countdown_seconds: float | None = None, auto: bool | None = None) -> dict[str, Any]:
         """Live switching on or off, the countdown on or off, and how long it is (ValueError if
-        that isn't a number of seconds within COUNTDOWN_LIMITS)."""
+        that isn't a number of seconds within COUNTDOWN_LIMITS), and Auto on or off."""
         if countdown_seconds is not None:
             seconds = float(countdown_seconds)
             lo, hi = COUNTDOWN_LIMITS
@@ -111,8 +113,11 @@ class Switcher:
             self._cfg["on"] = bool(on)
         if countdown is not None:
             self._cfg["countdown"] = bool(countdown)
-        if not self.on or countdown is False:
+        if auto is not None:
+            self._cfg["auto"] = bool(auto)
+        if not self.on or countdown is False or (auto is False and self.pending and self.pending["source"] == AUTO):
             self._cancel()
+        self.auto.check()
         if self.on and not was_on:
             self._log_live("on")   # a take already rolling learns which camera was live from here
         self.m.save()
@@ -124,13 +129,19 @@ class Switcher:
         """Make a camera live: ``camera_id``, or ``step`` +1/-1 from the live one in camera order.
 
         Returns "cut", "counting" (the countdown started), "cancelled" (one was counting down:
-        asking again stops it) or "already" (that camera is live already)."""
+        asking again stops it) or "already" (that camera is live already). A person who asks for another camera
+        than Auto is counting down to gets it, as the countdown isn't theirs."""
         if not self.on:
             raise CameraError("Live switching is off")
         if self.pending:
+            autos = self.pending["source"] == AUTO and source != AUTO
+            theirs = autos and camera_id is not None and camera_id != self.pending["camera_id"]
             self._cancel()
-            self._broadcast()
-            return "cancelled"
+            if autos:
+                self.auto.cut_made(source)      # what is live now is what they want
+            if not theirs:
+                self._broadcast()
+                return "cancelled"
         live = self.live()
         if camera_id is None and step:
             cams = self.cameras
@@ -143,6 +154,8 @@ class Switcher:
             if not target.enabled:
                 raise CameraError(f"{target.name} is turned off")
         if target is live:
+            self.auto.cut_made(source)          # they want it to stay
+            self._broadcast()
             return "already"
         if self.countdown if countdown is None else countdown:
             self.pending = {"camera_id": target.id, "due": time.time() + self.countdown_seconds, "source": source}
@@ -171,6 +184,7 @@ class Switcher:
     def _do_cut(self, cam, countdown: bool, source: str) -> None:
         self._cfg["camera_id"] = cam.id
         self.m.save()
+        self.auto.cut_made(source)
         entry = {**stamp(), "camera_id": cam.id, "camera_name": cam.name, "countdown": countdown, "source": source}
         take = self.m.takes.add("switch", entry)
         self.recent.append({k: entry[k] for k in ("at", "ts", "camera_id", "camera_name", "countdown")})
