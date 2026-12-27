@@ -1272,6 +1272,7 @@ function buildPane() {
     el("button", { class: "btn cut-pending hidden", id: "livePending", onclick: () => cutTo({ step: 1 }) }),   // asking again cancels
     el("div", { class: "switch-cards", id: "switchCards" }),
     el("div", { class: "pane-section" }, el("small", {}, "Who chooses the camera"), el("div", { class: "count-row", id: "autoRow" })),
+    el("div", { class: "pane-section auto-rules hidden", id: "autoRules" }),
     el("div", { class: "pane-section" }, el("small", {}, "Countdown before a cut"), el("div", { class: "count-row", id: "countRow" })),
     el("div", { class: "pane-section pane-recent" }, el("small", {}, "Last cuts"), el("ol", { class: "recent-cuts", id: "recentCuts" })),
     el("div", { class: "pane-foot" }, el("button", { class: "btn quiet", id: "logBtn", onclick: openLog }, "Cut log")));
@@ -1306,9 +1307,10 @@ function renderPane() {
   setText($("#paneHint"), s.auto ? "Tap a camera to take over for a while" : (secs ? `Tap a camera: live in ${fmtSeconds(secs)}` : "Tap a camera to cut to it")
     + (cams.length > 1 ? ` · keys 1–${cams.length}` : ""));
   fill($("#autoRow"), [!!s.auto], () => [[false, "Me", "You choose, by tapping a camera"],
-    [true, "Auto", "Multicam chooses. The first camera is the main one, and is live the longest"]].map(([auto, name, title]) =>
+    [true, "Auto", "Multicam chooses. Below, say which camera is the main one and how often it uses the others"]].map(([auto, name, title]) =>
     el("button", { class: "btn quiet" + (auto === !!s.auto ? " on" : ""), "aria-pressed": auto === !!s.auto ? "true" : "false",
       "data-key": `auto-${auto}`, title, onclick: () => setAuto(auto) }, name)));
+  renderAutoRules(s, cams);
   const custom = secs && !COUNTDOWN_CHOICES.includes(secs);
   fill($("#countRow"), [secs], () => [
     ...COUNTDOWN_CHOICES.map((n) => el("button", { class: "btn quiet" + (n === secs ? " on" : ""), "aria-pressed": n === secs ? "true" : "false",
@@ -1321,6 +1323,45 @@ function renderPane() {
   fill($("#recentCuts"), recent.map((c) => c.ts), () => recent.length
     ? recent.map((c) => el("li", {}, el("span", { class: "t" }, clock(c)), el("span", {}, c.camera_name), c.countdown ? el("span", { class: "c" }, "after the countdown") : null))
     : [el("li", { class: "hint" }, "No cuts yet")]);
+}
+// How Auto chooses: the main camera, how often it uses each of the others, and how quickly it cuts
+const OFTEN = [["never", "Never"], ["rarely", "Rarely"], ["sometimes", "Sometimes"], ["often", "Often"]];
+const PACES = [["calm", "Calm", "about 15 seconds"], ["normal", "Normal", "about 10 seconds"], ["quick", "Quick", "about 6 seconds"]];
+function swingBar(swing) {
+  const says = (v) => (v <= 0 ? "Robotic" : v >= 100 ? "As loose as it goes" : `${v} out of 100`);
+  const range = el("input", { type: "range", min: 0, max: 100, step: 10, value: swing, "data-key": "swing", "aria-label": "Swing, from robotic to human", "aria-valuetext": says(swing) });
+  range.addEventListener("input", () => range.setAttribute("aria-valuetext", says(Number(range.value))));
+  range.addEventListener("change", () => setAutoRules({ auto_swing: Number(range.value) }));
+  return el("div", { class: "often-row" }, el("span", {}, "Robotic"), range, el("span", {}, "Human"));
+}
+function renderAutoRules(s, cams) {
+  const box = $("#autoRules"), rules = s.auto_rules, several = cams.length > 1;
+  box.classList.toggle("hidden", !s.auto || !rules || !several);
+  if (!s.auto || !rules || !several || box.querySelector("input:active")) return;      // not while a slider is held
+  const choice = (key, on, name, body, title) => el("button", { class: "btn quiet" + (on ? " on" : ""), "aria-pressed": on ? "true" : "false",
+    "data-key": key, title: title || null, onclick: () => setAutoRules(body) }, name);
+  const held = box.contains(document.activeElement) && document.activeElement.dataset.key;     // for going on with the keyboard
+  fill(box, [JSON.stringify(rules), ...cams.map((c) => c.id + c.name)], () => [
+    el("small", {}, "Main camera"),
+    el("div", { class: "count-row" }, cams.map((c) => choice(`main-${c.id}`, c.id === rules.main, c.name, { auto_main: c.id }))),
+    el("small", {}, "How often it uses the others"),
+    el("div", { class: "often-rows" }, cams.filter((c) => c.id !== rules.main).map((c) => {
+      const at = Math.max(0, OFTEN.findIndex(([word]) => word === (rules.often[c.id] || "sometimes")));
+      const says = el("span", { class: "often-word" }, OFTEN[at][1]);
+      const range = el("input", { type: "range", min: 0, max: OFTEN.length - 1, step: 1, value: at, "data-key": `often-${c.id}`,
+        "aria-label": `How often Auto uses ${c.name}`, "aria-valuetext": OFTEN[at][1] });
+      range.addEventListener("input", () => { setText(says, OFTEN[range.value][1]); range.setAttribute("aria-valuetext", OFTEN[range.value][1]); });
+      range.addEventListener("change", () => setAutoRules({ auto_often: { [c.id]: OFTEN[range.value][0] } }));
+      return el("label", { class: "often-row" }, el("span", { class: "often-name" }, c.name), range, says);
+    })),
+    el("small", {}, "How quickly it cuts"),
+    el("div", { class: "count-row" }, PACES.map(([word, name, long]) => choice(`pace-${word}`, word === rules.pace, name, { auto_pace: word }, `The main camera stays for ${long}`)),
+      el("span", { class: "hint" }, `Main camera: ${(PACES.find(([word]) => word === rules.pace) || PACES[1])[2]}`)),
+    el("small", {}, "Swing"),
+    swingBar(rules.swing),
+    el("span", { class: "hint" }, "Further right, shots vary more in length, the order is looser, and cuts skip more sentence ends."),
+  ]);
+  if (held && !box.contains(document.activeElement)) box.querySelector(`[data-key="${CSS.escape(held)}"]`)?.focus({ preventScroll: true });
 }
 // The quick settings under a camera in the switcher: the live one or one that is waiting
 function fillCardStrip(cam) {
@@ -1388,6 +1429,11 @@ async function toggleLive() {
   try { setSwitcher((await api("POST", "/api/switcher", { on: !state.switcher.on })).switcher); renderLive(); }
   catch (e) { toast(e.message, "error"); }
 }
+async function setAutoRules(body) {
+  try { setSwitcher((await api("POST", "/api/switcher", body)).switcher); }
+  catch (e) { toast(e.message, "error"); }
+  renderPane();
+}
 async function setAuto(auto) {
   try { setSwitcher((await api("POST", "/api/switcher", { auto })).switcher); renderLive(); }
   catch (e) { toast(e.message, "error"); renderPane(); }
@@ -1448,7 +1494,7 @@ function renderLog(takes, events) {
       el("span", { class: "take-files" },
         el("a", { class: "btn quiet", href: `${BASE}/api/takes/${t.id}.csv`, download: `multicam-take-${t.id}.csv` }, "CSV"),
         el("a", { class: "btn quiet", href: `${BASE}/api/takes/${t.id}.json`, download: `multicam-take-${t.id}.json` }, "JSON")),
-      open && events ? el("ol", { class: "take-events" }, events.map((e) => el("li", {},
+      open && events ? el("ol", { class: "take-events" }, events.filter((e) => e.kind !== "auto").map((e) => el("li", {},
         el("span", { class: "t" }, fmtTimer(Math.max(0, e.ts - t.started.ts)) + `.${String(Math.floor(Math.max(0, e.ts - t.started.ts) % 1000 / 100))}`),
         e.kind === "mark" ? el("span", { class: "k mark" }, "Mark")
           : e.kind === "turn" ? el("span", { class: "k" }, `${e.camera_name} turns round`)

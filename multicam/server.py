@@ -533,17 +533,19 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
 
     @routes.post("/api/switcher")
     async def switcher_change(request: web.Request):
-        """{on?, auto?, countdown?, countdown_seconds?}: live switching on or off, choosing cameras by itself on or
-        off, the countdown on or off, and its length in seconds."""
+        """{on?, auto?, auto_main?, auto_often?, auto_pace?, auto_swing?, countdown?, countdown_seconds?}: live switching on or off,
+        choosing cameras by itself on or off and how, the countdown on or off, and its length in seconds."""
         data = await body(request)
         try:
             s = manager.switcher.configure(
                 on=None if "on" not in data else bool(data["on"]),
                 auto=None if "auto" not in data else bool(data["auto"]),
+                auto_main=data.get("auto_main"), auto_often=data.get("auto_often"), auto_pace=data.get("auto_pace"),
+                auto_swing=data.get("auto_swing"),
                 countdown=None if "countdown" not in data else bool(data["countdown"]),
                 countdown_seconds=None if data.get("countdown_seconds") is None else float(data["countdown_seconds"]))
         except (TypeError, ValueError) as exc:
-            return json_error(str(exc) if "countdown" in str(exc) else "countdown_seconds must be a number")
+            return json_error(str(exc) if "countdown" in str(exc) or "auto_" in str(exc) else "countdown_seconds must be a number")
         return web.json_response({"ok": True, "switcher": s})
 
     @routes.post("/api/speech")
