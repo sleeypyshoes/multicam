@@ -126,7 +126,7 @@ function renderSceneBar() {
   fill(bar.querySelector(".scene-tools"), [inOrder, order?.name, next?.name, scenes.all.length > 0], () => [
     ...(order ? [tab("order", "Running order"), tab("all", "All scenes")] : []),
     el("button", { class: "btn", onclick: () => openScenes("save") }, icon("plus"), "Save scene"),
-    ...(scenes.all.length ? [el("button", { class: "btn", onclick: () => openReady() }, "Get ready"), el("button", { class: "btn quiet", onclick: () => openScenes("list") }, "Set up")] : []),
+    ...(scenes.all.length ? [el("button", { class: "btn", onclick: () => openReady() }, "Get ready"), el("button", { class: "btn quiet", onclick: () => openScenes("list") }, "Change or delete")] : []),
     inOrder && next ? el("button", { class: "btn primary scene-next", onclick: () => goPart(next) }, el("span", {}, at < 0 ? `Start: ${next.name}` : `Next: ${next.name}`), icon("next")) : null]);
   const tiles = bar.querySelector(".scene-tiles"), on = scenes.going?.id || scenes.now;
   fill(tiles, [inOrder, order?.parts, order?.part, inOrder ? null : on, scenes.all.map((s) => [s.id, s.name, s.project, s.live, s.saved, s.pictures]), studio.looks.map((l) => [l.id, l.name]), state.cameras.map((c) => [c.name, c.rotation])], () => (inOrder
@@ -234,13 +234,20 @@ function sceneCard(s) {
   const has = [s.lights && "Lights", s.places && "gimbals and sliders", cam && `${cam.name} live`].filter(Boolean).join(", ");
   return el("section", { class: "light-card scene-card" }, el("div", { class: "scene-card-head" }, scenePicture(s),
     el("div", {}, el("b", {}, s.name), el("span", { class: "hint" }, s.project || "Any project"), el("span", { class: "hint" }, has))),
-  el("form", { class: "scene-rename", autocomplete: "off", onsubmit: (e) => { e.preventDefault(); change({ name: e.target.elements.name.value, project: e.target.elements.project.value }); } },
-    el("input", { name: "name", maxlength: 40, required: "", value: s.name, "aria-label": `Name of ${s.name}` }),
-    el("input", { name: "project", maxlength: 80, value: s.project, placeholder: "Any project", "aria-label": `Project of ${s.name}` }), el("button", { class: "btn", type: "submit" }, "Rename")),
+  nameForm(s, change),
   secondsChoice(s.seconds, (n) => change({ seconds: n })), scenePlays(s, change),
   el("div", { class: "choices" }, el("button", { class: "btn", onclick: () => saveAgain(s) }, "Save again as it is now"),
     photoButton(s.room ? "New photo" : "Add a photo", async (jpeg) => { try { await sendPhoto(s.id, jpeg); } catch (e) { toast(e.message, "error"); } }),
-    el("button", { class: "btn", onclick: async () => { if (await ask(`Delete the scene ${s.name}?`, "Delete")) sceneApi("DELETE", `/${s.id}`); } }, "Delete")));
+    s.lights ? el("button", { class: "btn", onclick: () => sceneAsLook(s) }, "Save its lights as a look") : null,
+    el("button", { class: "btn", "aria-label": `Delete the scene ${s.name}`, onclick: () => removeScene(s) }, "Delete")));
+}
+async function removeScene(s) {
+  if (toasts.host && !await ask(`Delete the scene ${s.name}?`, "Delete")) return;
+  const done = await sceneApi("DELETE", `/${s.id}`);
+  if (done) undoToast(`Deleted ${s.name}`, putBack(done.undo));
+}
+async function sceneAsLook(s) {
+  if (await lightsApi("POST", "/api/looks", { scene: s.id })) toast(`${s.name} is a look now, under Lights. The scene is still here`, "ok");
 }
 /** The move with keyframes that it starts, if there are any (kit/moves.py). */
 function scenePlays(s, change) {
@@ -252,8 +259,8 @@ function scenePlays(s, change) {
   return el("label", { class: "kit-choice" }, el("span", {}, "Then play"), select);
 }
 async function saveAgain(s) {
-  if (!await ask(`Change ${s.name} to how everything is now?`, "Change it")) return;
-  if (await sceneApi("POST", "", { id: s.id, name: s.name, project: s.project, seconds: s.seconds, lights: !!s.lights, kit: !!s.places, live: !!s.live })) toast("Scene saved", "ok");
+  const done = await sceneApi("POST", "", { id: s.id, name: s.name, project: s.project, seconds: s.seconds, lights: !!s.lights, kit: !!s.places, live: !!s.live });
+  if (done) undoToast(`${s.name} is how everything is now`, putBack(done.undo));
 }
 
 // ----- Get ready: is it all connected, and does each picture still match?

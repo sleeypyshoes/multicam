@@ -8,6 +8,11 @@ A **look** is only the lights (docs/lights.md).
 Set everything how you like it, then **Scenes > Save scene**. Untick lights, gimbals and sliders, or the live camera to leave them out
 of it: a scene never changes what it leaves out. Every camera's picture is kept with the scene, and you can add a photo of the room.
 
+## Changing one
+
+**Scenes > Change or delete** renames a scene, saves it again as everything is now, saves its lights as a look, or deletes it. **Undo** puts it
+back straight after, and so does `/api/removed` later.
+
 ## Going to one
 
 The scenes are along the bottom of the page, on a computer, a tablet and a phone. With a running order from GORILLAGEAR Studio its parts are
@@ -30,7 +35,7 @@ pictures line up and press **Keep it like this**, which can shift the other scen
 
 ## Files
 
-Beside the config: `scenes.json`, and the pictures in `scenes/`. They stay on this computer.
+Beside the config: `scenes.json`, and the pictures in `scenes/`. A scene or a look that is deleted is kept in `removed.json`, with its pictures in `scenes/removed-…/`, until it is deleted for good. They stay on this computer.
 
 ## Messages
 
@@ -41,7 +46,9 @@ Beside the config: `scenes.json`, and the pictures in `scenes/`. They stay on th
 | `POST /api/scenes` | `{name, project, lights, kit, live, seconds}`: how everything is now. With `id`, over that scene |
 | `POST /api/scenes/{id}/go` | go to it. 409 with `live`: ask, answer with `/api/kit/live`, and try again |
 | `POST /api/scenes/stop` | stop |
-| `PATCH`, `DELETE /api/scenes/{id}` | change it (`name`, `project`, `seconds`, `plays`: the id of a move it starts, or empty), remove it |
+| `PATCH`, `DELETE /api/scenes/{id}` | change it (`name`, `project`, `seconds`, `plays`: the id of a move it starts, or empty), delete it. Deleting it, or saving over it, answers with `undo` |
+| `GET /api/removed` | the scenes and looks that were deleted: `{removed: [{id, kind, at, thing, name, project}]}`, `thing` being the id it had |
+| `POST /api/removed/{undo}/restore`, `DELETE /api/removed/{undo}` | put it back, with the id it had; delete it for good |
 | `POST /api/scenes/{id}/line_up` | `{device, others}`: where it is now is right. `others`: shift the other scenes by as much |
 | `GET /api/scenes/{id}/pictures/{camera or room}.jpg`, `POST /api/scenes/{id}/room` | its pictures, and a new photo of the room |
 | `PUT /api/scenes/order` | from Studio: `{project, name, parts: [{id, name, scene, scene_name}], part}`. A part can have `look` and `look_name` in place of a scene |

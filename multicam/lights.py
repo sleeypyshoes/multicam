@@ -4,7 +4,7 @@ SmallRig lights that work with the SmallGoGo app are Bluetooth Mesh lights. A li
 removed from SmallGoGo before it can be added here; removing it here frees it again. One Bluetooth connection reaches all of them.
 The protocol is in vendor/meshlight, and is not SmallRig's own documentation: see docs/lights.md for what was tried on which light.
 
-Two files beside the config: lights.json (names, how they are set, looks) and lights-mesh.json (the keys of our light network: without it
+Files beside the config: lights.json (names, how they are set, looks), removed.json (gone.py) and lights-mesh.json (the keys of our light network: without it
 every light has to be reset). Pretend lights, in a demo, need no Bluetooth.
 
 Lights that a person's Home Assistant controls can be among them (homeassistant.py), and so can those of plug-ins (kit/), and LED strips
@@ -26,6 +26,7 @@ from typing import Any, Callable
 
 from . import animate, homeassistant, wled
 from .batteries import Batteries
+from .gone import CHANGED, DELETED, LOOK, Gone, free_name
 from .homeassistant import Home, HomeError
 from .kit import Kit, KitError
 from .shows import SETTLES, AnimationError, Show
@@ -34,6 +35,7 @@ from .wled import Controller, StripError
 log = logging.getLogger(__name__)
 
 MOST_LIGHTS, MOST_LOOKS, MOST_ANIMATIONS, MOST_BACK = 24, 100, 100, 20
+ONLY_SCENES = {"places", "live", "seconds", "plays", "pictures", "room", "saved"}      # what a scene has and a look doesn't (scenes.py)
 KELVIN = {"colour": (2700, 10000), "white": (2700, 6500)}      # RC 100C and RC 100B, from SmallRig's pages
 KINDS = (*KELVIN, "dim", "switch")      # those from Home Assistant can also be a lamp that only dims, or one that is only on or off
 RANGES = {"brightness": (0, 100), "hue": (0, 360), "saturation": (0, 100)}
@@ -61,6 +63,12 @@ def text(value: Any, what: str, most: int = 40, empty: bool = False) -> str:
     if len(out) > most or (not out and not empty):
         raise LightError(f"{what} needs 1 to {most} letters" if not empty else f"{what} can be up to {most} letters")
     return out
+
+
+def read_look(e: dict[str, Any]) -> dict[str, Any]:
+    """A look from a file. KeyError, TypeError, AttributeError or LightError for one that isn't right."""
+    return {"id": str(e["id"]), "name": text(e["name"], "A name"), "project": text(e["project"], "A project", empty=True),
+            "lights": {str(k): checked({}, v, "colour") for k, v in e["lights"].items()}, "animation": read_animation(e.get("animation"))}
 
 
 def known_kind(kind: Any) -> str:
@@ -444,6 +452,7 @@ class Lights:
         self._back: list[dict[str, Any]] = []             # how everything was before each of the last changes
         if self.home:
             self.home.strips_found = self._strips_found
+        self.gone = Gone(folder)        # the looks and scenes that were deleted or saved over
         self.doing = ""          # "finding" or "adding", for every screen
         self._emit, self._ble = emit, ble
         self._driver: Pretend | MeshLights | None = None
@@ -479,8 +488,7 @@ class Lights:
                 log.error("left out a light that can't be read (%r): %r", exc, entry)
         for entry in data.get("looks") or []:
             try:
-                self.looks.append({"id": str(entry["id"]), "name": text(entry["name"], "A name"), "project": text(entry["project"], "A project", empty=True),
-                                   "lights": {str(k): checked({}, v, "colour") for k, v in entry["lights"].items()}, "animation": read_animation(entry.get("animation"))})
+                self.looks.append(read_look(entry))
             except (LightError, KeyError, TypeError, AttributeError) as exc:
                 log.error("left out a look that can't be read (%r): %r", exc, entry)
         for entry in data.get("animations") or []:
@@ -1296,15 +1304,17 @@ class Lights:
                 return look
         raise LightError("That look isn't here any more")
 
-    async def save_look(self, name: Any, project: Any = "", replace: bool = False) -> dict[str, Any]:
+    async def save_look(self, name: Any, project: Any = "", replace: bool = False, over: dict[str, Any] | None = None) -> dict[str, Any]:
+        """``over``: the look it takes the place of."""
         name, project = text(name, "The name"), text(project or "", "The project", empty=True)
         if not self.lights:
             raise LightError("Add a light first")
         now, animation = {light["id"]: copy.deepcopy(light["state"]) for light in self.lights}, copy.deepcopy(self.show.now)
-        same = next((x for x in self.looks if (x["name"].casefold(), x["project"].casefold()) == (name.casefold(), project.casefold())), None)
+        same = over or next((x for x in self.looks if (x["name"].casefold(), x["project"].casefold()) == (name.casefold(), project.casefold())), None)
         if same and not replace:
             raise LookThere(f"There is a look called {same['name']} already")
         if same:
+            await self.gone.keep(LOOK, CHANGED, same)
             same.update(lights=now, animation=animation)
         elif len(self.looks) >= MOST_LOOKS:
             raise LightError(f"Up to {MOST_LOOKS} looks")
@@ -1327,10 +1337,71 @@ class Lights:
             self._play(look["animation"])
         self.changed()
 
-    async def remove_look(self, look_id: str) -> None:
-        self.looks.remove(self.look(look_id))
+    def _free(self, name: str, project: str, mine: dict[str, Any] | None = None) -> None:
+        for x in self.looks:
+            if x is not mine and (x["name"].casefold(), x["project"].casefold()) == (name.casefold(), project.casefold()):
+                raise LookThere(f"There is a look called {x['name']} already")
+
+    async def change_look(self, look_id: str, data: dict[str, Any]) -> None:
+        """{name?, project?}"""
+        look = self.look(look_id)
+        name = text(data["name"], "The name") if "name" in data else look["name"]
+        project = text(data["project"] or "", "The project", empty=True) if "project" in data else look["project"]
+        self._free(name, project, look)
+        look.update(name=name, project=project)
         await self.save()
         self.changed()
+
+    async def look_again(self, look_id: str) -> str:
+        """The look is how the lights are now, under the same id and name. Returns what restore() needs to undo it."""
+        look = self.look(look_id)
+        await self.save_look(look["name"], look["project"], replace=True, over=look)
+        return self.gone.kept[-1]["id"]
+
+    async def look_from(self, scene: dict[str, Any], name: Any = None) -> dict[str, Any]:
+        """The lights of a scene as a look, with whatever else about them the scene keeps."""
+        if not scene["lights"]:
+            raise LightError("There are no lights in that scene")
+        name = text(name or scene["name"], "The name")
+        project = scene["project"][:40].rstrip()        # a look's is shorter
+        self._free(name, project)
+        if len(self.looks) >= MOST_LOOKS:
+            raise LightError(f"Up to {MOST_LOOKS} looks")
+        look = {**copy.deepcopy({k: v for k, v in scene.items() if k not in ONLY_SCENES}), "id": uuid.uuid4().hex[:8], "name": name, "project": project}
+        self.looks.append(look)
+        await self.save()
+        self.changed()
+        return look
+
+    async def remove_look(self, look_id: str) -> str:
+        """Returns what restore() needs to put it back."""
+        look = self.look(look_id)
+        gone, _ = await self.gone.keep(LOOK, DELETED, look)
+        self.looks = [x for x in self.looks if x is not look]
+        await self.save()
+        self.changed()
+        return gone
+
+    async def restore_look(self, gone_id: str) -> dict[str, Any]:
+        """A look that was deleted is back, with its id. One that was saved over is as it was before."""
+        entry = self.gone.get(gone_id)
+        try:
+            look = read_look(entry["thing"])
+        except (KeyError, TypeError, AttributeError) as exc:
+            raise LightError("That look can't be read") from exc
+        now = next((x for x in self.looks if x["id"] == look["id"]), None)
+        if now:
+            look.update(name=now["name"], project=now["project"])       # these weren't what was saved over
+            self.looks[self.looks.index(now)] = look
+        elif len(self.looks) >= MOST_LOOKS:
+            raise LightError(f"Up to {MOST_LOOKS} looks")
+        else:
+            look["name"] = free_name(look["name"], look["project"], self.looks)
+            self.looks.append(look)
+        await self.save()
+        await self.gone.forget(gone_id)
+        self.changed()
+        return look
 
     async def close(self) -> None:
         """The lights stay as they are. A strip goes on with its own effect, and an animation goes on when Multicam is back."""

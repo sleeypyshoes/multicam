@@ -102,8 +102,10 @@ over and gives each computer an address of its own ([carry.md](carry.md)).
 | `POST /api/lights/home/add` | `{entity}`: one that was found |
 | `POST /api/batteries/find`, `/check` | keeps the batteries nearby; reads the ones it has. They are in `batteries` of `GET /api/lights`: `{id, name, percent, celsius, at, low, missed}` |
 | `PATCH`, `DELETE /api/batteries/{id}` | `{name}` |
-| `POST /api/looks` | `{name, project, replace}`; 409 if there is one of that name |
-| `POST /api/looks/{id}/use`, `DELETE /api/looks/{id}` | |
+| `POST /api/looks` | `{name, project, replace}`; 409 if there is one of that name. `{scene, name}`: the lights of a scene |
+| `POST /api/looks/{id}/use` | |
+| `PATCH /api/looks/{id}` | `{name, project}`, or `{again: true}`: it is how the lights are now, which answers with `undo` |
+| `DELETE /api/looks/{id}` | answers with `undo`: see `/api/removed` in [scenes.md](scenes.md) |
 | `GET /api/lights/{id}/effects` | what a strip can do: `{effects: [{name, labels, colours, palette, sound}], palettes, listens}`. `labels` says which of the effect's settings it uses, and what they are called |
 | `POST /api/lights/{id}/strip` | `{first, last}`: its LEDs, from 1 |
 | `POST /api/lights/strips` | `{url}`: the strips of a WLED controller at home. `/strips/add` `{url, seg}` adds one |

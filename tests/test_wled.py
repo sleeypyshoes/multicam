@@ -240,6 +240,16 @@ async def test_looks_have_the_effect_and_the_animation(row, tmp_path):
     again.use_look(moving["id"])
     assert again.show.now["colours"] == ["#ff8800"] and again.show.now["lights"] == [two]
     await until(lambda: again.strip(again.get(one)), "the controller")
+    # Saved again and undone, deleted and put back, and made from a scene: the animation comes along each time
+    again.show.halt()
+    undo = await again.look_again(moving["id"])
+    assert again.look(moving["id"])["animation"] is None
+    await again.restore_look(undo)
+    await again.restore_look(await again.remove_look(moving["id"]))
+    assert again.look(moving["id"])["animation"]["motion"] == "glow"
+    scene = {"id": "s", "name": "Set", "project": "", "lights": moving["lights"], "animation": moving["animation"], "places": None, "live": "", "saved": 1}
+    assert (await again.look_from(scene))["animation"]["motion"] == "glow"
+    again.use_look(moving["id"])
     # A scene: the animation starts once the lights are there, and changing over ends the one before
     await again.fade({one: {**again.get(one)["state"], "brightness": 5}}, 0.05, {**again.show.now, "motion": "breathe"})
     assert again.show.now["motion"] == "breathe" and again.get(one)["state"]["brightness"] == 5

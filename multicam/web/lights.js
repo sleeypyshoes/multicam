@@ -97,9 +97,26 @@ function lightCard(light) {
 function lookRows() {
   const projects = [...new Set(studio.looks.map((l) => l.project))].sort((a, b) => a.localeCompare(b));
   return projects.map((project) => el("div", { class: "look-group" }, el("span", { class: "hint" }, project || (projects.length > 1 ? "For any project" : "")),
-    el("div", { class: "choices" }, studio.looks.filter((l) => l.project === project).map((look) => studio.setup
-      ? el("button", { class: "btn", "aria-label": `Delete the look ${look.name}`, onclick: () => removeLook(look) }, look.name, icon("close"))
+    el("div", { class: changingLooks() ? "light-cards" : "choices" }, studio.looks.filter((l) => l.project === project).map((look) => changingLooks() ? lookCard(look)
       : el("button", { class: "btn", onclick: () => lightsApi("POST", `/api/looks/${look.id}/use`) }, look.name)))));
+}
+const changingLooks = () => studio.setup || studio.looksOpen;
+function lookCard(look) {
+  return el("section", { class: "light-card" },
+    nameForm(look, (body) => lightsApi("PATCH", `/api/looks/${look.id}`, body)),
+    el("div", { class: "choices" }, el("button", { class: "btn", onclick: () => lookAgain(look) }, "Save again as it is now"),
+      el("button", { class: "btn", "aria-label": `Delete the look ${look.name}`, onclick: () => removeLook(look) }, "Delete")));
+}
+/** The name and the project of a look or a scene, to change. */
+function nameForm(thing, change) {
+  return el("form", { class: "scene-rename", autocomplete: "off", onsubmit: async (e) => { e.preventDefault(); if (await change({ name: e.target.elements.name.value, project: e.target.elements.project.value })) toast("Renamed", "ok"); } },
+    el("input", { name: "name", maxlength: 40, required: "", value: thing.name, "aria-label": `Name of ${thing.name}` }),
+    el("input", { name: "project", maxlength: 80, value: thing.project, placeholder: "Any project", "aria-label": `Project of ${thing.name}` }), el("button", { class: "btn", type: "submit" }, "Rename"));
+}
+const putBack = (undo) => async () => { const back = await lightsApi("POST", `/api/removed/${undo}/restore`); if (back) toast(`${back.name} is back`, "ok"); };
+async function lookAgain(look) {
+  const done = await lightsApi("PATCH", `/api/looks/${look.id}`, { again: true });
+  if (done) undoToast(`${look.name} is how the lights are now`, putBack(done.undo));
 }
 
 async function saveLook(form, replace = false) {
@@ -116,7 +133,9 @@ async function saveLook(form, replace = false) {
   renderLights();
 }
 async function removeLook(look) {
-  if (await ask(`Delete the look ${look.name}?`, "Delete")) lightsApi("DELETE", `/api/looks/${look.id}`);
+  if (toasts.host && !await ask(`Delete the look ${look.name}?`, "Delete")) return;      // no Undo is shown there
+  const done = await lightsApi("DELETE", `/api/looks/${look.id}`);
+  if (done) undoToast(`Deleted ${look.name}`, putBack(done.undo));
 }
 function lookForm() {
   return el("form", { class: "light-form cam-form", autocomplete: "off", onsubmit: (e) => { e.preventDefault(); saveLook(e.target); } },
@@ -306,7 +325,7 @@ function renderLights() {
   // Nothing is rebuilt under a finger or while someone types; the next message after it catches up
   const focus = document.activeElement, typing = focus?.closest?.("#lightSheet, #settingsPage") && /^(INPUT|SELECT)$/.test(focus.tagName) && focus.type !== "range";
   if (studio.dragging || kit.using) return;
-  const form = [studio.naming, studio.adding?.key, studio.withPlugin, studio.renaming, studio.doing, studio.setup, studio.homeOpen, studio.homeKey, studio.home?.linked, studio.homeBusy, shows.address === null, !!shows.found, shows.naming].join();
+  const form = [studio.naming, studio.adding?.key, studio.withPlugin, studio.renaming, studio.doing, studio.setup, studio.looksOpen, studio.homeOpen, studio.homeKey, studio.home?.linked, studio.homeBusy, shows.address === null, !!shows.found, shows.naming].join();
   if (typing && form === studio.form) return;
   studio.form = form;
   const key = focus?.closest?.("[data-light]") && [focus.closest("[data-light]").dataset.light, focus.dataset.key || focus.textContent];
@@ -322,10 +341,12 @@ function renderLights() {
   fill($("#lightCards"), [studio.lights, studio.setup, studio.renaming, studio.animation?.lights, Object.keys(shows.can)], () => studio.lights.map((l) => studio.setup && studio.renaming === l.id ? renameForm(l) : lightCard(l)));
   fill($("#lightShow"), [studio.lights.map((l) => [l.id, l.name, l.kind, l.state.on]), studio.animation, studio.animations, studio.setup, shows.naming], showPart);
   fill($("#lightPlan"), [studio.lights.map((l) => [l.id, l.name, l.kind]), studio.places, shows.placing], planPart);
-  fill($("#lightLooks"), [any, studio.looks, studio.naming, studio.setup], () => any ? [el("h3", {}, "Looks"),
+  fill($("#lightLooks"), [any, studio.looks, studio.naming, studio.setup, studio.looksOpen], () => any || studio.looks.length ? [el("h3", {}, "Looks"),
     studio.looks.length || studio.naming ? null : el("p", { class: "hint" }, "Set the lights how you like them, then save that as a look to bring back with one tap. Effects and animations are part of it."),
     ...lookRows(), studio.naming ? lookForm()
-      : el("button", { class: "btn wide", onclick: () => { studio.naming = true; renderLights(); $("#lightLooks input").focus(); } }, icon("plus"), "Save this look")] : []);
+      : el("div", { class: "choices" }, any ? el("button", { class: "btn", onclick: () => { studio.naming = true; renderLights(); $("#lightLooks .cam-form input").focus(); } }, icon("plus"), "Save this look") : null,
+        studio.looks.length && !studio.setup ? el("button", { class: `btn toggle${studio.looksOpen ? " on" : ""}`, "aria-pressed": String(!!studio.looksOpen), onclick: () => { studio.looksOpen = !studio.looksOpen; renderLights(); } },
+          studio.looksOpen ? "Done" : "Change or delete") : null)] : []);
   fill($("#lightAdd"), [any, studio.setup, studio.found, studio.adding, studio.withPlugin, studio.plugins, studio.doing, studio.home, studio.homeOpen, studio.homeKey, studio.homeFound, studio.homeBusy, shows.address, shows.found], () => studio.homeOpen ? [el("div", { class: "light-add" }, homePart())]
     : !any || studio.setup ? [addPart()] : []);
   fill($("#lightBatteries"), [studio.batteries, any, studio.setup, studio.renaming, studio.doing], batteryPart);

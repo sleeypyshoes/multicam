@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable
 
 from . import suite
+from .gone import CHANGED, DELETED, SCENE, free_name
 from .kit import Kit, KitError, LiveThere
 from .kit.moves import HAND, LATE, SETTLE, STEP, eased
 from .kit.worker import number
@@ -100,6 +101,7 @@ class Scenes:
         self.going: dict[str, str] | None = None        # {id, phase: "first" | "last"}
         self.notes: list[str] = []                      # what didn't go as it should, for the last change
         self.stopped = False
+        self.undo = ""                                  # what restore() needs to undo the last save, or "" when it was a new scene
         self._played = ""                               # the move that a scene started
         self._emit, self._m, self._lights, self._kit = emit, manager, lights, kit
         self._task: asyncio.Task | None = None
@@ -202,9 +204,11 @@ class Scenes:
             if cam.enabled and cam.state.connected and cam.frames.latest and age is not None and age <= FRESH and ID.fullmatch(cam.id):
                 shots[cam.id] = bytes(cam.frames.latest)
 
+        undo = await self._keep(old, CHANGED) if old else ""
+
         def write() -> None:
-            for cam_id in old["pictures"] if old else []:
-                self._picture(scene["id"], cam_id).unlink(missing_ok=True)
+            if old:
+                self._set_apart(old, undo, old["pictures"])
             self.pictures.mkdir(parents=True, exist_ok=True)
             for cam_id, jpeg in shots.items():
                 self._picture(scene["id"], cam_id).write_bytes(jpeg)
@@ -221,6 +225,7 @@ class Scenes:
             self.now, self.notes, self.stopped = scene["id"], [], False
         await self.save()
         self.changed()
+        self.undo = undo
         return scene
 
     async def change(self, scene_id: str, data: dict[str, Any]) -> None:
@@ -237,19 +242,85 @@ class Scenes:
         await self.save()
         self.changed()
 
-    async def remove(self, scene_id: str) -> None:
+    async def remove(self, scene_id: str) -> str:
+        """Returns what restore() needs to put it back."""
         s = self.get(scene_id)
         if self.going and self.going["id"] == scene_id:
             raise LightError("It's still going there. Stop it first")
-        self.scenes.remove(s)
+        undo = await self._keep(s, DELETED)
+        self.scenes = [x for x in self.scenes if x is not s]
         self.now = "" if self.now == scene_id else self.now
         await self.save()
         self.changed()
+        await asyncio.to_thread(self._set_apart, s, undo, [*s["pictures"], ROOM])
+        return undo
 
-        def clear() -> None:
-            for what in (*s["pictures"], ROOM):
-                self._picture(scene_id, what).unlink(missing_ok=True)
-        await asyncio.to_thread(clear)
+    # ----- what was deleted, or saved over (gone.py) -----------------------------
+    async def _keep(self, scene: dict[str, Any], how: str) -> str:
+        undo, over = await self._lights.gone.keep(SCENE, how, scene)
+        for old in over:
+            await asyncio.to_thread(shutil.rmtree, self._apart(old), True)
+        return undo
+
+    def _apart(self, gone_id: str) -> Path:
+        return self.pictures / f"removed-{gone_id}"
+
+    def _set_apart(self, scene: dict[str, Any], gone_id: str, pictures: list[str]) -> None:
+        """Its pictures wait with it. Without them it can be put back all the same."""
+        for what in pictures:
+            path = self._picture(scene["id"], what)
+            try:
+                if path.is_file():
+                    self._apart(gone_id).mkdir(parents=True, exist_ok=True)
+                    path.replace(self._apart(gone_id) / f"{what}.jpg")
+            except OSError as exc:
+                log.error("couldn't keep a picture of a scene: %s", exc)
+
+    async def restore(self, gone_id: str) -> dict[str, Any]:
+        """A scene that was deleted is back, with its id, so a running order that has it finds it. One that was saved over is as it was before."""
+        entry = self._lights.gone.get(gone_id)
+        try:
+            scene = read_scene(entry["thing"])
+        except (KeyError, TypeError, ValueError, AttributeError) as exc:
+            raise LightError("That scene can't be read") from exc
+        now = next((x for x in self.scenes if x["id"] == scene["id"]), None)
+        if self.going and self.going["id"] == scene["id"]:
+            raise LightError("It's still going there. Stop it first")
+        if now:
+            scene.update(name=now["name"], project=now["project"], room=now["room"])       # these weren't what was saved over
+        elif len(self.scenes) >= MOST:
+            raise LightError(f"Up to {MOST} scenes")
+        else:
+            scene["name"] = free_name(scene["name"], scene["project"], self.scenes)
+
+        def pictures() -> list[str]:
+            for what in now["pictures"] if now else []:
+                self._picture(scene["id"], what).unlink(missing_ok=True)
+            back = []
+            for path in self._apart(gone_id).glob("*.jpg"):
+                path.replace(self._picture(scene["id"], path.stem))
+                back.append(path.stem)
+            shutil.rmtree(self._apart(gone_id), ignore_errors=True)
+            return back
+        try:
+            back = await asyncio.to_thread(pictures)
+        except OSError as exc:
+            log.error("couldn't put back the pictures of a scene: %s", exc)
+            back = []
+        scene.update(pictures=[c for c in scene["pictures"] if c in back], room=now["room"] if now else ROOM in back, saved=int(time.time() * 1000))
+        if now in self.scenes:
+            self.scenes[self.scenes.index(now)] = scene
+        else:
+            self.scenes.append(scene)
+        await self.save()
+        await self._lights.gone.forget(gone_id)
+        self.changed()
+        return scene
+
+    async def forget(self, gone_id: str) -> None:
+        """For good."""
+        await self._lights.gone.forget(gone_id)
+        await asyncio.to_thread(shutil.rmtree, self._apart(gone_id), True)
 
     def _picture(self, scene_id: str, what: str) -> Path:
         return self.pictures / f"{scene_id}-{what}.jpg"
