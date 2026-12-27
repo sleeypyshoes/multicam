@@ -45,3 +45,15 @@ def test_the_pin_is_only_studios_there():
     """Studio has a row for it, for every part at once."""
     assert "function needSwitch(lan) {\n  if (window.ONLY_SETTINGS) return null;" in APP
     assert "lan.needed && !window.ONLY_SETTINGS" in APP and "!lan.needed || window.ONLY_SETTINGS" in APP
+
+
+def test_nothing_unseen_makes_it_taller_than_its_frame():
+    """Studio's frame is as tall as the settings. The question box, waiting unseen, was taller, and gave it a scrollbar on Windows."""
+    style = (WEB / "style.css").read_text(encoding="utf-8")
+    assert ".only-settings #ask.hidden { display: none !important; }" in style
+    assert "html.only-settings { overflow: hidden auto; scrollbar-width: none; }" in style
+
+
+def test_it_says_where_the_pin_is():
+    """Under Studio's Settings the PIN is Studio's own row, further up. On its own it is right below."""
+    assert 'window.ONLY_SETTINGS ? "Each needs the PIN at the top of this page, once." : "Each needs the PIN below, once."' in APP

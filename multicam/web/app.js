@@ -2340,9 +2340,9 @@ function renderLan() {
     onclick: () => loadLan({ enabled: !lan.enabled }) }, lan.enabled ? "On" : "Off");
   const kids = [el("div", { class: "row" }, el("h3", { style: "flex:1" }, "Phones and tablets on this Wi-Fi"), lan.own_screen === false ? null : toggle)];
   if (!lan.enabled) {
-    kids.push(el("span", { class: "hint" }, "Turn on to watch and control the cameras from a phone or tablet on the same Wi-Fi. " + (lan.needed ? "They need a PIN shown here." : "They don't need a PIN.")));
+    kids.push(el("span", { class: "hint" }, "Turn on to watch and control the cameras from a phone or tablet on the same Wi-Fi. " + (!lan.needed ? "They don't need a PIN." : window.ONLY_SETTINGS ? "They need the PIN at the top of this page." : "They need a PIN shown here.")));
   } else if (lan.everywhere) {
-    kids.push(el("span", { class: "hint" }, "This app was started to listen on the whole network" + (lan.needed ? "; phones need the PIN below." : ".")),
+    kids.push(el("span", { class: "hint" }, "Phones and tablets on the same Wi-Fi can use Multicam. " + (!lan.needed ? "They don't need a PIN." : window.ONLY_SETTINGS ? "Each needs the PIN at the top of this page, once." : "Each needs the PIN below, once.")),
       needSwitch(lan), ...(lan.needed && !window.ONLY_SETTINGS ? [el("div", { class: "pin" }, lan.pin), pinForm()] : []));
   } else {
     const doors = lan.studio_urls?.length ? lan.studio_urls : lan.urls, url = doors[0];

@@ -118,6 +118,7 @@ button, input, select { font: inherit; color: inherit; }
 /* Inside Studio's Settings this page is only its own settings (settings-page.js): cards on Studio's ground, as tall as they are.
    What lies over the page goes to the part of it that can be seen */
 .only-settings, .only-settings body { height: auto; overflow: visible; background: var(--bg); }
+html.only-settings { overflow: hidden auto; scrollbar-width: none; }   /* its frame is as tall as it is: a scrollbar is never of use, and takes width */
 .only-settings #settingsPage { display: flex; flex-direction: column; gap: 16px; }
 .only-settings #app { position: static; height: 0; overflow: visible; }
 .only-settings #app > :not(#ask, #toasts) { display: none !important; }
@@ -128,6 +129,7 @@ button, input, select { font: inherit; color: inherit; }
 #settingsPage .lan-box { background: none; padding: 0; }
 #settingsPage .light-cards:empty, #settingsPage #lightAdd:empty { display: none; }
 .only-settings #ask { position: absolute; inset: var(--seen-top, 0px) 0 auto; height: var(--seen-height, 100vh); }
+.only-settings #ask.hidden { display: none !important; }   /* unseen, it still made the page taller than its frame */
 .only-settings .toasts { top: calc(var(--seen-top, 0px) + 12px); bottom: auto !important; }
 @media (max-width: 600px) { #settingsPage > .sp-card { padding: 16px 20px; } }
 
