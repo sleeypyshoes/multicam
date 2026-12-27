@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterator
 
 from . import __version__
-from .cameras import DRIVERS, Camera, CameraError
+from .cameras import DRIVERS, Camera, CameraError, device
 from .cameras import preview as pv
 from .guides import saved as saved_guides
 from .kit import Kit, KitError
@@ -129,7 +129,18 @@ class CameraManager:
             except Exception as exc:   # one camera this version can't make must not keep the others away
                 log.error("left out a camera from %s that can't be set up (%s): %r", self.config_path, exc, entry)
                 self._unmade.append(entry)
+        self._own_camera()
         self._load_rolling()
+
+    def _own_camera(self) -> None:
+        """On a phone or tablet, its own camera is in the list from the first start: off, as it is a person's to turn on. One
+        that was removed stays away, until it is added again by hand."""
+        if not device.address() or self.config.get("own_camera_offered") or len(self.cameras) >= MAX_CAMERAS:
+            return
+        self.config["own_camera_offered"] = True
+        if not any(cam.driver == device.DeviceCamera.driver for cam in self.cameras):
+            self._create({"name": f"This {device.device()}", "driver": device.DeviceCamera.driver, "enabled": False})
+        self.save()
 
     def _read_config(self) -> dict[str, Any]:
         """What config.json holds. One that can't be read as settings (a power cut mid-write, a slip while editing it by

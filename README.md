@@ -107,6 +107,9 @@ update itself: download the new version and replace the old one. To build it: `s
 
 ## Phones and tablets
 
+In the Studio app on an iPad, iPhone or Android device, its own camera is in the list by itself, turned off:
+[docs/own-camera.md](docs/own-camera.md) says how the app and Multicam talk.
+
 Cameras > **Phones and tablets on this Wi-Fi** (off by default) lets any phone
 or tablet on the same Wi-Fi open the viewer in its browser: it shows the
 address, a QR code and a PIN. Phones get a lighter copy of each picture, and
