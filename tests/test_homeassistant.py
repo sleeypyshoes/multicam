@@ -138,7 +138,9 @@ async def test_changes_made_in_the_house_show(house, tmp_path):
     await until(lambda: house.calls, "the command")
     await house.now("light.desk", "off", {})
     await idle(lights)
-    assert lights.get(desk)["state"]["on"] is False
+    await until(lambda: not lights.get(desk)["state"]["on"], "the news from the house")
+    await asyncio.sleep(0.2)
+    assert lights.get(desk)["state"]["on"] is False      # and nothing that was on its way turns it back
     await lights.close()
 
 
