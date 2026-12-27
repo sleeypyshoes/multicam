@@ -436,9 +436,13 @@ class Moves:
 
     async def frame(self, move_id: str, index: Any, data: dict[str, Any]) -> None:
         """A keyframe. index None: a new one where everything is now, at the end or at {time?: seconds from the start}.
-        Otherwise {here?: true, seconds?, hold?, remove?: true}."""
+        Otherwise {here?: true, seconds?, hold?, remove?: true}. {at: {device: {axis: where}}} instead of where everything is now."""
         m = self.get(move_id)
-        if index is None or data.get("here") is True:
+        if isinstance(data.get("at"), dict):
+            here = {d: self._within(self._movers([d])[d], there) for d, there in places(data["at"], m["devices"]).items()}
+            if not here:
+                raise KitError("Say where it goes")
+        elif index is None or data.get("here") is True:
             here = {d: {k: round(v, 2) for k, v in device.worker.at.items()} for d, device in self._movers(m["devices"]).items() if device.worker}
         if move_id in self.playing:
             raise KitError("Stop the move first")
@@ -473,7 +477,7 @@ class Moves:
                     new["seconds"] = between(data["seconds"], SECONDS, "The time")
                 if "hold" in data:
                     new["hold"] = between(data["hold"], HOLD, "The pause")
-                if data.get("here") is True:
+                if data.get("here") is True or isinstance(data.get("at"), dict):
                     new["at"] = here
                 frames[index] = new
         await self._saved()

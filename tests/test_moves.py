@@ -443,5 +443,10 @@ async def test_what_isnt_right_is_refused(rig):
         with pytest.raises(KitError):
             await rig.moves.change(m["id"], {"name": "New", **wrong})
     assert m["name"] == "A"
+    await rig.moves.frame(m["id"], None, {"at": {one: {"slide": 1000}, "nobody": {"slide": 1}}})
+    assert m["frames"][1]["at"] == {one: {"slide": 100.0}}, "given as numbers, within what it can do"
+    with pytest.raises(KitError):
+        await rig.moves.frame(m["id"], None, {"at": {"nobody": {"slide": 1}}})
+    await rig.moves.frame(m["id"], 1, {"remove": True})
     await rig.moves.frame(m["id"], 0, {"remove": True})
     assert m["frames"] == []
