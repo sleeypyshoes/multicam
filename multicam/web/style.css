@@ -115,6 +115,22 @@ button, input, select { font: inherit; color: inherit; }
 .in-studio #lightSheet .sheet { width: 100%; height: 100%; max-height: none; border-radius: 0; background: var(--bg); transform: none; }
 .in-studio #lightSheet .sheet-body > * { width: min(1100px, 100%); margin-inline: auto; }
 
+/* Inside Studio's Settings this page is only its own settings (settings-page.js): cards on Studio's ground, as tall as they are.
+   What lies over the page goes to the part of it that can be seen */
+.only-settings, .only-settings body { height: auto; overflow: visible; background: var(--bg); }
+.only-settings #settingsPage { display: flex; flex-direction: column; gap: 16px; }
+.only-settings #app { position: static; height: 0; overflow: visible; }
+.only-settings #app > :not(#ask, #toasts) { display: none !important; }
+#settingsPage > [hidden] { display: none !important; }
+#settingsPage > .sp-card { background: var(--panel); border-radius: 16px; padding: 18px 24px; display: flex; flex-direction: column; gap: 14px; }
+#settingsPage h2 { margin: 0; font: 700 18px/1.3 var(--gg-font); }
+#settingsPage :is(#formTitle, .lan-box h3) { font: 700 18px/1.3 var(--gg-font); }
+#settingsPage .lan-box { background: none; padding: 0; }
+#settingsPage .light-cards:empty, #settingsPage #lightAdd:empty { display: none; }
+.only-settings #ask { position: absolute; inset: var(--seen-top, 0px) 0 auto; height: var(--seen-height, 100vh); }
+.only-settings .toasts { top: calc(var(--seen-top, 0px) + 12px); bottom: auto !important; }
+@media (max-width: 600px) { #settingsPage > .sp-card { padding: 16px 20px; } }
+
 /* ---------- grid ---------- */
 .grid { position: absolute; top: var(--top); left: 0; right: 0; bottom: 0; display: grid; gap: 6px;
   padding: 0 6px 6px; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
