@@ -356,7 +356,7 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
     @routes.get("/api/drivers")
     async def drivers(_request):
         return web.json_response({
-            "drivers": [{"id": k, "label": v.driver_label, "fields": DRIVER_FIELDS.get(k, []) + COMMON_FIELDS}
+            "drivers": [{"id": k, "label": v.driver_label, "fields": (device.fields() if k == "device" else DRIVER_FIELDS.get(k, [])) + COMMON_FIELDS}
                         for k, v in DRIVERS.items() if k != "device" or device.address()] + [
                 {"id": KIT + p.id, "label": p.name, "fields": p.all_fields() + COMMON_FIELDS, "find": p.how == "bluetooth",
                  "hint": f"{p.what}. From a plug-in".lstrip(". ")}
