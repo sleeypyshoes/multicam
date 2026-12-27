@@ -58,7 +58,7 @@ def read_scene(e: dict[str, Any]) -> dict[str, Any]:
     return {"id": str(e["id"]), "name": text(e["name"], "A name"), "project": text(e["project"], "A project", empty=True, most=80),
             "lights": None if lights is None else {str(k): checked({}, v, "colour") for k, v in lights.items()},
             "places": None if places is None else {str(d): {str(k): float(v) for k, v in at.items() if number(v)} for d, at in places.items()},
-            "live": str(e["live"] or ""), "seconds": fade(e["seconds"]),
+            "live": str(e["live"] or ""), "seconds": fade(e["seconds"]), "plays": str(e.get("plays") or ""),
             "pictures": [str(c) for c in e.get("pictures") or [] if ID.fullmatch(str(c))], "room": e.get("room") is True, "saved": int(e["saved"])}
 
 
@@ -97,6 +97,7 @@ class Scenes:
         self.going: dict[str, str] | None = None        # {id, phase: "first" | "last"}
         self.notes: list[str] = []                      # what didn't go as it should, for the last change
         self.stopped = False
+        self._played = ""                               # the move that a scene started
         self._emit, self._m, self._lights, self._kit = emit, manager, lights, kit
         self._task: asyncio.Task | None = None
         self._under_way: set[str] = set()      # what a change is moving right now
@@ -180,7 +181,7 @@ class Scenes:
             places = {**{d: at for d, at in old["places"].items() if any(x.entry["id"] == d for x in self._kit.devices)}, **places}
         scene = {"id": old["id"] if old else uuid.uuid4().hex[:8], "name": name, "project": project, "lights": lights or None, "places": places or None,
                  "live": live.id if data.get("live") is True and switcher.on and live else "", "seconds": seconds,
-                 "pictures": [], "room": old["room"] if old else False, "saved": int(time.time() * 1000)}
+                 "plays": old["plays"] if old else "", "pictures": [], "room": old["room"] if old else False, "saved": int(time.time() * 1000)}
         if not scene["lights"] and not scene["places"] and not scene["live"]:
             raise LightError("There is nothing in it. Add a light, a slider or a gimbal, or turn on live switching")
         if not old and len(self.scenes) >= MOST:
@@ -213,13 +214,16 @@ class Scenes:
         return scene
 
     async def change(self, scene_id: str, data: dict[str, Any]) -> None:
-        """{name?, project?, seconds?}"""
+        """{name?, project?, seconds?, plays?: the move it starts once everything is in its place, or ""}"""
         s = self.get(scene_id)
         name = text(data["name"], "The name") if "name" in data else s["name"]
         project = text(data["project"] or "", "The project", empty=True, most=80) if "project" in data else s["project"]
         if any(x is not s and (x["name"].casefold(), x["project"].casefold()) == (name.casefold(), project.casefold()) for x in self.scenes):
             raise SceneThere(f"There is a scene called {name} already")
-        s.update(name=name, project=project, seconds=fade(data["seconds"]) if "seconds" in data else s["seconds"])
+        plays = data.get("plays", s["plays"])
+        if plays and not any(m["id"] == plays for m in self._kit.moves.moves):
+            raise LightError("That move isn't here any more")
+        s.update(name=name, project=project, seconds=fade(data["seconds"]) if "seconds" in data else s["seconds"], plays=plays or "")
         await self.save()
         self.changed()
 
@@ -337,6 +341,9 @@ class Scenes:
         self._end()
         if s.pending:
             s.cut(source="scene")      # asking again while it counts down stops it
+        if self._played in moves.playing:      # the last scene's move ends with it
+            await moves.end(self._played)
+        self._played = ""
         for d in to:
             await moves._leave(d)
             moves._let_go(d)
@@ -379,7 +386,9 @@ class Scenes:
                     self.going = {"id": scene["id"], "phase": "last"}
                     self.changed()
                     await asyncio.sleep(SETTLE)
-                    await self._move({d: to[d] for d in last - stay}, 0, orders)
+                    astray |= await self._move({d: to[d] for d in last - stay}, 0, orders)
+            if scene["plays"]:
+                await self._play(scene["plays"], scene["places"] or {}, astray)
         except asyncio.CancelledError:
             raise
         except Exception:  # noqa: BLE001 - whatever went wrong, screens don't say it is still going
@@ -387,6 +396,27 @@ class Scenes:
             self.notes.append("Something went wrong on the way there")
         self.now, self.going, self._task = scene["id"], None, None
         self.changed()
+
+    async def _play(self, move_id: str, places: Places, astray: set[str]) -> None:
+        """The move that belongs to it. Whoever chose the scene wants it seen, also while its camera is live."""
+        moves, s = self._kit.moves, self._m.switcher
+        move = next((m for m in moves.moves if m["id"] == move_id), None)
+        if move is None:
+            self.notes.append("Its move isn’t here any more")
+            return
+        if astray & set(move["devices"]):
+            self.notes.append(f"{move['name']} didn’t start, as not everything is in its place")
+            return
+        live = s.live() if s.on else None
+        if live and moves.live != "never":
+            moves.answer(live.id, None)
+        for d in set(move["devices"]) & set(places):      # it stands still, so setting off is no turn, whichever way it came
+            self._kit.get(d).heading.clear()
+        try:
+            await moves.play(move_id)
+            self._played = move_id
+        except KitError as exc:
+            self.notes.append(f"{move['name']}: {exc}")
 
     async def _move(self, to: Places, seconds: float, orders: dict[str, int]) -> set[str]:
         """All of these, each there at the same time. The ones that didn't get there, which are named in the notes too."""

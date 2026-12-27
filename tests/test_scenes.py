@@ -229,6 +229,31 @@ async def test_what_is_part_of_it(room, tmp_path):
         await scenes.go(other["id"])
 
 
+async def test_a_scene_starts_a_move(room):
+    desk, machine = await two_scenes(room)
+    m = await room.moves.add("Slow slide", [room.one])
+    for at in (10, 30):
+        m["frames"].append({"at": {room.one: {"slide": float(at)}}, "seconds": 4.0, "hold": 0.0})
+    await room.moves.change(m["id"], {"runs": 0})
+    with pytest.raises(LightError):
+        await room.scenes.change(desk["id"], {"plays": "nothing"})
+    await room.scenes.change(desk["id"], {"plays": m["id"]})
+    room.moves.set_live("ask")
+    await room.scenes.go(desk["id"])
+    await room.there()
+    assert m["id"] in room.moves.playing and not room.scenes.notes, "nobody is asked again, though its camera is live"
+    await until(lambda: room.moves.next[m["id"]] == 1)
+    assert room.live() == 1, "setting off is no turn: it is seen"
+    await room.scenes.go(machine["id"])       # the next scene ends it
+    assert not room.moves.playing
+    await room.there()
+    assert abs(room.slider.worker.at["slide"] - 50) < 1
+    await room.moves.remove(m["id"])
+    await room.scenes.go(desk["id"])
+    await room.there()
+    assert room.scenes.notes == ["Its move isn’t here any more"]
+
+
 async def test_lining_up(room):
     desk, machine = await two_scenes(room)
     await room.place(13, 20, 2)

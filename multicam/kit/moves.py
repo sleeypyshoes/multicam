@@ -10,7 +10,7 @@ import asyncio
 import logging
 import time
 import uuid
-from typing import TYPE_CHECKING, Any, Iterable
+from typing import TYPE_CHECKING, Any, Iterable, Iterator
 
 from .plugins import KEY, KitError
 from .worker import HELD, number, words
@@ -25,7 +25,7 @@ SPEED = 30                  # % of the fastest it can go, until a person sets an
 SPEEDS, PACES = (2, 100), (25, 400)
 SECONDS, HOLD = (0.2, 600.0), (0.0, 600.0)
 MOST_MOVES, MOST_FRAMES = 30, 30
-REPEATS = ("once", "back")  # back: there and back, until it is stopped
+MOST_RUNS = 99              # times a move is played. 0: again and again, until it is stopped
 LEAD = 1.0                  # seconds before a turn that another camera is made live
 SETTLE = 0.3                # ... when there was no telling in advance: the picture first, then the turn
 NEAR = 0.015                # how close is there, of the whole way it can go
@@ -68,7 +68,8 @@ def read_spots(value: Any) -> list[dict[str, float] | None]:
 def read_move(m: dict[str, Any]) -> dict[str, Any]:
     """A move from the file. KeyError, TypeError, AttributeError or KitError for one that isn't right."""
     devices = [str(d) for d in m["devices"]]
-    return {"id": str(m["id"]), "name": named(m["name"]), "devices": devices, "repeat": m["repeat"] if m["repeat"] in REPEATS else "once",
+    back = m["back"] is True if "back" in m else m.get("repeat") == "back"      # until 0.28.0: "once", or "back" until it is stopped
+    return {"id": str(m["id"]), "name": named(m["name"]), "devices": devices, "back": back, "runs": times(m.get("runs", 0 if back else 1)),
             "pace": between(m["pace"], PACES, "The pace"),
             "frames": [{"at": places(f["at"], devices), "seconds": between(f["seconds"], SECONDS, "The time"),
                         "hold": between(f["hold"], HOLD, "The pause")} for f in m["frames"][:MOST_FRAMES]]}
@@ -81,6 +82,12 @@ def named(value: Any) -> str:
     return out
 
 
+def times(value: Any) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= MOST_RUNS:
+        raise KitError(f"It can play 1 to {MOST_RUNS} times, or 0 to go on until it is stopped")
+    return value
+
+
 class Moves:
     def __init__(self, kit: "Kit") -> None:
         self.kit = kit
@@ -90,6 +97,7 @@ class Moves:
         self.moves: list[dict[str, Any]] = []
         self.playing: dict[str, asyncio.Task] = {}
         self.next: dict[str, int] = {}            # which keyframe each one that plays is on its way to
+        self.legs: dict[str, dict[str, Any]] = {}      # {from, run, seconds, hold, began}: the way to that keyframe, for a playhead
         self.problems: dict[str, str] = {}
         self._held: dict[str, tuple[str, int, asyncio.TimerHandle]] = {}      # device: axis, way, when it lets go by itself
 
@@ -98,7 +106,9 @@ class Moves:
         out = []
         for m in self.moves:
             frames = [{**f, "least": round(self._least(m["frames"][i - 1]["at"], f["at"]), 1) if i else 0} for i, f in enumerate(m["frames"])]
+            leg = self.legs.get(m["id"]) if m["id"] in self.playing else None
             out.append({**m, "frames": frames, "playing": self.next.get(m["id"]) if m["id"] in self.playing else None,
+                        "leg": {**{k: v for k, v in leg.items() if k != "began"}, "gone": round(time.monotonic() - leg["began"], 2)} if leg else None,
                         "problem": self.problems.get(m["id"], "")})
         return out
 
@@ -377,21 +387,30 @@ class Moves:
         if len(self.moves) >= MOST_MOVES:
             raise KitError(f"Up to {MOST_MOVES} moves")
         self._movers(devices)
-        m = {"id": uuid.uuid4().hex[:8], "name": named(name), "devices": list(dict.fromkeys(devices)), "repeat": "once", "pace": 100, "frames": []}
+        m = {"id": uuid.uuid4().hex[:8], "name": named(name), "devices": list(dict.fromkeys(devices)), "back": False, "runs": 1, "pace": 100, "frames": []}
         self.moves.append(m)
         await self._saved()
         return m
 
     async def change(self, move_id: str, data: dict[str, Any]) -> None:
-        """{name?, repeat?, pace?}. While it plays, a new pace counts from the next keyframe."""
+        """{name?, back?: there and back, runs?: how often, 0 until it is stopped, pace?, seconds?: [for every keyframe]}. While it plays,
+        a new pace counts from the next keyframe, and so do the runs."""
         m = self.get(move_id)
         new = {}
         if "name" in data:
             new["name"] = named(data["name"])
-        if "repeat" in data:
-            if data["repeat"] not in REPEATS:
-                raise KitError("It can play once, or there and back")
-            new["repeat"] = data["repeat"]
+        if "back" in data:
+            if not isinstance(data["back"], bool):
+                raise KitError("There and back is on or off")
+            new["back"] = data["back"]
+        if "runs" in data:
+            new["runs"] = times(data["runs"])
+        if "seconds" in data:
+            if move_id in self.playing:
+                raise KitError("Stop the move first")
+            if not isinstance(data["seconds"], list) or len(data["seconds"]) != len(m["frames"]):
+                raise KitError("Its keyframes have changed in the meantime")
+            new["frames"] = [{**f, "seconds": between(s, SECONDS, "The time")} for f, s in zip(m["frames"], data["seconds"])]
         if "pace" in data:
             new["pace"] = round(between(data["pace"], PACES, "The pace"))
         m.update(new)
@@ -416,7 +435,8 @@ class Moves:
                     self.moves.remove(m)
 
     async def frame(self, move_id: str, index: Any, data: dict[str, Any]) -> None:
-        """A keyframe. index None: a new one at the end, where everything is now. Otherwise {here?: true, seconds?, hold?, remove?: true}."""
+        """A keyframe. index None: a new one where everything is now, at the end or at {time?: seconds from the start}.
+        Otherwise {here?: true, seconds?, hold?, remove?: true}."""
         m = self.get(move_id)
         if index is None or data.get("here") is True:
             here = {d: {k: round(v, 2) for k, v in device.worker.at.items()} for d, device in self._movers(m["devices"]).items() if device.worker}
@@ -426,16 +446,27 @@ class Moves:
         if index is None:
             if len(frames) >= MOST_FRAMES:
                 raise KitError(f"Up to {MOST_FRAMES} keyframes")
-            calm = 0.0
-            if frames:      # at the speeds that are set now
+            when = between(data["time"], (0.0, 1e6), "The time") if data.get("time") is not None and frames else None
+            index, left = 0, 0.0        # the keyframe it comes before, and when the one before that is left
+            for f in frames:
+                there = left + f["seconds"] if index else 0.0
+                if when is not None and there > when:      # in between: the ones after it stay when they are
+                    f["seconds"] = max(SECONDS[0], round(there - when, 2))
+                    break
+                left, index = there + f["hold"], index + 1
+            if when is None:            # at the speeds that are set now
                 slowest = min(self.kit.get(d).speed for d in m["devices"])
-                calm = self._least(frames[-1]["at"], here) * 100 / slowest
-            frames.append({"at": here, "seconds": max(1.0, round(calm, 1)), "hold": 0.0})
+                takes = max(1.0, self._least(frames[-1]["at"], here) * 100 / slowest) if frames else 1.0
+            else:
+                takes = when - left
+            frames.insert(index, {"at": here, "seconds": min(SECONDS[1], max(SECONDS[0], round(takes, 1))), "hold": 0.0})
         else:
             if not isinstance(index, int) or not 0 <= index < len(frames):
                 raise KitError("That keyframe isn't here any more")
             if data.get("remove") is True:
-                del frames[index]
+                gone = frames.pop(index)
+                if 0 < index < len(frames):      # the ones after it stay when they are
+                    frames[index]["seconds"] = min(SECONDS[1], round(frames[index]["seconds"] + gone["seconds"] + gone["hold"], 2))
             else:
                 new = dict(frames[index])
                 if "seconds" in data:
@@ -507,26 +538,41 @@ class Moves:
             if m["id"] in self.playing and device_id in m["devices"]:
                 await self.end(m["id"])
 
+    @staticmethod
+    def _steps(m: dict[str, Any]) -> Iterator[tuple[int, int, int | None]]:
+        """The keyframes in the order they are played: which run it is, the keyframe, and the one it comes from.
+        None: to the start, from wherever it is."""
+        run, last = 1, len(m["frames"]) - 1
+        yield run, 0, None
+        while True:
+            yield from ((run, i, i - 1) for i in range(1, last + 1))
+            home = m["back"]
+            if home:
+                yield from ((run, i, i + 1) for i in range(last - 1, -1, -1))
+            if m["runs"] and run >= m["runs"]:
+                return
+            run += 1
+            if not home:
+                yield run, 0, None
+
     async def _play(self, m: dict[str, Any]) -> None:
         try:
-            index, way = 0, 1
-            while True:
+            steps = self._steps(m)
+            step: tuple[int, int, int | None] | None = next(steps)
+            while step:
+                run, index, before = step
                 frame = m["frames"][index]
                 to = self._places(m, index)
-                if self.next[m["id"]] == index and index == 0 and way == 1:
+                if before is None:
                     seconds = self._together(to)                       # to the start, at the speeds that are set
                 else:
-                    before = index - way
                     seconds = max(self._least(m["frames"][before]["at"], frame["at"]), m["frames"][max(index, before)]["seconds"] * 100 / m["pace"])
                 self.next[m["id"]] = index
+                self.legs[m["id"]] = {"from": before, "run": run, "seconds": round(seconds, 2), "hold": frame["hold"], "began": time.monotonic()}
                 self.kit.changed()
                 await self._send(to, seconds, played=True)
-                last = index == len(m["frames"]) - 1 if way > 0 else index == 0
-                after = None if last and m["repeat"] == "once" else index + (-way if last else way)
-                await self._arrive(to, seconds, frame["hold"], self._places(m, after) if after is not None else None)
-                if after is None:
-                    return
-                way, index = after - index, after
+                step = next(steps, None)
+                await self._arrive(to, seconds, frame["hold"], self._places(m, step[1]) if step else None)
         except KitError as exc:
             self.problems[m["id"]] = str(exc)
             try:

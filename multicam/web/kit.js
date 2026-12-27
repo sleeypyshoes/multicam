@@ -18,6 +18,7 @@ const onStick = () => JSON.stringify(kit.devices.map((d) => [d.camera, kitMoves(
 function takeKit(msg) {
   const before = onStick();
   Object.assign(kit, { plugins: msg.plugins, devices: msg.devices, moves: msg.moves || [], live: msg.live, pretend: msg.pretend });
+  for (const m of kit.moves) if (m.leg) m.leg.since = performance.now() - m.leg.gone * 1000;      // when it set off, by this screen's own clock
   $("#kitBtn").classList.toggle("hidden", PRACTICE || !(kit.plugins.length || kit.devices.length));
   fitTopbar();
   renderKitBar();
@@ -243,7 +244,7 @@ function kitChange(d) {
 // ----- moves: keyframes that take one or more of them along
 const secondsSay = (s) => `${Math.round(s * 10) / 10} s`;
 const moveSays = (m) => (m.playing !== null ? `Playing: keyframe ${m.playing + 1} of ${m.frames.length}` : m.frames.length < 2 ? "Put everything where you want it, then add a keyframe. It needs two or more."
-  : `${m.frames.length} keyframes, ${m.repeat === "back" ? "there and back" : "once"}`);
+  : `${m.frames.length} keyframes, ${m.back ? "there and back, " : ""}${m.runs ? m.runs === 1 ? "once" : `${m.runs} times` : "on repeat"}`);
 const playButton = (m) => (m.playing !== null ? el("button", { class: "btn kit-stop", onclick: () => moveApi("POST", `/${m.id}/stop`, {}) }, icon("stop"), "Stop")
   : el("button", { class: "btn primary", disabled: m.frames.length < 2 ? "" : null, onclick: () => moveApi("POST", `/${m.id}/play`, {}) }, "Play"));
 function frameSays(m, f) {
@@ -276,8 +277,8 @@ function moveCard(m) {
     m.frames.length ? el("ol", { class: "frames" }, m.frames.map((f, i) => frameRow(m, f, i))) : null,
     m.frames.length > 1 ? el("label", { class: "light-slider" }, el("span", {}, "Pace"), pace, value) : null,
     el("div", { class: "choices" }, el("button", { class: "btn", disabled: busy, onclick: () => moveApi("POST", `/${m.id}/frame`, {}) }, icon("plus"), "Keyframe here"),
-      el("button", { class: `btn toggle${m.repeat === "back" ? " on" : ""}`, "aria-pressed": String(m.repeat === "back"),
-        onclick: () => moveApi("PATCH", `/${m.id}`, { repeat: m.repeat === "back" ? "once" : "back" }) }, "There and back"),
+      el("button", { class: `btn toggle${m.back ? " on" : ""}`, "aria-pressed": String(m.back),
+        onclick: () => moveApi("PATCH", `/${m.id}`, { back: !m.back }) }, "There and back"), runsChoice(m),
       kit.setup ? el("button", { class: "btn", onclick: async () => { if (await ask(`Remove ${m.name}?`, "Remove")) moveApi("DELETE", `/${m.id}`); } }, "Remove move") : null));
 }
 function newMove(movers) {

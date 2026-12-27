@@ -7,6 +7,7 @@ import pytest
 from test_kit import studio, until  # noqa: F401 - studio is a fixture
 
 from multicam.kit import KitError
+from multicam.kit.moves import read_move
 from multicam.manager import CameraManager
 
 MOVER = """
@@ -230,6 +231,56 @@ async def test_one_that_is_lost(rig):
     assert rig.kit.to_dict()["moves"][0]["problem"].startswith("Two") and one[1].worker.note == "stopped"
 
 
+async def test_a_move_is_played_as_often_as_a_person_says(rig):
+    one, d = await rig.add("One")
+    m = await two_frames(rig, [(one, d)], {"slide": 0}, {"slide": 10}, seconds=0.2)
+    seen = []
+    send = rig.moves._send
+
+    async def noted(to, seconds, *a, **k):
+        leg = rig.kit.to_dict()["moves"][0]["leg"]
+        seen.append((leg["run"], leg["from"], to[one]["slide"]))
+        await send(to, seconds, *a, **k)
+    rig.moves._send = noted
+    for change, expected in (({"runs": 1}, [(1, None, 0), (1, 0, 10)]),
+                             ({"runs": 3}, [(1, None, 0), (1, 0, 10), (2, None, 0), (2, 0, 10), (3, None, 0), (3, 0, 10)]),
+                             ({"runs": 2, "back": True}, [(1, None, 0), (1, 0, 10), (1, 1, 0), (2, 0, 10), (2, 1, 0)])):
+        seen.clear()
+        await rig.moves.change(m["id"], change)
+        await rig.moves.play(m["id"])
+        await until(lambda: not rig.moves.playing)
+        assert seen == expected
+    assert rig.kit.to_dict()["moves"][0]["leg"] is None
+    seen.clear()
+    await rig.moves.change(m["id"], {"runs": 0})
+    await rig.moves.play(m["id"])
+    await until(lambda: len(seen) > 4)
+    await rig.moves.change(m["id"], {"runs": 1})       # enough: it ends after this run
+    await until(lambda: not rig.moves.playing)
+    assert read_move({**m, "repeat": "back", "back": None})["back"] is False
+    old = {k: v for k, v in m.items() if k not in ("back", "runs")}
+    assert [(x["back"], x["runs"]) for x in (read_move({**old, "repeat": r}) for r in ("once", "back"))] == [(False, 1), (True, 0)], "from an older file"
+
+
+async def test_keyframes_are_put_where_they_belong_in_time(rig):
+    one, d = await rig.add("One")
+    m = await two_frames(rig, [(one, d)], {"slide": 0}, {"slide": 50}, seconds=4)
+    await rig.moves.frame(m["id"], 0, {"hold": 1})
+
+    def times():
+        return [(f["at"][one]["slide"], f["seconds"]) for f in m["frames"][1:]]
+    await rig.moves.go(one, {"slide": 20})
+    await until(lambda: d.worker.at["slide"] == 20)
+    await rig.moves.frame(m["id"], None, {"time": 3})
+    assert times() == [(20, 2), (50, 2)], "the last one is still reached after 5 seconds"
+    await rig.moves.frame(m["id"], None, {"time": 8})
+    assert times() == [(20, 2), (50, 2), (20, 3)]
+    await rig.moves.frame(m["id"], 1, {"remove": True})
+    assert times() == [(50, 4), (20, 3)]
+    await rig.moves.change(m["id"], {"seconds": [1, 2.5, 6]})
+    assert times() == [(50, 2.5), (20, 6)]
+
+
 async def test_a_take_says_when_a_camera_turned(rig):
     one, d = await rig.add("One")
     await rig.kit.change(one, camera=rig.cams[0])
@@ -256,7 +307,7 @@ async def test_the_picture_leaves_before_a_turn(rig):
     rig.switcher.cut(rig.cams[0])
     m = await two_frames(rig, [(one, d)], {"slide": 0}, {"slide": 50}, seconds=0.6)
     assert rig.switcher.live().id == rig.cams[0], "it has only gone one way"
-    await rig.moves.change(m["id"], {"repeat": "back"})
+    await rig.moves.change(m["id"], {"back": True, "runs": 0})
     turned = []
     real = rig.switcher.cut
     rig.switcher.cut = lambda *a, **k: (turned.append((d.worker.at["slide"], a[0] if a else None)), real(*a, **k))[1]
@@ -357,7 +408,7 @@ async def test_the_picture_with_a_countdown_and_with_no_other_camera(rig):
     rig.switcher.configure(on=True, countdown=True, countdown_seconds=0.5)
     m = await two_frames(rig, [(one, d)], {"slide": 0}, {"slide": 50}, seconds=2)
     await rig.moves.frame(m["id"], 0, {"hold": 0.5})
-    await rig.moves.change(m["id"], {"repeat": "back"})
+    await rig.moves.change(m["id"], {"back": True, "runs": 0})
     await rig.moves.play(m["id"])
     await until(lambda: rig.moves.next[m["id"]] == 1)
     rig.switcher.cut(rig.cams[0], countdown=False)
@@ -388,8 +439,9 @@ async def test_what_isnt_right_is_refused(rig):
     for index, data in ((4, {"hold": 1}), (0, {"hold": "long"}), ("0", {"hold": 1})):
         with pytest.raises(KitError):
             await rig.moves.frame(m["id"], index, data)
-    with pytest.raises(KitError):
-        await rig.moves.change(m["id"], {"name": "New", "repeat": "always"})
+    for wrong in ({"runs": "always"}, {"runs": 100}, {"runs": True}, {"back": 1}, {"seconds": [1, 2]}):
+        with pytest.raises(KitError):
+            await rig.moves.change(m["id"], {"name": "New", **wrong})
     assert m["name"] == "A"
     await rig.moves.frame(m["id"], 0, {"remove": True})
     assert m["frames"] == []

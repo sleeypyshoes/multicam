@@ -236,10 +236,19 @@ function sceneCard(s) {
   el("form", { class: "scene-rename", autocomplete: "off", onsubmit: (e) => { e.preventDefault(); change({ name: e.target.elements.name.value, project: e.target.elements.project.value }); } },
     el("input", { name: "name", maxlength: 40, required: "", value: s.name, "aria-label": `Name of ${s.name}` }),
     el("input", { name: "project", maxlength: 80, value: s.project, placeholder: "Any project", "aria-label": `Project of ${s.name}` }), el("button", { class: "btn", type: "submit" }, "Rename")),
-  secondsChoice(s.seconds, (n) => change({ seconds: n })),
+  secondsChoice(s.seconds, (n) => change({ seconds: n })), scenePlays(s, change),
   el("div", { class: "choices" }, el("button", { class: "btn", onclick: () => saveAgain(s) }, "Save again as it is now"),
     photoButton(s.room ? "New photo" : "Add a photo", async (jpeg) => { try { await sendPhoto(s.id, jpeg); } catch (e) { toast(e.message, "error"); } }),
     el("button", { class: "btn", onclick: async () => { if (await ask(`Delete the scene ${s.name}?`, "Delete")) sceneApi("DELETE", `/${s.id}`); } }, "Delete")));
+}
+/** The move with keyframes that it starts, if there are any (kit/moves.py). */
+function scenePlays(s, change) {
+  const moves = kit.moves.filter((m) => m.frames.length > 1);
+  if (!moves.length && !s.plays) return null;
+  const select = el("select", { "aria-label": `Move that ${s.name} starts`, onchange: (e) => change({ plays: e.target.value }) }, el("option", { value: "" }, "No move"),
+    moves.map((m) => el("option", { value: m.id }, m.name)), s.plays && !moves.some((m) => m.id === s.plays) ? el("option", { value: s.plays }, "Removed") : null);
+  select.value = s.plays;
+  return el("label", { class: "kit-choice" }, el("span", {}, "Then play"), select);
 }
 async function saveAgain(s) {
   if (!await ask(`Change ${s.name} to how everything is now?`, "Change it")) return;

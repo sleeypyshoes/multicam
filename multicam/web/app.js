@@ -909,7 +909,7 @@ function closeFocus() {
   detachView($("#focusImg"));
   $("#focus").classList.add("hidden");
   renderGrid();
-  if (liveOn()) closeStick(); else placeStick();
+  closeStick();
 }
 
 function stepFocus(dir) {
@@ -922,6 +922,7 @@ function stepFocus(dir) {
 }
 
 function renderFocus() {
+  if (stick.on && stick.on !== state.focusId) closeStick();
   fillStickOpen();
   const cam = focusCam();
   if (!cam) return closeFocus();
