@@ -646,6 +646,28 @@ async def test_a_long_move_goes_on_after_one_was_lost(rig, monkeypatch):
     assert rig.kit.to_dict()["moves"][0]["problem"].startswith("Two"), "it stays away"
 
 
+async def test_a_long_move_waits_for_one_that_takes_long_to_close(rig):
+    """Its program has said goodbye but isn't gone yet, as on Windows: from then on it isn't there."""
+    one, two = await rig.add("One"), await rig.add("Two")
+    m = await two_frames(rig, [one, two], {"slide": 0}, {"slide": 30}, seconds=0.3)
+    await rig.moves.change(m["id"], {"back": True, "runs": 0})
+    await rig.moves.play(m["id"])
+    await until(lambda: rig.moves.next[m["id"]] == 1)
+    link, close = two[1].worker.link, two[1].worker.link.close
+
+    async def slowly():
+        await asyncio.sleep(2)
+        await close()
+    link.close = slowly
+    gone = asyncio.create_task(two[1].stop())
+    await until(lambda: one[1].worker.note == "stopped")
+    assert not gone.done() and rig.kit.to_dict()["moves"][0]["problem"].endswith("goes on when it’s back") and rig.moves.playing
+    await gone
+    two[1].start()
+    await until(lambda: two[1].ready and two[1].worker.note.startswith("move"))
+    await rig.kit.halt()
+
+
 async def test_a_long_move_waits_for_one_lost_between_two_positions(rig, monkeypatch):
     """Just as the way to the next position is worked out, not while something moves."""
     one, two = await rig.add("One"), await rig.add("Two")
