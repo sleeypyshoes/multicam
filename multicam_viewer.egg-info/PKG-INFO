@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: multicam-viewer
-Version: 0.23.0
+Version: 0.37.0
 Summary: Free and open-source multicam live viewer for Sony cameras, built for a Raspberry Pi touchscreen.
 License: MIT
 Requires-Python: >=3.11
@@ -60,9 +60,16 @@ for a slim Raspberry Pi touchscreen monitor (Pi 5 / CM5 with a ~7" screen).
 - **Preview fps** on each picture: how smoothly it reaches this screen (not the recording's frame rate)
 - **Hold** a camera (the padlock): its settings and focus can't be changed from any screen
 - **Lights**: SmallRig Bluetooth lights on and off, brightness, warmth and colour, with looks to bring back. New, and not yet
-  tried on a real light: see [docs/lights.md](docs/lights.md)
+  tried on a real light: see [docs/lights.md](docs/lights.md). Lights in your Home Assistant can join them,
+  and LED strips on a WLED controller, with their effects and slow animations that every light shares
+- **Scenes**: lights, gimbals, sliders and the live camera saved under one name, and brought back with one press. New, and tried
+  with pretend kit only: see [docs/scenes.md](docs/scenes.md)
+- **One set-up on two computers**, with GORILLAGEAR Studio: your cameras, lights and scenes come along. Tried with pretend kit only: see [docs/carry.md](docs/carry.md)
 - Add, edit, reorder and remove cameras on the device; settings are saved
 - A simulated camera so you can try everything without a camera
+- **Kit from plug-ins**: add your own cameras, lights, sliders and other devices with
+  plug-ins you can make with your own AI in GORILLAGEAR Studio. New, and tried
+  on one real gimbal so far, a DJI RS 4: see [docs/kit.md](docs/kit.md)
 
 | Camera | How it connects | Status |
 |---|---|---|
@@ -133,6 +140,9 @@ Settings are in `~/.multicam`. The Mac app is new: it is tested on GitHub's Macs
 update itself: download the new version and replace the old one. To build it: `scripts/build-video.py`, then `scripts/build-mac.py`.
 
 ## Phones and tablets
+
+In the Studio app on an iPad, iPhone or Android device, its own camera is in the list by itself, turned off:
+[docs/own-camera.md](docs/own-camera.md) says how the app and Multicam talk.
 
 Cameras > **Phones and tablets on this Wi-Fi** (off by default) lets any phone
 or tablet on the same Wi-Fi open the viewer in its browser: it shows the

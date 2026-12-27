@@ -505,8 +505,10 @@ async def test_a_small_picture_of_each_position(rig):
     cam.frames, cam.state.connected = FrameBuffer(), True
     big = io.BytesIO()
     Image.new("RGB", (1280, 720), "red").save(big, "JPEG")
+    look, rig.moves.look = rig.moves.look, lambda _camera: None      # the pretend camera may have one already
     await rig.moves.frame(m["id"], None, {})
     assert "pic" not in m["frames"][0], "it works without a picture"
+    rig.moves.look = look
     await cam.frames.put(big.getvalue())
     cam.rotation = 90
     await rig.moves.frame(m["id"], None, {})
@@ -598,3 +600,164 @@ async def test_another_order(rig):
     assert [f["name"] for f in m["frames"]] == ["C", "B", "A"], "the first free letter"
     old = read_move({"id": "1", "name": "Old", "devices": [one], "pace": 100, "frames": [{"at": {}, "seconds": 1, "hold": 0}, {"at": {}, "seconds": 1, "hold": 0, "name": "A"}]})
     assert [f["name"] for f in old["frames"]] == ["B", "A"] and old["frames"][0]["ease"] == 1.0
+
+
+async def test_a_long_move_waits_for_one_that_checks_where_it_is(rig, monkeypatch):
+    """Only where it stands still anyway, and not for ever."""
+    one, d = await rig.add("One")
+    m = await two_frames(rig, [(one, d)], {"slide": 0}, {"slide": 10}, seconds=0.2)
+    await rig.moves.change(m["id"], {"back": True, "runs": 0, "ease": 0})
+    await rig.moves.play(m["id"])
+    await until(lambda: rig.moves.next[m["id"]] == 1)
+    wants = [True]
+    monkeypatch.setattr(type(d.worker), "rest", property(lambda _: wants[0], lambda _, value: None), raising=False)
+    was = d.order
+    await asyncio.sleep(1)
+    assert d.order == was and rig.moves.playing, "it stands at a turn"
+    wants[0] = False
+    await until(lambda: d.order > was + 2)
+    await rig.kit.halt()
+    assert not rig.moves.playing
+
+
+async def test_a_long_move_goes_on_after_one_was_lost(rig, monkeypatch):
+    one, two = await rig.add("One"), await rig.add("Two")
+    m = await two_frames(rig, [one, two], {"slide": 0}, {"slide": 30}, seconds=0.3)
+    await rig.moves.change(m["id"], {"back": True, "runs": 0})
+    await rig.moves.play(m["id"])
+    await until(lambda: rig.moves.next[m["id"]] == 1)
+    await two[1].stop()
+    await until(lambda: one[1].worker.note == "stopped")
+    assert rig.kit.to_dict()["moves"][0]["problem"].endswith("goes on when it’s back") and rig.moves.playing
+    two[1].start()
+    await until(lambda: two[1].ready and two[1].worker.note.startswith("move") and one[1].worker.note.startswith("move"))
+    assert rig.kit.to_dict()["moves"][0]["problem"] == ""
+    await two[1].stop()
+    await until(lambda: one[1].worker.note == "stopped")
+    await rig.kit.halt(two[0])
+    await until(lambda: not rig.moves.playing and not rig.kit.to_dict()["moves"][0]["problem"])
+    two[1].start()
+    await until(lambda: two[1].ready)
+    monkeypatch.setattr("multicam.kit.moves.BACK", 0.2)
+    await rig.moves.play(m["id"])
+    await until(lambda: rig.moves.next[m["id"]] == 1)
+    await two[1].stop()
+    await until(lambda: not rig.moves.playing)
+    assert rig.kit.to_dict()["moves"][0]["problem"].startswith("Two"), "it stays away"
+
+
+async def test_nothing_sets_off_with_its_motors_off(rig, monkeypatch):
+    """Both stand still and say why. Positions can still be added, once it has said where the hand left it."""
+    monkeypatch.setattr("multicam.kit.moves.BY_HAND", 0.1)
+    one, two = await rig.add("One"), await rig.add("Two")
+    m = await two_frames(rig, [one, two], {"slide": 0}, {"slide": 100}, seconds=5)
+    await rig.moves.change(m["id"], {"back": True, "runs": 0})
+    await rig.moves.play(m["id"])
+    await until(lambda: rig.moves.next[m["id"]] == 1)
+    say = one[1].worker._said
+    monkeypatch.setattr(one[1].worker, "_said", lambda what, m: None if what == "note" else say(what, m))      # its own notes would end it
+    say("note", {"text": "Its motors are off", "off": True})
+    await until(lambda: not rig.moves.playing)
+    assert rig.kit.to_dict()["moves"][0]["problem"] == "One: Its motors are off" and rig.kit.to_dict()["devices"][0]["off"] == "Its motors are off"
+    await until(lambda: two[1].worker.note == "stopped")
+    for wrong in (rig.moves.play(m["id"]), rig.moves.go(one[0], {"slide": 5}), rig.moves.drive(one[0], {"slide": 1}), rig.moves.go_to(m["id"], 0)):
+        with pytest.raises(KitError, match="motors are off"):
+            await wrong
+    assert two[1].worker.note == "stopped", "the other one doesn't go alone"
+    await rig.moves.frame(m["id"], None, {})
+    assert len(m["frames"]) == 3
+    say("note", {"text": ""})
+    await rig.moves.go(one[0], {"slide": 5})
+
+
+PLAYS = MOVER + """
+places, playing = [], []
+async def connect_too():
+    say("can", can=["move", "stop", "put", "run"])
+async def on_put(m):
+    now()
+    places[:] = m["places"]
+    going[:] = [time.monotonic(), 0.1, dict(at), places[0]]
+    say("note", text="put %d" % len(places))
+    asyncio.get_running_loop().call_later(0.2, lambda: say("path", state="ready"))
+async def on_run(m):
+    now()
+    going.clear()
+    say("note", text="run %s %s" % (m["seconds"], m["back"]))
+    playing[:] = [asyncio.create_task(run(m["seconds"], m["back"]))]
+async def run(seconds, back):
+    turned = False
+    while True:
+        for i in (range(len(seconds))[::-1] if turned else range(len(seconds))):
+            began, a, b = time.monotonic(), places[i + turned], places[i + (not turned)]
+            while (part := (time.monotonic() - began) / seconds[i]) < 1:
+                at.update({k: a[k] + (b[k] - a[k]) * part for k in b})
+                say("path", state="running", leg=i, part=part, back=turned)
+                await asyncio.sleep(0.05)
+            at.update(b)
+        if not back:
+            say("path", state="done")
+            return
+        turned = not turned
+async def on_stop(m):
+    now()
+    going.clear()
+    for t in playing: t.cancel()
+    say("note", text="stopped")
+""".replace("nothing", "")
+PLAYS = PLAYS.replace('say("can", can=["move", "stop"])', 'say("can", can=["move", "stop", "put", "run"])').replace("async def connect_too():\n    say(\"can\", can=[\"move\", \"stop\", \"put\", \"run\"])\n", "")
+
+
+async def test_one_that_plays_by_itself_leads_the_others(rig, studio, monkeypatch):  # noqa: F811
+    """Its positions are put on it, it plays them, and the other one is where it should be all the way."""
+    for name, value in {"OWN_BEAT": 1.0, "OWN_STARTS": 0.0, "OWN_SOFT": (0.0, 0.0), "OWN_TURN": 0.0, "OWN_AHEAD": 0.0}.items():
+        monkeypatch.setattr(f"multicam.kit.moves.{name}", value)
+    studio.add("mine.plays", "slider", {"how": "none"}, PLAYS)
+    await rig.kit.apply()
+    lead = await rig.kit.add("mine.plays", "Lead", {})
+    await until(lambda: lead.ready and lead.worker.at)
+    other, o = await rig.add("Other")
+    one = lead.entry["id"]
+    m = await rig.moves.add("Both", [one, other])
+    for x, y in ((0, 100), (50, 50), (100, 80)):
+        await rig.moves.frame(m["id"], None, {"at": {one: {"slide": x}, other: {"slide": y}}})
+    await rig.moves.change(m["id"], {"seconds": [1, 1, 1.4], "back": True, "runs": 1, "ease": 0})
+    notes, off = [], []
+    await rig.moves.play(m["id"])
+
+    async def watch():
+        while rig.moves.playing:
+            if lead.worker.note and lead.worker.note not in notes:
+                notes.append(lead.worker.note)
+            if lead.worker.path.get("state") == "running":
+                x = lead.worker.at["slide"]
+                off.append(abs((100 - x if x < 50 else 50 + (x - 50) * 0.6) - o.worker.at["slide"]))
+            await asyncio.sleep(0.02)
+    await asyncio.wait_for(watch(), 15)
+    assert not rig.moves.problems and notes[:2] == ["put 3", "run [1, 2] True"], (rig.moves.problems, notes)
+    assert len(off) > 80 and sorted(off)[len(off) * 9 // 10] < 15, off
+    await until(lambda: lead.worker.note == "stopped")
+
+    # Once, and back to the start for the second time
+    await rig.moves.change(m["id"], {"back": False, "runs": 2, "seconds": [1, 1, 1]})
+    await rig.moves.play(m["id"])
+    await until(lambda: rig.moves.legs[m["id"]]["run"] == 2 and rig.moves.legs[m["id"]]["from"] == 0)
+    await rig.moves.go(one, {"slide": 5})
+    assert not rig.moves.playing, "a person takes over"
+
+    # Out of reach on its way: nothing can stop it from here, so that is said
+    monkeypatch.setattr("multicam.kit.moves.BACK", 0.2)
+    await rig.moves.play(m["id"])
+    await until(lambda: lead.worker.note.startswith("run") and rig.moves.legs[m["id"]]["from"] == 0 and rig.moves.next[m["id"]] == 1)
+    await asyncio.sleep(0.5)
+    await lead.stop()
+    await until(lambda: not rig.moves.playing)
+    assert "Lead may still be moving by itself" in rig.kit.to_dict()["moves"][0]["problem"]
+    lead.start()
+    await until(lambda: lead.ready and lead.worker.at)
+
+    # A pause on the way isn't something that it can do
+    await rig.moves.frame(m["id"], 1, {"hold": 0.1})
+    await rig.moves.play(m["id"])
+    await until(lambda: lead.worker.note.startswith("move") and rig.moves.legs[m["id"]]["from"] == 0)
+    await rig.kit.halt()

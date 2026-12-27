@@ -132,7 +132,7 @@ class Device:
         secrets = plugin.secrets() if plugin else set(self.entry["options"]) - {"address"}
         return {"id": self.entry["id"], "name": self.entry["name"], "plugin": self.entry["plugin"], "device": self.entry["device"],
                 "status": "ready" if self.ready else "off" if not plugin else "starting" if self.trying else "away",
-                "problem": "" if self.ready else self.problem, "note": w.note if w else "", "battery": w.battery if w else None,
+                "problem": "" if self.ready else self.problem, "note": w.note if w else "", "off": w.off if w and self.ready else "", "battery": w.battery if w else None,
                 "can": w.can if w else [], "controls": w.controls if w else [], "values": w.values if w else {},
                 "beside": self.entry.get("beside") is True, "axes": w.axes if w else [],
                 "at": {k: round(v, 1) for k, v in w.at.items()} if w else {}, "speed": self.speed, "camera": self.camera,
@@ -291,7 +291,7 @@ class Kit:
         return w
 
     def moving(self) -> bool:
-        return bool(self.moves.playing) or any(d.ready and d.moves_until > time.monotonic() for d in self.devices)
+        return bool(set(self.moves.playing) - self.moves.waiting) or any(d.ready and d.moves_until > time.monotonic() for d in self.devices)
 
     # ----- what screens see ---------------------------------------------------------
     def to_dict(self) -> dict[str, Any]:
@@ -395,13 +395,14 @@ class Kit:
 
     async def halt(self, device_id: str | None = None) -> None:
         """Stop: this one, or everything that can move, all at once."""
-        if device_id and not self.get(device_id).ready:
+        waiting = [m for m in self.moves.moves if m["id"] in self.moves.playing and device_id in m["devices"]]      # one that was lost, in a move that would go on
+        if device_id and not self.get(device_id).ready and not waiting:
             raise KitError(self.get(device_id).problem or "Not connected yet")
         if not device_id:
             self.on_halt()
         ids = {device_id} if device_id else {d.entry["id"] for d in self.devices if d.ready and d.worker and "stop" in d.worker.can}
         for m in self.moves.moves:      # and whatever moves together with it
-            if m["id"] in self.moves.playing and ids & set(m["devices"]):
+            if m["id"] in self.moves.playing and (not device_id or ids & set(m["devices"])):
                 self.moves.playing.pop(m["id"]).cancel()
                 ids |= set(m["devices"])
         self.changed()

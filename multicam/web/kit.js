@@ -175,7 +175,7 @@ function kitCard(d) {
   const says = kitSays(d);
   return el("section", { class: "light-card kit-card", "data-device": d.id },
     el("div", { class: "light-head" }, el("div", {}, el("b", {}, d.name),
-      says ? el("span", { class: "light-problem" }, says) : d.note || d.battery !== null
+      says || d.off ? el("span", { class: "light-problem" }, says || d.off) : d.note || d.battery !== null
         ? el("span", { class: "hint" }, [d.note, d.battery !== null ? `Battery ${d.battery}%` : ""].filter(Boolean).join(" · ")) : null),
     d.can.includes("stop") && d.status === "ready" ? kitStop(d) : null),
     ...(kit.setup ? [el("div", { class: "choices" }, el("button", { class: "btn", onclick: () => { kit.changing = d.id; renderKit(); } }, "Change"),
@@ -298,7 +298,7 @@ function renderMoves() {
 }
 
 // Built again only when what there is has changed, never for a new value: nothing moves under a finger
-const kitShape = (d) => [d.id, d.name, d.status, d.problem, d.note, d.battery, d.can, d.controls, d.beside, d.axes, d.camera, kit.setup && state.cameras.map((c) => [c.id, c.name])];
+const kitShape = (d) => [d.id, d.name, d.status, d.problem, d.note, d.off, d.battery, d.can, d.controls, d.beside, d.axes, d.camera, kit.setup && state.cameras.map((c) => [c.id, c.name])];
 function renderKit() {
   const any = kit.devices.length > 0, moving = kit.devices.filter((d) => d.status === "ready" && d.can.includes("stop"));
   const lives = kit.setup && kit.devices.some((d) => d.axes.length);

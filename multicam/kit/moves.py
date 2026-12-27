@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import io
 import logging
+import math
 import re
 import time
 import uuid
@@ -37,6 +38,22 @@ SETTLE = 0.3                # ... when there was no telling in advance: the pict
 NEAR = 0.015                # how close is there, of the whole way it can go
 LATE = 3.0                  # seconds it may take longer than it should
 STEP = 0.05
+REST = 4.0                  # seconds that a move waits at most where it stands still, for one that wants to see where it really is
+BY_HAND = 1.5               # seconds that one that is moved by hand, with its motors off, has to begin to look where it is
+# One that plays the positions by itself (put and run in its plug-in), which the others then follow
+OWN_MOST = 7                # positions
+OWN_SECONDS = (1, 59)       # whole seconds from one to the next
+# Measured on a Shark Slider Nano II, and put right on the way from what it says
+OWN_BEAT = 0.9013           # how long one of its seconds is
+OWN_STARTS = 0.45           # seconds from the order to play until it moves
+OWN_SOFT = (1.4, 1.6)       # seconds it takes to pick up speed, and to slow down
+OWN_AHEAD = 0.2             # seconds that the others are told ahead of it, as they take a moment to follow (not measured on real ones)
+OWN_TURN = 1.04             # seconds it stands still at a turn
+OWN_QUIET = 4.0             # seconds without a word from it until it counts as lost
+OWN_WAIT = 90.0             # seconds to put the positions on it, at most, as it drives to each that isn't on it yet
+OFF_BEAT = 0.08             # seconds that the others may be out of step with it before they are told again
+FOUND = 8.0                 # ... and to find out
+BACK = 60.0                 # seconds that a move waits for one that was lost, if it is one that plays more than once
 STICK, AHEAD = 0.6, 1.5     # seconds a joystick counts as held after a screen last said so, and that each move from it goes on for
 PICTURE = (320, 180)        # a position's small picture fits in this
 PICTURE_ID = re.compile(r"[0-9a-f]{8}")
@@ -141,6 +158,8 @@ class Moves:
         self.next: dict[str, int] = {}            # which keyframe each one that plays is on its way to
         self.legs: dict[str, dict[str, Any]] = {}      # {from, run, seconds, hold, began}: the way to that keyframe, for a playhead
         self.problems: dict[str, str] = {}
+        self.waiting: set[str] = set()            # moves that stand still until one that was lost is there again
+        self.beat: dict[tuple[str, int], float] = {}      # {(device, seconds set): how long that really takes} for one that plays by itself
         self.turned: dict[str, float] = {}        # when each camera last turned round
         self._held: dict[str, tuple[str, int, asyncio.TimerHandle]] = {}      # device: axis, way, when it lets go by itself
 
@@ -166,6 +185,22 @@ class Moves:
                 raise KitError(f"{device.entry['name']} doesn't move")
             out[d] = device
         return out
+
+    def _can(self, ids: Iterable[str]) -> dict[str, "Device"]:
+        """The same, for setting off: none of them has its motors off."""
+        out = self._movers(ids)
+        for device in out.values():
+            if device.worker and device.worker.off:
+                raise KitError(f"{device.entry['name']}: {device.worker.off}")
+        return out
+
+    async def _by_hand(self, ids: Iterable[str]) -> None:
+        """One whose motors are off is moved by hand, and says a moment later where it is."""
+        if any(d.worker and d.worker.off for d in self._movers(ids).values()):
+            for looks, longest in ((True, BY_HAND), (False, FOUND)):      # until it has begun to look, and until it knows
+                end = time.monotonic() + longest
+                while time.monotonic() < end and any(d.worker and d.worker.off and d.worker.rest for d in self._movers(ids).values()) != looks:
+                    await asyncio.sleep(STEP)
 
     @staticmethod
     def _within(device: "Device", to: dict[str, Any]) -> dict[str, float]:
@@ -248,6 +283,7 @@ class Moves:
             raise KitError("There is no such place")
         spots = device.entry.setdefault("spots", [None] * SPOTS)
         if keep is True:
+            await self._by_hand([device_id])
             spots[index] = {k: round(v, 2) for k, v in device.worker.at.items()}
             await self._saved()
         elif spots[index] is None:
@@ -304,7 +340,7 @@ class Moves:
     async def _send(self, to: Places, seconds: float, ways: dict[str, dict[str, int]] | None = None, played: bool = False,
                     ease: dict[str, Any] | None = None) -> None:
         """ease: {in, out: seconds to pick up speed and to slow down, from, to: Places with how fast each goes at the start and at the end}"""
-        devices = self._movers(to)
+        devices = self._can(to)
         now = {d: dict(device.worker.at) for d, device in devices.items() if device.worker}
         orders = {d: device.order for d, device in devices.items()}
         turning = self._turning(now, to, {d: device.heading for d, device in devices.items()}, ways)
@@ -554,8 +590,9 @@ class Moves:
             if not here:
                 raise KitError("Say where it goes")
         elif index is None or data.get("here") is True:
+            await self._by_hand(m["devices"])
             leave = self.left_alone(m["devices"])
-            here = {d: {k: round(v, 2) for k, v in device.worker.at.items() if k not in leave[d]} for d, device in self._movers(m["devices"]).items() if device.worker}
+            here = {d: {k: round(v, 2) for k, v in self._within(device, device.worker.at).items() if k not in leave[d]} for d, device in self._movers(m["devices"]).items() if device.worker}
         if move_id in self.playing:
             raise KitError("Stop the move first")
         if index is None and len(m["frames"]) >= MOST_FRAMES:
@@ -567,7 +604,7 @@ class Moves:
             if move_id in self.playing or index is not None and index >= len(m["frames"]):      # in the meantime
                 await self._tear([pic])
                 raise KitError("Its positions have changed in the meantime")
-        frames = m["frames"]
+        frames, marks = m["frames"], not isinstance(data.get("at"), dict) and (index is None or data.get("here") is True)
         if index is None:
             when = between(data["time"], (0.0, 1e6), "The time") if data.get("time") is not None and frames else None
             index, left = 0, 0.0        # the keyframe it comes before, and when the one before that is left
@@ -603,6 +640,15 @@ class Moves:
                 frames[index] = new
         await self._saved()
         await self._tear(was)
+        if marks:      # one that plays by itself keeps it at once
+            i = next((i for i, f in enumerate(m["frames"]) if f["at"] is here), None)
+            for d in here if i is not None else ():
+                device = self.kit.get(d)
+                if device.ready and device.worker and "mark" in device.worker.can:
+                    try:
+                        await device.do("mark", index=i)
+                    except KitError as exc:
+                        log.info("kit: a position isn't on %s yet: %s", device.entry["name"], exc)
 
     async def _saved(self) -> None:
         self.kit.changed()
@@ -634,7 +680,7 @@ class Moves:
             return
         if len(m["frames"]) < 2:
             raise KitError("A move needs two positions or more")
-        self._movers(m["devices"])
+        self._can(m["devices"])
         for other in self.moves:
             if other["id"] in self.playing and (both := set(other["devices"]) & set(m["devices"])):
                 raise KitError(f"{self.kit.get(both.pop()).entry['name']} is in {other['name']}, which is playing. Stop that first")
@@ -734,24 +780,35 @@ class Moves:
 
     async def _play(self, m: dict[str, Any]) -> None:
         try:
+            if own := self._own(m):
+                await self._play_own(m, own)
+                return
             steps = self._steps(m)
             step: tuple[int, int, int | None] | None = next(steps)
+            then = next(steps, None)
             passing: Places = {}
+            again = True      # its way there doesn't start at a position of the move
             while step:
                 run, index, before = step
+                again = again or before is None
                 frame = m["frames"][index]
                 to = self._places(m, index)
-                ease = {"in": frame["ease"] if before is None else m["frames"][before]["ease"], "out": frame["ease"], "from": passing}
+                ease = {"in": frame["ease"] if again or before is None else m["frames"][before]["ease"], "out": frame["ease"], "from": passing}
                 # To the start: at the speeds that are set
-                seconds = eased(self._together(to), ease["in"], ease["out"]) if before is None else self._takes(m, before, index)
-                then = next(steps, None)
+                seconds = eased(self._together(to), ease["in"], ease["out"]) if again or before is None else self._takes(m, before, index)
                 passing = ease["to"] = self._passing(m, step, then)
                 self.next[m["id"]] = index
-                self.legs[m["id"]] = {"from": before, "run": run, "seconds": round(seconds, 2), "hold": frame["hold"], "began": time.monotonic()}
+                self.legs[m["id"]] = {"from": None if again else before, "run": run, "seconds": round(seconds, 2), "hold": frame["hold"], "began": time.monotonic()}
                 self.kit.changed()
-                await self._send(to, seconds, played=True, ease=ease)
-                step = then
-                await self._arrive(to, seconds, frame["hold"], self._places(m, step[1]) if step else None, bool(passing))
+                try:
+                    await self._send(to, seconds, played=True, ease=ease)
+                    await self._arrive(to, seconds, frame["hold"], self._places(m, then[1]) if then else None, bool(passing))
+                except KitError as exc:
+                    if m["runs"] == 1 or not await self._back(m, str(exc)):
+                        raise
+                    again, passing = True, {}
+                    continue
+                step, then, again = then, next(steps, None), False
         except KitError as exc:
             self.problems[m["id"]] = str(exc)
             try:
@@ -759,6 +816,8 @@ class Moves:
             except KitError:
                 pass
         except asyncio.CancelledError:
+            if self.playing.get(m["id"]) is None:
+                self.problems.pop(m["id"], None)      # it was waiting for one that was lost
             raise
         except Exception:  # noqa: BLE001 - whatever went wrong, nothing is left moving
             log.exception("the move %s", m["id"])
@@ -768,6 +827,210 @@ class Moves:
             if self.playing.get(m["id"]) is asyncio.current_task():
                 del self.playing[m["id"]]
             self.kit.changed()
+
+    # ----- moves that a device plays by itself --------------------------------------------
+    def _own(self, m: dict[str, Any]) -> list[str]:
+        """Those in it that keep the positions themselves and play them, so that nothing adds up over the hours. None of them, if the move
+        has something that they can't do."""
+        frames, last = m["frames"], len(m["frames"]) - 1
+        if len(frames) > OWN_MOST or any(f["hold"] for f in (frames if m["back"] else frames[1:-1])) or any(self._takes(m, i - 1, i) > OWN_SECONDS[1] for i in range(1, last + 1)):
+            return []
+        places = [self._places(m, i) for i in range(last + 1)]
+        return [d for d in m["devices"] if "run" in self._movers([d])[d].worker.can and all(d in p for p in places)]      # type: ignore[union-attr]
+
+    async def _play_own(self, m: dict[str, Any], own: list[str]) -> None:
+        run, again = 1, True
+        while True:
+            try:
+                if again or not m["back"]:
+                    await self._own_start(m, own, run)
+                run = await self._own_way(m, own, run)
+                again = False
+            except KitError as exc:
+                run = self.legs[m["id"]]["run"]
+                why = str(exc)
+                if self.legs[m["id"]]["from"] is not None and (lost := [self.kit.get(d).entry["name"] for d in own if not self.kit.get(d).ready]):
+                    why += f". {lost[0]} may still be moving by itself: stop it with its own button"
+                if m["runs"] == 1 or not await self._back(m, why):
+                    raise KitError(why) from exc
+                again = True
+                continue
+            if m["runs"] and run >= m["runs"]:
+                return
+            run, again = run + 1, True
+
+    def _own_paths(self, own: list[str]) -> dict[str, dict[str, Any]]:
+        return {d: device.worker.path for d, device in self._can(own).items() if device.worker}
+
+    async def _own_start(self, m: dict[str, Any], own: list[str], run: int) -> None:
+        """Everything goes to the first position. What isn't on the device yet is put there on the way."""
+        places = [self._places(m, i) for i in range(len(m["frames"]))]
+        devices, others = self._can(m["devices"]), {d: p for d, p in places[0].items() if d not in own}
+        self.next[m["id"]] = 0
+        self.legs[m["id"]] = {"from": None, "run": run, "seconds": 0.0, "hold": m["frames"][0]["hold"], "began": time.monotonic()}
+        self.kit.changed()
+        if self._cut_away({devices[d].camera for d in own if devices[d].camera}, now=True):
+            await asyncio.sleep(SETTLE)
+        for d in own:
+            devices[d].order += 1
+            await devices[d].do("put", places=[p[d] for p in places])
+        seconds, end = None if others else 0.0, time.monotonic() + OWN_WAIT
+        while any(p.get("state") != "ready" for p in self._own_paths(own).values()):
+            puts = next((p["putting"] for p in self._own_paths(own).values() if p.get("state") == "putting"), None)
+            if puts != self.legs[m["id"]].get("putting"):
+                self.legs[m["id"]]["putting"] = puts
+                self.kit.changed()
+            if time.monotonic() > end:
+                raise KitError("It didn't get to the start in time, so the move stopped")
+            if seconds is None and (p := self._own_paths(own)[own[0]]).get("state") == "start":
+                seconds = await self._own_others(m, others, p["seconds"])      # they go there together with it
+            await asyncio.sleep(STEP)
+        if seconds is None:
+            seconds = await self._own_others(m, others, 0)
+        if others:
+            await self._arrive(others, max(0.0, self.legs[m["id"]]["began"] + seconds - time.monotonic()), 0, None)
+        for d in own:
+            devices[d].heading = {}
+        await asyncio.sleep(m["frames"][0]["hold"])
+
+    async def _own_others(self, m: dict[str, Any], others: Places, seconds: float) -> float:
+        """Sends the others to the start, to be there in so many seconds, or as soon as they can."""
+        least = max(self._seconds(self.kit.get(d), to) for d, to in others.items())
+        ease = min(1.0, seconds / 4) or HAND
+        seconds = max(seconds, eased(least, ease, ease))
+        self.legs[m["id"]].update(seconds=round(seconds, 2), began=time.monotonic(), putting=None)
+        self.kit.changed()
+        await self._send(others, seconds, played=True, ease={"in": ease, "out": ease})
+        return seconds
+
+    async def _own_way(self, m: dict[str, Any], own: list[str], run: int) -> int:
+        """From the first position to the last without a stop, and there and back until all the runs are done. The others follow what
+        the first one that plays by itself says. Returns the last run."""
+        n, devices, stays = len(m["frames"]), self._can(m["devices"]), m["back"]
+        places = [self._places(m, i) for i in range(n)]
+        others = [d for d in places[0] if d not in own]
+        whole = [min(OWN_SECONDS[1], max(OWN_SECONDS[0], math.ceil(round(self._takes(m, i, i + 1), 2)))) for i in range(n - 1)]
+        steady = [self.beat.get((own[0], s), s * OWN_BEAT) for s in whole]       # how long each really takes, once it is up to speed
+
+        def ways() -> Iterator[tuple[int, int, int, bool, bool]]:
+            """run, from, to, whether it sets off there, whether it stops there"""
+            r = run
+            while True:
+                yield from ((r, i, i + 1, i == 0, i == n - 2) for i in range(n - 1))
+                if not stays:
+                    return
+                yield from ((r, i + 1, i, i == n - 2, i == 0) for i in range(n - 2, -1, -1))
+                r += 1
+
+        def fast(a: int, b: int) -> Places:
+            """How fast the others go from a to b."""
+            return {d: {x: (v - places[a][d][x]) / steady[min(a, b)] for x, v in places[b][d].items() if x in places[a][d]} for d in others}
+
+        def through(one: Places, two: Places) -> Places:
+            return {d: {x: min(v, two[d][x], key=abs) for x, v in there.items() if v * two[d].get(x, 0) > 0} for d, there in one.items()}
+
+        legs = ways()
+        leg, then = next(legs), next(legs, None)
+        turned = self._turning(places[0], places[1], {d: dict(device.heading) for d, device in devices.items()})
+        if self._cut_away(turned, now=True):
+            await asyncio.sleep(SETTLE)
+        for d in own:
+            devices[d].order += 1
+        await asyncio.gather(*(devices[d].do("run", seconds=whole, back=stays) for d in own))
+        orders = {d: devices[d].order for d in own}
+        sets_off, passing, heard, last_run = time.monotonic() + OWN_STARTS - OWN_AHEAD, {}, None, run
+        while leg:
+            last_run, a, b, first, last = leg
+            k = min(a, b)
+            if m["runs"] and last_run > m["runs"]:      # fewer than before, in the meantime
+                break
+            ends = then is None or m["runs"] and then[0] > m["runs"]
+            soft = (OWN_SOFT[0] / 2 if first else 0) + (OWN_SOFT[1] / 2 if last else 0)
+            await asyncio.sleep(sets_off - time.monotonic())
+            began = time.monotonic()
+            end = sets_off + (OWN_AHEAD if first else 0) + steady[k] + soft
+            for d in own:
+                devices[d].heading.update(self._headings(devices[d], places[a][d], places[b][d]))
+            self.turned.update(dict.fromkeys(turned, began))
+            if self.switcher and turned:
+                self.switcher.turned(turned)
+            self.next[m["id"]] = b
+            self.legs[m["id"]] = {"from": a, "run": last_run, "seconds": round(end - began, 2), "hold": m["frames"][b]["hold"] if last else 0.0, "began": began}
+            self.kit.changed()
+            on = through(fast(a, b), fast(then[1], then[2])) if then and not last else {}
+            to = {d: places[b][d] for d in others}
+            if others:
+                await self._send(to, end - time.monotonic() - OWN_AHEAD, played=True, ease={"in": OWN_SOFT[0] if first else 0.2, "out": OWN_SOFT[1] if last else 0.2, "from": passing, "to": on})
+            coming = self._turning(places[then[1]], places[then[2]], {d: {**self._headings(devices[d], places[a][d], places[b][d])} for d in devices}) if then and not ends else set()
+            cut = False
+            while True:
+                path, now = self._own_paths(own)[own[0]], time.monotonic()
+                if any(devices[d].order != orders[d] for d in own):
+                    raise KitError("Something else was started, so the move stopped")
+                if path.get("state") == "done" and not (ends and last):
+                    raise KitError("It stopped on its way, so the move stopped")
+                here = path.get("state") == "running" and path["leg"] == k and path["back"] == (b < a)
+                if path.get("state") == "done" or now >= end:
+                    break
+                if now > began + 5 and now - path.get("at", 0) > OWN_QUIET:
+                    raise KitError(f"{devices[own[0]].entry['name']} no longer says where it is, so the move stopped")
+                if here and path["at"] != (heard and heard[1]) and 0.12 < path["part"] < 0.88:
+                    if heard and heard[0] == (last_run, a, b) and path["at"] - heard[1] > 0.5 and path["part"] > heard[2]:
+                        found = (path["at"] - heard[3]) / (path["part"] - heard[4])
+                        if path["part"] - heard[4] > 0.4 and 0.6 < found / whole[k] < 1.3:
+                            steady[k] = self.beat[(own[0], whole[k])] = round(found, 3)
+                    heard = ((last_run, a, b), path["at"], path["part"], *(heard[3:] if heard and heard[0] == (last_run, a, b) else (path["at"], path["part"])))
+                    right = path["at"] + (1 - path["part"]) * steady[k] + (OWN_SOFT[1] / 2 if last else 0)
+                    if abs(right - end) > OFF_BEAT and right - now > 1.5:
+                        end = right
+                        self.legs[m["id"]]["seconds"] = round(end - began, 2)
+                        self.kit.changed()
+                        if others:
+                            await self._send(to, end - now - OWN_AHEAD, played=True, ease={"in": 0.3, "out": OWN_SOFT[1] if last else 0.2, "from": fast(a, b), "to": on})
+                if coming and not cut and now >= end - self._lead():
+                    self._cut_away(coming)
+                    cut = True
+                await asyncio.sleep(max(0.001, min(STEP, end - now)))
+            passing, sets_off, turned = on, end + (OWN_TURN - OWN_AHEAD if last else 0), coming
+            if ends:
+                break
+            leg, then = then, next(legs, None)
+        if stays:
+            for d in own:
+                await devices[d].do("stop")
+        else:
+            while any(p.get("state") != "done" for p in self._own_paths(own).values()):
+                if time.monotonic() > end + LATE + 2:
+                    raise KitError("It didn't get there in time, so the move stopped")
+                await asyncio.sleep(STEP)
+        if others:
+            await self._arrive(to, 0, 0, None)
+        await asyncio.sleep(m["frames"][-1 if not stays else 0]["hold"])
+        return last_run
+
+    async def _back(self, m: dict[str, Any], why: str) -> bool:
+        """One of them was lost, such as when its Bluetooth dropped. The others stand still until it is there again. False if it wasn't that,
+        or if it stays away."""
+        devices = [self.kit.get(d) for d in m["devices"]]
+        if all(d.ready for d in devices):
+            return False
+        log.info("the move %s waits: %s", m["name"], why)
+        self.problems[m["id"]] = f"{why}. The move goes on when it’s back"
+        self.kit.changed()
+        await asyncio.gather(*(d.do("stop") for d in devices if d.ready), return_exceptions=True)
+        end = time.monotonic() + BACK
+        self.waiting.add(m["id"])      # so that it is looked for (Kit.moving)
+        try:
+            while not all(d.ready and d.worker and d.worker.at for d in devices):
+                if time.monotonic() > end:
+                    return False
+                await asyncio.sleep(STEP)
+        finally:
+            self.waiting.discard(m["id"])
+        await asyncio.sleep(SETTLE)
+        log.info("the move %s goes on", m["name"])
+        self.problems.pop(m["id"], None)
+        return True
 
     async def _arrive(self, to: Places, seconds: float, hold: float, then: Places | None, passing: bool = False) -> None:
         """Until everything is there and has paused. ``passing``: it goes on without a stop, so what is told next must not come late. Another camera is made live in time, if something turns round after it."""
@@ -780,6 +1043,8 @@ class Moves:
             for d, device in devices.items():
                 if not device.ready or not device.worker:
                     raise KitError(f"{device.entry['name']}: {device.problem or 'lost'}")
+                if device.worker.off:
+                    raise KitError(f"{device.entry['name']}: {device.worker.off}")
             if not there and all(abs(device.worker.at.get(a["key"], 1e9) - to[d][a["key"]]) <= near * (a["max"] - a["min"])
                                  for d, device in devices.items() if device.worker for a in device.worker.axes if a["key"] in to[d]) and now >= end - 0.2:
                 there = max(now, end)
@@ -788,7 +1053,7 @@ class Moves:
             if turning and not cut and now >= (there or max(end, now)) + hold - self._lead():
                 self._cut_away(turning)
                 cut = True
-            if there and now >= there + hold:
+            if there and now >= there + hold and (passing or not then or now >= there + hold + REST or not any(d.worker and d.worker.rest for d in devices.values())):
                 return
             await asyncio.sleep(max(0.001, min(STEP, end - now)) if passing and now < end else STEP)
 

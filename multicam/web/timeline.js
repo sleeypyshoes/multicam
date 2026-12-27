@@ -268,7 +268,7 @@ function lineHead() {
   gaps.forEach((g) => g.style.setProperty("--done", `${Math.max(0, Math.min(1, at - Number(g.dataset.gap) + 1)) * 100}%`));
   const ways = roundWays(m), k = ways.findIndex((w) => w.from === leg.from && w.to === m.playing), before = ways.slice(0, Math.max(0, k)).reduce((n, w) => n + w.seconds + w.hold, 0);
   const waits = part === 1 && leg.hold > 0;
-  setText(stickBox.querySelector(".prog-to"), start ? leg.run > 1 ? "Going back to the start" : "Going to the start" : waits ? `Waiting at ${letter(m, m.playing)}` : `On its way to ${letter(m, m.playing)}`);
+  setText(stickBox.querySelector(".prog-to"), leg.putting ? `Getting ready: saving position ${leg.putting[0]} of ${leg.putting[1]} on the slider` : start ? leg.run > 1 ? "Going back to the start" : "Going to the start" : waits ? `Waiting at ${letter(m, m.playing)}` : `On its way to ${letter(m, m.playing)}`);
   setText(stickBox.querySelector(".prog-run"), m.runs === 1 ? "" : `Round ${leg.run}${m.runs ? ` of ${m.runs}` : ""}`);
   setText(stickBox.querySelector(".prog-time"), start ? "" : `${minutes(Math.min(before + gone, roundTakes(m)))} of ${minutes(roundTakes(m))}`);
   requestAnimationFrame(lineHead);
