@@ -29,6 +29,7 @@ class FakeWled:
         self.heard = []            # every message, as it came
         self.painted = 0
         self.busy = 0              # how many messages it is too busy for
+        self.late = False          # says how it was, just as a change comes in
         self.sockets = set()
 
     def app(self):
@@ -61,6 +62,9 @@ class FakeWled:
                 if m == {"v": True}:
                     await self.tell(ws)
                     continue
+                if self.late:
+                    await self.tell(ws)
+                    await asyncio.sleep(0.05)
                 before = copy.deepcopy(self.state)
                 self.obey(m)
                 if before != self.state:

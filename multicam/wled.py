@@ -387,8 +387,12 @@ class Controller:
         if not all(isinstance(n, int) and not isinstance(n, bool) for n in (first, last)) or not 1 <= first <= last <= count:
             raise StripError(f"The strip can be from LED 1 to LED {count}")
         await self._send({"seg": [{"id": number, "start": first - 1, "stop": last, **({"n": seg["n"]} if seg.get("n") else {})}]})
-        seg.update(start=first - 1, stop=last)
-        await self.ask()
+        for _ in range(5):
+            await self.ask()
+            now = self.segment(number)
+            if (now["start"], now["stop"]) == (first - 1, last):
+                return          # else it was still on its way from before the change
+        raise StripError("The LED controller didn't take that. Look at the strip, and try again")
 
 
 def session() -> aiohttp.ClientSession:
