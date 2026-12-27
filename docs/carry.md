@@ -22,6 +22,8 @@ along without one, and you are told to find it once. After that each remembers i
 If both computers have a set-up already, they are put together. Where both know the same camera, device or light, the one you bring over
 decides. Something removed on one is removed on the other. What was here before is kept in `before-carry`, beside `config.json`, until the next time.
 
+Home Assistant's lights come along, but its access key doesn't: connect it once on each computer.
+
 Lights of two different light networks can't be put together: those that can't come along are named.
 
 ## For developers
