@@ -99,6 +99,7 @@ class Moves:
         self.next: dict[str, int] = {}            # which keyframe each one that plays is on its way to
         self.legs: dict[str, dict[str, Any]] = {}      # {from, run, seconds, hold, began}: the way to that keyframe, for a playhead
         self.problems: dict[str, str] = {}
+        self.turned: dict[str, float] = {}        # when each camera last turned round
         self._held: dict[str, tuple[str, int, asyncio.TimerHandle]] = {}      # device: axis, way, when it lets go by itself
 
     # ----- what screens see -----------------------------------------------------------
@@ -273,6 +274,7 @@ class Moves:
         for d, device in devices.items():
             device.order += 1
             device.heading.update(ways[d] if ways else self._headings(device, now[d], to[d]))
+        self.turned.update(dict.fromkeys(turned, time.monotonic()))
         if self.switcher:
             self.switcher.turned(turned)
 
@@ -559,6 +561,41 @@ class Moves:
             if not home:
                 yield run, 0, None
 
+    def _takes(self, m: dict[str, Any], before: int, index: int) -> float:
+        frames = m["frames"]
+        return max(self._least(frames[before]["at"], frames[index]["at"]), frames[max(index, before)]["seconds"] * 100 / m["pace"])
+
+    def turning_within(self, seconds: float, after: float = 2.0) -> set[str]:
+        """The cameras that turn round in the next so many seconds, or did in the last ``after``. Only a move that plays is known ahead:
+        what a person does by hand counts once it has turned."""
+        now = time.monotonic()
+        out = {camera for camera, when in self.turned.items() if now - when <= after}
+        for m in self.moves:
+            leg = self.legs.get(m["id"]) if m["id"] in self.playing else None
+            if not leg:
+                continue
+            try:
+                steps = self._steps(m)
+                at = (leg["run"], self.next[m["id"]], leg["from"])
+                step = next((x for x in steps if x == at or x[0] > at[0]), None)      # leaves the ones that are still to come
+                if step != at:      # it was changed while it plays
+                    continue
+                frm = self._places(m, at[1])
+                headings = {d: dict(self.kit.get(d).heading) for d in m["devices"]}
+                when = max(now, leg["began"] + leg["seconds"] + leg["hold"])
+                for _run, index, before in steps:
+                    if when > now + seconds:
+                        break
+                    to = self._places(m, index)
+                    out |= self._turning(frm, to, headings)
+                    for d, there in to.items():
+                        headings[d].update(self._headings(self.kit.get(d), frm.get(d, {}), there))
+                    way = max(self._least(frm, to), 0.1) if before is None else self._takes(m, before, index)
+                    when, frm = when + way + m["frames"][index]["hold"], to
+            except KitError:      # one of them is away, so the move is about to stop
+                continue
+        return out
+
     async def _play(self, m: dict[str, Any]) -> None:
         try:
             steps = self._steps(m)
@@ -567,10 +604,7 @@ class Moves:
                 run, index, before = step
                 frame = m["frames"][index]
                 to = self._places(m, index)
-                if before is None:
-                    seconds = self._together(to)                       # to the start, at the speeds that are set
-                else:
-                    seconds = max(self._least(m["frames"][before]["at"], frame["at"]), m["frames"][max(index, before)]["seconds"] * 100 / m["pace"])
+                seconds = self._together(to) if before is None else self._takes(m, before, index)      # to the start: at the speeds that are set
                 self.next[m["id"]] = index
                 self.legs[m["id"]] = {"from": before, "run": run, "seconds": round(seconds, 2), "hold": frame["hold"], "began": time.monotonic()}
                 self.kit.changed()
