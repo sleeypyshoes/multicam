@@ -161,7 +161,8 @@ class Scenes:
     # ----- saving one -----------------------------------------------------------
     def _here(self) -> Places:
         """Where everything that moves is now."""
-        return {d.entry["id"]: {k: round(v, 2) for k, v in d.worker.at.items()} for d in self._kit.devices
+        leave = self._kit.moves.left_alone(d.entry["id"] for d in self._kit.devices)
+        return {d.entry["id"]: {k: round(v, 2) for k, v in d.worker.at.items() if k not in leave[d.entry["id"]]} for d in self._kit.devices
                 if d.ready and d.worker and "move" in d.worker.can and d.worker.at}
 
     async def keep(self, data: dict[str, Any]) -> dict[str, Any]:
@@ -289,7 +290,9 @@ class Scenes:
         out: Places = {}
         moves = self._kit.moves
         playing = {d for m in moves.moves if m["id"] in moves.playing for d in m["devices"]}
+        leave = moves.left_alone(scene["places"] or {})
         for d, at in (scene["places"] or {}).items():
+            at = {k: v for k, v in at.items() if k not in leave.get(d, ())}
             device = next((x for x in self._kit.devices if x.entry["id"] == d), None)
             if device is None:
                 continue

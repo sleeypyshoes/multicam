@@ -515,3 +515,25 @@ async def test_a_small_picture_of_each_position(rig):
     assert m["frames"][1]["pic"] != pic and not path.exists(), "another one from the new place"
     await rig.moves.remove(m["id"])
     assert not list(rig.kit.pictures.iterdir())
+
+
+async def test_a_sliders_own_pan_head_stands_still_under_a_gimbal(rig, studio):  # noqa: F811
+    """The gimbal on it does the panning, so a move leaves the slider's pan where it is, whatever an older Multicam kept."""
+    one, d = await rig.add("One")
+    studio.add("mine.gimbal", "gimbal", {"how": "none"}, MOVER)
+    rig.kit.look()
+    g = await rig.kit.add("mine.gimbal", "Gimbal", {})
+    await until(lambda: g.ready and g.worker.at)
+    gimbal = g.entry["id"]
+    await rig.kit.change(gimbal, speed=100)
+    for x in (one, gimbal):
+        await rig.kit.change(x, camera=rig.cams[1])
+    m = await rig.moves.add("A", [one, gimbal])
+    await rig.moves.frame(m["id"], None, {})
+    assert m["frames"][0]["at"] == {one: {"slide": 0.0}, gimbal: {"slide": 0.0, "pan": 0.0}}
+    await rig.moves.frame(m["id"], None, {"at": {one: {"slide": 20, "pan": 70}, gimbal: {"pan": 20}}})
+    await rig.moves.play(m["id"])
+    await until(lambda: not rig.moves.playing, 6)
+    assert round(d.worker.at["slide"]) == 20 and d.worker.at["pan"] == 0 and round(g.worker.at["pan"]) == 20
+    await rig.kit.change(gimbal, camera=rig.cams[2])
+    assert rig.moves.left_alone([one, gimbal])[one] == set(), "each has its own camera"

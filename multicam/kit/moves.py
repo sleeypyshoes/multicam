@@ -496,6 +496,13 @@ class Moves:
                     self.moves.remove(m)
                     await self._tear(m["frames"])
 
+    def left_alone(self, devices: Iterable[str]) -> dict[str, set[str]]:
+        """What each of them leaves alone in a move or a scene: a slider's own pan head stands still when a gimbal on it does the panning."""
+        ids = set(devices)
+        found = [d for d in self.kit.devices if d.entry["id"] in ids]
+        gimbals = {d.camera for d in found if d.entry["device"] == "gimbal"}
+        return {d.entry["id"]: {"pan"} if d.entry["device"] != "gimbal" and d.camera in gimbals else set() for d in found}
+
     async def frame(self, move_id: str, index: Any, data: dict[str, Any]) -> None:
         """A keyframe. index None: a new one where everything is now, at the end or at {time?: seconds from the start}.
         Otherwise {here?: true, seconds?, hold?, remove?: true}. {at: {device: {axis: where}}} instead of where everything is now."""
@@ -505,7 +512,8 @@ class Moves:
             if not here:
                 raise KitError("Say where it goes")
         elif index is None or data.get("here") is True:
-            here = {d: {k: round(v, 2) for k, v in device.worker.at.items()} for d, device in self._movers(m["devices"]).items() if device.worker}
+            leave = self.left_alone(m["devices"])
+            here = {d: {k: round(v, 2) for k, v in device.worker.at.items() if k not in leave[d]} for d, device in self._movers(m["devices"]).items() if device.worker}
         if move_id in self.playing:
             raise KitError("Stop the move first")
         if index is None and len(m["frames"]) >= MOST_FRAMES:
@@ -569,8 +577,9 @@ class Moves:
         await self._send(to, self._together(to))
 
     def _places(self, m: dict[str, Any], index: int) -> Places:
-        devices = self._movers(d for d in m["devices"] if d in m["frames"][index]["at"])
-        return {d: self._within(device, m["frames"][index]["at"][d]) for d, device in devices.items()}
+        leave = self.left_alone(m["devices"])      # one made in an older Multicam may still have it
+        at = {d: there for d in m["devices"] if (there := {k: v for k, v in m["frames"][index]["at"].get(d, {}).items() if k not in leave.get(d, ())})}
+        return {d: self._within(device, at[d]) for d, device in self._movers(at).items()}
 
     def _together(self, to: Places) -> float:
         return max(self._seconds(self.kit.get(d), there) for d, there in to.items())
