@@ -838,7 +838,7 @@ let fittedFor = "";
 function fitTopbar() {
   const bar = $(".topbar"), brand = $(".brand"), hidden = (id) => $(id).classList.contains("hidden");
   const what = [bar.clientWidth, getComputedStyle(bar).height, hidden("#homeBtn"), hidden("#fullBtn"), hidden("#layoutBtn"), hidden("#recAllBtn"),
-    hidden("#lightsBtn"), hidden("#kitBtn"), hidden("#scenesBtn"), hidden("#showMeBtn"), hidden("#updateBtn"), $("#updateBtn").textContent, state.version].join("|");
+    hidden("#lightsBtn"), hidden("#kitBtn"), hidden("#scenesBtn"), hidden("#addBtn"), hidden("#showMeBtn"), hidden("#updateBtn"), $("#updateBtn").textContent, state.version].join("|");
   if (what === fittedFor || !bar.clientWidth) return;
   fittedFor = what;
   const summary = $("#summary");
@@ -853,7 +853,7 @@ function fitTopbar() {
 }
 
 const MORE = [["#homeBtn", () => "Back to Studio"], ["#layoutBtn", () => `Layout: ${$("#layoutLabel").textContent}`], ["#toolsBtn", () => "Tools"],
-  ["#lightsBtn", () => "Lights"], ["#kitBtn", () => "Kit"], ["#scenesBtn", () => "Scenes"], ["#showMeBtn", () => "Show me how"], ["#camerasBtn", () => "Cameras"], ["#fullBtn", () => $("#fullBtn").title || "Full screen"]];
+  ["#lightsBtn", () => "Lights"], ["#kitBtn", () => "Kit"], ["#scenesBtn", () => "Scenes"], ["#addBtn", () => "Add a device"], ["#showMeBtn", () => "Show me how"], ["#camerasBtn", () => "Cameras"], ["#fullBtn", () => $("#fullBtn").title || "Full screen"]];
 function openMore() {
   $("#moreMenu").replaceChildren(...MORE.filter(([id]) => !(IN_STUDIO && id === "#fullBtn") && !$(id).classList.contains("hidden")).map(([id, label]) => {
     const text = el("span", {}, label());
@@ -2331,6 +2331,16 @@ $("#homeBtn").onclick = async () => {
 lookForStudio();
 setInterval(lookForStudio, 10000);
 document.addEventListener("visibilitychange", lookForStudio);
+
+// "Add a device" (add-device.js), for this computer's own screen and devices that are in. In Studio, and in the PiPrompter, theirs has it.
+// Where phones can't be let in at all (a relay box) there is nothing to show
+if (!IN_FRAME && !IN_STUDIO && !PRACTICE) api("GET", "/api/lan").then(() => { $("#addBtn").classList.remove("hidden"); fitTopbar(); }).catch(() => {});
+$("#addBtn").onclick = () => AddDevice.open({ look: async () => {
+  const lan = await api("GET", "/api/lan");
+  if (!lan.enabled) return { can: { words: "Let them in", do: async () => { state.lan = await api("POST", "/api/lan", { enabled: true }); renderLan(); } } };
+  const url = (lan.studio_urls?.length ? lan.studio_urls : lan.urls)[0] || "";
+  return { asks: lan.needed, pin: lan.broken ? "" : lan.pin || "", address: url.replace("http://", "").replace(/\/$/, ""), qr: `/api/lan/qr.svg?url=${encodeURIComponent(url)}` };
+} });
 
 function renderLan() {
   const box = $("#lanBox"), lan = state.lan;

@@ -65,7 +65,7 @@ OFF_PAGE = f"""<!DOCTYPE html><html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light dark">
 <title>Multicam</title><body style="font: 18px/1.5 system-ui, sans-serif; max-width: 30em; margin: 20vh auto; padding: 0 20px">
 <h1 style="font-size: 24px">{OFF}</h1>
-<p>Turn it on with Cameras &gt; Phones and tablets on the computer that runs multicam, then open this page again.</p>"""
+<p>Press <b>Add a device</b> on the computer that runs multicam, then open this page again.</p>"""
 STAYS_OPEN = ("/ws", "/stream/", "/frames/", "/practice/ws", "/practice/stream/", "/practice/frames/")
 OPEN_PREFIXES = ("/static/icon", "/static/login", "/static/gg-")
 

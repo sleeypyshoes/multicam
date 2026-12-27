@@ -57,3 +57,23 @@ def test_nothing_unseen_makes_it_taller_than_its_frame():
 def test_it_says_where_the_pin_is():
     """Under Studio's Settings the PIN is Studio's own row, further up. On its own it is right below."""
     assert 'window.ONLY_SETTINGS ? "Each needs the PIN at the top of this page, once." : "Each needs the PIN below, once."' in APP
+
+
+def test_add_a_device_is_one_press_from_the_cameras():
+    """The PIN had to be easy to see in every app (27 Dec 2026): a button in the top row, or under ⋯ where that is full. In Studio and in
+    the PiPrompter theirs has it, and practising needs none."""
+    add = (WEB / "add-device.js").read_text(encoding="utf-8")
+    assert PAGE.index("/static/add-device.js") < PAGE.index("/static/app.js")
+    assert 'class="btn quiet hidden" id="addBtn"' in PAGE
+    assert 'if (!IN_FRAME && !IN_STUDIO && !PRACTICE) api("GET", "/api/lan").then(() => { $("#addBtn").classList.remove("hidden")' in APP
+    assert '["#addBtn", () => "Add a device"]' in APP and 'hidden("#addBtn")' in APP
+    assert ".fit-3 #addBtn" in (WEB / "style.css").read_text(encoding="utf-8")
+    look = APP[APP.index('$("#addBtn").onclick'):APP.index("function renderLan()")]
+    assert "qr.svg?url=${encodeURIComponent(url)}" in look, "the code to scan holds the address only, never the PIN"
+    assert "Hides in" in add, "the figures don't stay on show"
+
+
+def test_the_page_that_asks_for_the_pin_says_where_it_is():
+    """In the words of the button."""
+    login = (WEB / "login.html").read_text(encoding="utf-8")
+    assert "press <b>Add a device</b> on the computer itself, or on a device that's already in" in login
