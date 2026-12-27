@@ -8,6 +8,7 @@ import pytest
 from PIL import Image
 from test_kit import studio, until  # noqa: F401 - studio is a fixture
 
+from multicam.cameras.base import FrameBuffer
 from multicam.kit import KitError
 from multicam.kit.moves import eased, read_move
 from multicam.manager import CameraManager
@@ -500,6 +501,8 @@ async def test_a_small_picture_of_each_position(rig):
     one, _ = await rig.add("One")
     await rig.kit.change(one, camera=rig.cams[0])
     m, cam = await rig.moves.add("A", [one]), rig.manager.get(rig.cams[0])
+    await cam.stop()        # it sends pictures of its own, sooner than this gets to its own on a slow computer
+    cam.frames, cam.state.connected = FrameBuffer(), True
     big = io.BytesIO()
     Image.new("RGB", (1280, 720), "red").save(big, "JPEG")
     await rig.moves.frame(m["id"], None, {})
