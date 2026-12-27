@@ -54,7 +54,7 @@ function kitLive() {
     LIVE_CHOICES.map(([value, label]) => el("option", { value }, label)));
   select.value = kit.live;
   return el("section", { class: "light-card kit-live" }, el("label", { class: "kit-choice" }, el("span", {}, "Moving a camera that’s live"), select),
-    el("p", { class: "hint" }, "For when live switching is on. Stop always works. A move with keyframes still goes to another camera just before it turns round."));
+    el("p", { class: "hint" }, "For when live switching is on. Stop always works. A move still goes to another camera just before it turns round."));
 }
 
 // ----- controls. A light's own ones use them too (lights.js)
@@ -180,7 +180,7 @@ function kitCard(d) {
     d.can.includes("stop") && d.status === "ready" ? kitStop(d) : null),
     ...(kit.setup ? [el("div", { class: "choices" }, el("button", { class: "btn", onclick: () => { kit.changing = d.id; renderKit(); } }, "Change"),
       el("button", { class: `btn toggle${d.beside ? " on" : ""}`, "aria-pressed": String(d.beside), onclick: () => kitApi("PATCH", `/${d.id}`, { beside: !d.beside }) }, "Show under the cameras"),
-      el("button", { class: "btn", onclick: () => removeKit(d) }, "Remove")), d.device === "slider" || d.device === "gimbal" || d.axes.length ? kitCamera(d) : null].filter(Boolean)
+      el("button", { class: "btn", onclick: () => removeKit(d) }, "Remove")), d.device === "slider" || d.device === "gimbal" || d.axes.length ? kitCamera(d) : null, ...kitControls(d)].filter(Boolean)
       : [...(kitMoves(d) ? [...d.axes.map((a) => axisSlider(d, a)), speedSlider(d)] : []), ...kitControls(d)].filter(Boolean)));
 }
 function kitCamera(d) {
@@ -188,7 +188,7 @@ function kitCamera(d) {
     onchange: (e) => kitApi("PATCH", `/${d.id}`, { camera: e.target.value }) }, el("option", { value: "" }, "None"), cams);
   select.value = state.cameras.some((c) => c.id === d.camera) ? d.camera : "";
   return el("div", {}, el("label", { class: "kit-choice" }, el("span", {}, "Camera on it"), select),
-    el("p", { class: "hint" }, "It gets a joystick button on its picture."));
+    el("p", { class: "hint" }, "Its picture gets a button for moving it."));
 }
 async function removeKit(d) {
   if (await ask(`Remove ${d.name}?`, "Remove")) kitApi("DELETE", `/${d.id}`);
@@ -241,52 +241,54 @@ function kitChange(d) {
     save: (name, options) => kitApi("PATCH", `/${d.id}`, plugin.id ? { name, options } : { name }) });
 }
 
-// ----- moves: keyframes that take one or more of them along
+// ----- moves: positions that take one or more of them along. They are made on the camera's picture (stick.js, timeline.js)
 const secondsSay = (s) => `${Math.round(s * 10) / 10} s`;
-const moveSays = (m) => (m.playing !== null ? `Playing: keyframe ${m.playing + 1} of ${m.frames.length}` : m.frames.length < 2 ? "Put everything where you want it, then add a keyframe. It needs two or more."
-  : `${m.frames.length} keyframes, ${m.back ? "there and back, " : ""}${m.runs ? m.runs === 1 ? "once" : `${m.runs} times` : "on repeat"}`);
+const moveSays = (m) => (m.playing !== null ? `Playing: on its way to ${letter(m.playing)}` : m.frames.length < 2 ? "Not finished: it needs two positions or more"
+  : `${m.frames.length} positions, ${secondsSay(roundTakes(m))}${m.back ? " there and back" : ""}, ${runsSay(m)}`);
 const playButton = (m) => (m.playing !== null ? el("button", { class: "btn kit-stop", onclick: () => moveApi("POST", `/${m.id}/stop`, {}) }, icon("stop"), "Stop")
   : el("button", { class: "btn primary", disabled: m.frames.length < 2 ? "" : null, onclick: () => moveApi("POST", `/${m.id}/play`, {}) }, "Play"));
-function frameSays(m, f) {
-  return m.devices.map((id) => {
+/** Where everything is at a position, a line for each axis. */
+function frameWhere(m, f) {
+  return m.devices.flatMap((id) => {
     const d = kit.devices.find((x) => x.id === id), at = f.at[id] || {};
-    const where = d?.axes.length ? d.axes.filter((a) => a.key in at).map((a) => `${d.axes.length > 1 ? `${a.label.toLowerCase()} ` : ""}${axisSays(a, Math.round(at[a.key] * 10) / 10)}`) : [];
-    return `${d ? d.name : "Removed"}${where.length ? `: ${where.join(", ")}` : ""}`;
-  }).join(" · ");
+    return d ? d.axes.filter((a) => a.key in at).map((a) => `${a.label} ${axisSays(a, Math.round(at[a.key] * 10) / 10)}`) : [];
+  });
 }
-function frameRow(m, f, i) {
-  const send = (what) => moveApi("POST", `/${m.id}/frame`, { frame: i, ...what }), busy = m.playing !== null ? "" : null;
-  const box = (key, label, min) => el("label", {}, label, el("input", { type: "number", inputmode: "decimal", min, max: 600, step: "any", value: f[key], disabled: busy, "data-frame": key,
-    onchange: (e) => { if (e.target.value !== "") send({ [key]: Number(e.target.value) }); } }), "s");
-  const least = i ? f.least : 0;
-  return el("li", { class: m.playing === i ? "on" : "" },
-    el("div", { class: "frame-where" }, el("b", {}, `${i + 1}`), el("span", {}, frameSays(m, f))),
-    el("div", { class: "frame-times" }, i ? box("seconds", "Takes", 0.2) : null, box("hold", "Pause", 0),
-      least > (f.seconds * 100) / m.pace ? el("span", { class: "hint" }, `As fast as it can: ${secondsSay(least)}`) : null),
-    el("div", { class: "choices" }, el("button", { class: "btn", onclick: () => moveApi("POST", `/${m.id}/go`, { frame: i }) }, "Go"),
-      el("button", { class: "btn", disabled: busy, onclick: () => send({ here: true }) }, "Set to here"),
-      el("button", { class: "btn", disabled: busy, "aria-label": `Remove keyframe ${i + 1}`, onclick: () => send({ remove: true }) }, "Remove")));
+const frameSays = (m, f) => frameWhere(m, f).join(", ");
+/** Opens a move on the picture of the camera that goes along with it. Asks which one that is if nobody has said so yet. */
+async function openMove(devices, id) {
+  const here = devices.map((d) => kit.devices.find((x) => x.id === d)).filter(Boolean);
+  let cam = here.map((d) => d.camera).find((c) => state.cameras.some((x) => x.id === c));
+  if (!cam) {
+    if (!state.cameras.length) return toast("Add a camera first, under Cameras");
+    cam = await ask("Which camera is on it?", "Another one", false, state.cameras.slice(0, 6).map((c) => [c.name, c.id]));
+    if (cam === true) { kit.setup = true; renderKit(); return; }      // chosen on its card
+    if (!cam) return;
+    for (const d of here) if (!await kitApi("PATCH", `/${d.id}`, { camera: cam })) return;
+    here.forEach((d) => { d.camera = cam; });
+  }
+  closeKit();
+  closeStick();
+  line.chosen.set(cam, id);
+  openStick(cam);
+  if (stick.on !== cam) toast(`${here.map((d) => d.name).join(" and ")}: not connected yet`, "error");
 }
 function moveCard(m) {
-  const busy = m.playing !== null ? "" : null, value = el("output", {}, `${m.pace}%`), pace = el("input", { type: "range", min: 25, max: 400, step: 5, "aria-label": `${m.name}: pace` });
-  pace.value = m.pace;
-  pace.oninput = () => { kit.using = `${m.id} pace`; setText(value, `${pace.value}%`); };
-  pace.onchange = () => { kit.using = ""; moveApi("PATCH", `/${m.id}`, { pace: Number(pace.value) }); };
   return el("section", { class: "light-card move-card", "data-move": m.id },
-    el("div", { class: "light-head" }, el("div", {}, el("b", {}, m.name), m.problem ? el("span", { class: "light-problem" }, m.problem) : el("span", { class: "hint" }, moveSays(m))), playButton(m)),
-    m.frames.length ? el("ol", { class: "frames" }, m.frames.map((f, i) => frameRow(m, f, i))) : null,
-    m.frames.length > 1 ? el("label", { class: "light-slider" }, el("span", {}, "Pace"), pace, value) : null,
-    el("div", { class: "choices" }, el("button", { class: "btn", disabled: busy, onclick: () => moveApi("POST", `/${m.id}/frame`, {}) }, icon("plus"), "Keyframe here"),
-      el("button", { class: `btn toggle${m.back ? " on" : ""}`, "aria-pressed": String(m.back),
-        onclick: () => moveApi("PATCH", `/${m.id}`, { back: !m.back }) }, "There and back"), runsChoice(m),
-      kit.setup ? el("button", { class: "btn", onclick: async () => { if (await ask(`Remove ${m.name}?`, "Remove")) moveApi("DELETE", `/${m.id}`); } }, "Remove move") : null));
+    el("div", { class: "light-head" }, el("div", {}, el("b", {}, m.name), m.problem ? el("span", { class: "light-problem" }, m.problem) : el("span", { class: "hint" }, moveSays(m)))),
+    el("div", { class: "choices" }, playButton(m), el("button", { class: "btn", "aria-label": `Open ${m.name}`, onclick: () => openMove(m.devices, m.id) }, "Open")),
+    kit.setup ? el("div", { class: "choices" }, state.cameras.length ? null : el("button", { class: "btn", onclick: () => moveApi("POST", `/${m.id}/frame`, {}) }, icon("plus"), "Add this position"),
+      el("button", { class: "btn", onclick: async () => { if (await ask(`Remove ${m.name}?`, "Remove")) moveApi("DELETE", `/${m.id}`); } }, "Remove move")) : null);
 }
 function newMove(movers) {
   const done = () => { kit.planning = false; renderKit(); };
   return el("form", { class: "light-form cam-form", autocomplete: "off", onsubmit: async (e) => {
     e.preventDefault();
     const devices = [...e.target.querySelectorAll(":checked")].map((c) => c.value);
-    if (await moveApi("POST", "", { name: e.target.elements.move.value, devices })) done();
+    const made = await moveApi("POST", "", { name: e.target.elements.move.value, devices });
+    if (!made) return;
+    done();
+    if (state.cameras.length) openMove(devices, made.id);
   } }, el("h3", {}, "New move"), el("label", {}, "Name", el("input", { name: "move", maxlength: 40, required: "", placeholder: "e.g. Slow slide" })),
   el("fieldset", { class: "move-with" }, el("legend", {}, "What moves in it"), movers.map((d) => el("label", {},
     el("input", { type: "checkbox", value: d.id, ...(movers.length === 1 ? { checked: "" } : {}) }), d.name))),
@@ -295,9 +297,12 @@ function newMove(movers) {
 function renderMoves() {
   const movers = kit.devices.filter(kitMoves), some = movers.length > 0 || kit.moves.length > 0;
   $("#kitMoves").classList.toggle("hidden", !some);
-  kitEach($("#kitMoveCards"), kit.moves, (m) => [m, kit.setup, m.devices.map((id) => { const d = kit.devices.find((x) => x.id === id); return d && [d.name, d.axes]; })], moveCard);
+  kitEach($("#kitMoveCards"), kit.moves, (m) => [{ ...m, leg: null }, kit.setup, state.cameras.length > 0, m.devices.map((id) => { const d = kit.devices.find((x) => x.id === id); return d && [d.name, d.axes]; })], moveCard);
   fill($("#kitMoveAdd"), [kit.planning, movers.map((d) => [d.id, d.name])], () => (kit.planning ? [newMove(movers)]
-    : movers.length ? [el("button", { class: "btn wide", onclick: () => { kit.planning = true; renderKit(); $("#kitMoveAdd input").focus(); } }, icon("plus"), "New move")] : []));
+    : movers.length ? [el("button", { class: "btn wide", onclick: () => {
+      if (movers.every((d) => d.camera && d.camera === movers[0].camera)) return openMove([movers[0].id], "new");
+      kit.planning = true; renderKit(); $("#kitMoveAdd input").focus();
+    } }, icon("plus"), "New move")] : []));
 }
 
 // Built again only when what there is has changed, never for a new value: nothing moves under a finger

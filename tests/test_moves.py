@@ -1,9 +1,11 @@
 """Speed, held buttons, keyframes and moves with several devices, and the live picture that leaves a camera before it turns round (kit/moves.py)."""
 
 import asyncio
+import io
 import time
 
 import pytest
+from PIL import Image
 from test_kit import studio, until  # noqa: F401 - studio is a fixture
 
 from multicam.kit import KitError
@@ -489,3 +491,27 @@ async def test_what_isnt_right_is_refused(rig):
     await rig.moves.frame(m["id"], 1, {"remove": True})
     await rig.moves.frame(m["id"], 0, {"remove": True})
     assert m["frames"] == []
+
+
+async def test_a_small_picture_of_each_position(rig):
+    """What the camera on it saw, turned as on the screens. It goes when the position does."""
+    one, _ = await rig.add("One")
+    await rig.kit.change(one, camera=rig.cams[0])
+    m, cam = await rig.moves.add("A", [one]), rig.manager.get(rig.cams[0])
+    big = io.BytesIO()
+    Image.new("RGB", (1280, 720), "red").save(big, "JPEG")
+    await rig.moves.frame(m["id"], None, {})
+    assert "pic" not in m["frames"][0], "it works without a picture"
+    await cam.frames.put(big.getvalue())
+    cam.rotation = 90
+    await rig.moves.frame(m["id"], None, {})
+    pic = m["frames"][1]["pic"]
+    path = rig.moves.picture(m["id"], pic)
+    assert Image.open(path).size == (101, 180) and rig.moves.picture(m["id"], "../kit") is None
+    assert read_move(m)["frames"][1]["pic"] == pic and "pic" not in read_move({**m, "frames": [{**m["frames"][1], "pic": "../../x"}]})["frames"][0]
+    await rig.moves.frame(m["id"], 1, {"hold": 1})
+    assert m["frames"][1]["pic"] == pic and path.is_file()
+    await rig.moves.frame(m["id"], 1, {"here": True})
+    assert m["frames"][1]["pic"] != pic and not path.exists(), "another one from the new place"
+    await rig.moves.remove(m["id"])
+    assert not list(rig.kit.pictures.iterdir())

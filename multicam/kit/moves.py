@@ -7,10 +7,13 @@ A camera can be on a slider or a gimbal. While it is live, nothing under it chan
 from __future__ import annotations
 
 import asyncio
+import io
 import logging
+import re
 import time
 import uuid
-from typing import TYPE_CHECKING, Any, Iterable, Iterator
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Callable, Iterable, Iterator
 
 from .plugins import KEY, KitError
 from .worker import HELD, number, words
@@ -32,6 +35,8 @@ NEAR = 0.015                # how close is there, of the whole way it can go
 LATE = 3.0                  # seconds it may take longer than it should
 STEP = 0.05
 STICK, AHEAD = 0.6, 1.5     # seconds a joystick counts as held after a screen last said so, and that each move from it goes on for
+PICTURE = (320, 180)        # a position's small picture fits in this
+PICTURE_ID = re.compile(r"[0-9a-f]{8}")
 SPOTS = 4                   # places kept for each device, to come back to
 
 # What happens when a person moves a camera that is live. In all of them another camera goes live before a move with keyframes turns it round
@@ -72,7 +77,23 @@ def read_move(m: dict[str, Any]) -> dict[str, Any]:
     return {"id": str(m["id"]), "name": named(m["name"]), "devices": devices, "back": back, "runs": times(m.get("runs", 0 if back else 1)),
             "pace": between(m["pace"], PACES, "The pace"),
             "frames": [{"at": places(f["at"], devices), "seconds": between(f["seconds"], SECONDS, "The time"),
-                        "hold": between(f["hold"], HOLD, "The pause")} for f in m["frames"][:MOST_FRAMES]]}
+                        "hold": between(f["hold"], HOLD, "The pause"),
+                        **({"pic": f["pic"]} if PICTURE_ID.fullmatch(str(f.get("pic"))) else {})} for f in m["frames"][:MOST_FRAMES]]}
+
+
+def small(jpeg: bytes, rotation: int) -> bytes:
+    """A camera's picture as the screens show it, turned clockwise and small."""
+    from PIL import Image
+
+    im = Image.open(io.BytesIO(jpeg))
+    im.draft("RGB", (PICTURE[0] * 2, PICTURE[0] * 2))      # decoded small already, which is most of the work
+    im = im.convert("RGB")
+    if rotation:
+        im = im.rotate(-rotation, expand=True)
+    im.thumbnail(PICTURE)
+    out = io.BytesIO()
+    im.save(out, "JPEG", quality=80)
+    return out.getvalue()
 
 
 def named(value: Any) -> str:
@@ -92,6 +113,7 @@ class Moves:
     def __init__(self, kit: "Kit") -> None:
         self.kit = kit
         self.switcher: Switcher | None = None
+        self.look: Callable[[str], tuple[bytes, int] | None] = lambda _camera: None      # a camera's picture now, and how far it is turned
         self.live = LIVE[0]
         self._agreed: tuple[str, Any] | None = None      # the camera that may be moved while it is live, and the cut it became live with
         self.moves: list[dict[str, Any]] = []
@@ -411,7 +433,7 @@ class Moves:
             if move_id in self.playing:
                 raise KitError("Stop the move first")
             if not isinstance(data["seconds"], list) or len(data["seconds"]) != len(m["frames"]):
-                raise KitError("Its keyframes have changed in the meantime")
+                raise KitError("Its positions have changed in the meantime")
             new["frames"] = [{**f, "seconds": between(s, SECONDS, "The time")} for f, s in zip(m["frames"], data["seconds"])]
         if "pace" in data:
             new["pace"] = round(between(data["pace"], PACES, "The pace"))
@@ -424,6 +446,43 @@ class Moves:
         self.moves.remove(m)
         self.problems.pop(move_id, None)
         await self._saved()
+        await self._tear(m["frames"])
+
+    # ----- the small picture of each position -------------------------------------------
+    def picture(self, move_id: str, pic: str) -> Path | None:
+        """The file, if that move has it."""
+        return self.kit.pictures / f"{pic}.jpg" if any(f.get("pic") == pic for f in self.get(move_id)["frames"]) else None
+
+    async def _photograph(self, m: dict[str, Any]) -> dict[str, str]:
+        """{pic: its id} of what the camera on them sees now. Nothing without a picture: a position works without one."""
+        cameras = dict.fromkeys(self.kit.get(d).camera for d in m["devices"])
+        seen = next((s for c in cameras if c and (s := self.look(c))), None)
+        if not seen:
+            return {}
+        pic = uuid.uuid4().hex[:8]
+
+        def write() -> None:
+            self.kit.pictures.mkdir(parents=True, exist_ok=True)
+            (self.kit.pictures / f"{pic}.jpg").write_bytes(small(*seen))
+        try:
+            await asyncio.to_thread(write)
+        except Exception as exc:  # noqa: BLE001 - a picture that can't be read, or a full disk
+            log.warning("no picture for a position: %r", exc)
+            return {}
+        return {"pic": pic}
+
+    async def _tear(self, frames: Iterable[dict[str, Any]]) -> None:
+        """Their pictures aren't needed any more."""
+        gone = [self.kit.pictures / f"{f['pic']}.jpg" for f in frames if f.get("pic")]
+
+        def clear() -> None:
+            for path in gone:
+                try:
+                    path.unlink(missing_ok=True)
+                except OSError as exc:
+                    log.warning("couldn't remove %s: %s", path, exc)
+        if gone:
+            await asyncio.to_thread(clear)
 
     async def forget(self, device_id: str) -> None:
         """A device was removed: it leaves its moves, and one with nothing left goes."""
@@ -435,11 +494,12 @@ class Moves:
                     f["at"].pop(device_id, None)
                 if not m["devices"]:
                     self.moves.remove(m)
+                    await self._tear(m["frames"])
 
     async def frame(self, move_id: str, index: Any, data: dict[str, Any]) -> None:
         """A keyframe. index None: a new one where everything is now, at the end or at {time?: seconds from the start}.
         Otherwise {here?: true, seconds?, hold?, remove?: true}. {at: {device: {axis: where}}} instead of where everything is now."""
-        m = self.get(move_id)
+        m, pic, was = self.get(move_id), {}, []
         if isinstance(data.get("at"), dict):
             here = {d: self._within(self._movers([d])[d], there) for d, there in places(data["at"], m["devices"]).items()}
             if not here:
@@ -448,10 +508,17 @@ class Moves:
             here = {d: {k: round(v, 2) for k, v in device.worker.at.items()} for d, device in self._movers(m["devices"]).items() if device.worker}
         if move_id in self.playing:
             raise KitError("Stop the move first")
+        if index is None and len(m["frames"]) >= MOST_FRAMES:
+            raise KitError(f"Up to {MOST_FRAMES} positions")
+        if index is not None and (isinstance(index, bool) or not isinstance(index, int) or not 0 <= index < len(m["frames"])):
+            raise KitError("That position isn't here any more")
+        if (index is None or data.get("here") is True) and not isinstance(data.get("at"), dict):
+            pic = await self._photograph(m)
+            if move_id in self.playing or index is not None and index >= len(m["frames"]):      # in the meantime
+                await self._tear([pic])
+                raise KitError("Its positions have changed in the meantime")
         frames = m["frames"]
         if index is None:
-            if len(frames) >= MOST_FRAMES:
-                raise KitError(f"Up to {MOST_FRAMES} keyframes")
             when = between(data["time"], (0.0, 1e6), "The time") if data.get("time") is not None and frames else None
             index, left = 0, 0.0        # the keyframe it comes before, and when the one before that is left
             for f in frames:
@@ -465,12 +532,11 @@ class Moves:
                 takes = max(1.0, self._least(frames[-1]["at"], here) * 100 / slowest) if frames else 1.0
             else:
                 takes = when - left
-            frames.insert(index, {"at": here, "seconds": min(SECONDS[1], max(SECONDS[0], round(takes, 1))), "hold": 0.0})
+            frames.insert(index, {"at": here, "seconds": min(SECONDS[1], max(SECONDS[0], round(takes, 1))), "hold": 0.0, **pic})
         else:
-            if not isinstance(index, int) or not 0 <= index < len(frames):
-                raise KitError("That keyframe isn't here any more")
             if data.get("remove") is True:
                 gone = frames.pop(index)
+                was = [gone]
                 if 0 < index < len(frames):      # the ones after it stay when they are
                     frames[index]["seconds"] = min(SECONDS[1], round(frames[index]["seconds"] + gone["seconds"] + gone["hold"], 2))
             else:
@@ -480,9 +546,11 @@ class Moves:
                 if "hold" in data:
                     new["hold"] = between(data["hold"], HOLD, "The pause")
                 if data.get("here") is True or isinstance(data.get("at"), dict):
-                    new["at"] = here
+                    was = [frames[index]]
+                    new = {**{k: v for k, v in new.items() if k != "pic"}, "at": here, **pic}
                 frames[index] = new
         await self._saved()
+        await self._tear(was)
 
     async def _saved(self) -> None:
         self.kit.changed()
@@ -492,7 +560,7 @@ class Moves:
         """To one keyframe, at the speeds that are set: a place to come back to."""
         m = self.get(move_id)
         if not isinstance(index, int) or not 0 <= index < len(m["frames"]):
-            raise KitError("That keyframe isn't here any more")
+            raise KitError("That position isn't here any more")
         to = self._places(m, index)
         if not await self._may(to):
             return
@@ -512,7 +580,7 @@ class Moves:
         if move_id in self.playing:
             return
         if len(m["frames"]) < 2:
-            raise KitError("A move needs two keyframes or more")
+            raise KitError("A move needs two positions or more")
         self._movers(m["devices"])
         for other in self.moves:
             if other["id"] in self.playing and (both := set(other["devices"]) & set(m["devices"])):

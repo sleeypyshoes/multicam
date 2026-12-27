@@ -1194,6 +1194,17 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
             data = await fields(request)
             await kit.moves.frame(request.match_info["move_id"], data.get("frame"), data)
 
+        @routes.get("/api/moves/{move_id}/pictures/{pic}.jpg")
+        async def move_picture(request: web.Request):
+            """What the camera saw at that position, small. It never changes: another one gets another id."""
+            try:
+                path = kit.moves.picture(request.match_info["move_id"], request.match_info["pic"])
+            except KitError:
+                path = None
+            if path is None or not path.is_file():
+                raise web.HTTPNotFound(text="No picture")
+            return web.FileResponse(path, headers={"Cache-Control": "private, max-age=86400"})
+
         @routes.patch("/api/kit/{device_id}")
         @light_errors
         async def kit_change(request: web.Request):
