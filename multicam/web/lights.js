@@ -3,6 +3,7 @@
 "use strict";
 
 const studio = { lights: [], looks: [], batteries: [], low: null, doing: "", pretend: false, plugins: [], found: null, adding: null, withPlugin: "", naming: false, setup: false, dragging: "",
+  animations: [], animation: null, places: {}, back: 0,      // what shows.js draws
   home: null, homeOpen: false, homeKey: false, homeFound: null, homeBusy: "" };      // Home Assistant: {linked, url, problem}, and what is open of its part
 const lightsOpen = () => !$("#lightSheet").classList.contains("hidden");
 
@@ -18,7 +19,8 @@ function closeLights() {
   Object.assign(studio, { found: null, adding: null, withPlugin: "", naming: false, setup: false, dragging: "", homeOpen: false, homeKey: false, homeFound: null });
 }
 function takeLights(msg) {
-  Object.assign(studio, { lights: msg.lights, looks: msg.looks, batteries: msg.batteries, doing: msg.doing, pretend: msg.pretend, plugins: msg.plugins || [], home: msg.home || null });
+  Object.assign(studio, { lights: msg.lights, looks: msg.looks, batteries: msg.batteries, doing: msg.doing, pretend: msg.pretend, plugins: msg.plugins || [], home: msg.home || null,
+    animations: msg.animations || [], animation: msg.animation || null, places: msg.places || {}, back: msg.back || 0 });
   // Said once when a battery gets low, on every page. Those already low when the page opens only show here
   const low = studio.batteries.filter((b) => b.low), was = studio.low;
   if (was) for (const b of low) if (!was.includes(b.id)) toast(`${b.name} is low: ${b.percent}%`, "error");
@@ -45,7 +47,7 @@ const TRACKS = {
 const sending = new Map();
 async function sendLight(id, change) {
   const waiting = sending.get(id);
-  if (waiting) { Object.assign(waiting, change); return; }
+  if (waiting) { Object.assign(waiting, change, waiting.effect && change.effect ? { effect: { ...waiting.effect, ...change.effect } } : {}); return; }
   const next = {};
   sending.set(id, next);
   await lightsApi("POST", `/api/lights/${id}/state`, change);
@@ -67,14 +69,14 @@ function lightSlider(light, key, label, low, high, step, unit) {
 const LIGHT_SAYS = { ok: "", "": "Not checked yet" };
 function lightCard(light) {
   const s = light.state, set = (change) => () => sendLight(light.id, change);
-  const says = light.problem || LIGHT_SAYS[light.status] || "";
+  const says = light.problem || LIGHT_SAYS[light.status] || (studio.animation?.lights.includes(light.id) ? "Moving with the others" : "");
   const card = el("section", { class: `light-card${s.on ? "" : " off"}`, "data-light": light.id },
     el("div", { class: "light-head" }, el("div", {}, el("b", {}, light.name), says ? el("span", { class: light.problem ? "light-problem" : "hint" }, says) : null),
       el("button", { class: `btn toggle${s.on ? " on" : ""}`, "aria-pressed": String(s.on), "aria-label": `${light.name}: ${s.on ? "on" : "off"}`,
         onclick: set({ on: !s.on }) }, icon("power"), s.on ? "On" : "Off")));
   if (studio.setup) {
     card.append(el("div", { class: "choices" }, el("button", { class: "btn", onclick: () => renameLight(light) }, "Change"),
-      el("button", { class: "btn", onclick: () => removeLight(light) }, "Remove")));
+      el("button", { class: "btn", onclick: () => removeLight(light) }, "Remove")), ...[cutPart(light)].filter(Boolean));
     return card;
   }
   if (light.kind === "colour") card.append(el("div", { class: "choices light-mode" }, [["White", "white"], ["Colour", "colour"]].map(([name, mode]) =>
@@ -83,6 +85,7 @@ function lightCard(light) {
   if (light.kind === "switch" || light.kind === "dim") return card;
   if (s.mode === "colour") card.append(lightSlider(light, "hue", "Colour", 0, 360, 1, "°"), lightSlider(light, "saturation", "Strength", 0, 100, 1, "%"));
   else card.append(lightSlider(light, "kelvin", "Warm to cool", ...light.kelvin_range, 100, "K"));
+  card.append(...effectPart(light));
   if (light.kit) {      // what its plug-in can do more
     if (light.kit.note) card.append(el("span", { class: "hint" }, light.kit.note));
     card.append(...kitControls(light.kit).filter(Boolean));
@@ -293,6 +296,7 @@ function addPart() {
     el("div", { class: "found" }, rows),
     studio.plugins.map((p) => el("button", { class: "btn wide", onclick: () => { studio.withPlugin = p.id; renderLights(); $("#lightAdd input")?.focus(); } }, icon("plus"), `Add with ${p.name}`)),
     homePart(),
+    stripAddPart(),
     studio.lights.length && !studio.found ? null : el("p", { class: "hint" },
       "Add a light is for SmallRig lights that work with the SmallGoGo app. A light works with one app at a time, so remove it from SmallGoGo before you add it here. "
       + "You can go back at any time: remove it here first."));
@@ -302,24 +306,27 @@ function renderLights() {
   // Nothing is rebuilt under a finger or while someone types; the next message after it catches up
   const focus = document.activeElement, typing = focus?.closest?.("#lightSheet, #settingsPage") && /^(INPUT|SELECT)$/.test(focus.tagName) && focus.type !== "range";
   if (studio.dragging || kit.using) return;
-  const form = [studio.naming, studio.adding?.key, studio.withPlugin, studio.renaming, studio.doing, studio.setup, studio.homeOpen, studio.homeKey, studio.home?.linked, studio.homeBusy].join();
+  const form = [studio.naming, studio.adding?.key, studio.withPlugin, studio.renaming, studio.doing, studio.setup, studio.homeOpen, studio.homeKey, studio.home?.linked, studio.homeBusy, shows.address === null, !!shows.found, shows.naming].join();
   if (typing && form === studio.form) return;
   studio.form = form;
   const key = focus?.closest?.("[data-light]") && [focus.closest("[data-light]").dataset.light, focus.dataset.key || focus.textContent];
   const any = studio.lights.length > 0;
   const some = any || studio.batteries.length > 0;
-  fill($("#lightTop"), [any, some, studio.setup, studio.pretend, studio.naming], () => some ? [
+  fill($("#lightTop"), [any, some, studio.setup, studio.pretend, studio.naming, studio.back > 0], () => some ? [
     el("div", { class: "choices" }, any ? el("button", { class: "btn", onclick: () => lightsApi("POST", "/api/lights/all", { on: true }) }, "All on") : null,
       any ? el("button", { class: "btn", onclick: () => lightsApi("POST", "/api/lights/all", { on: false }) }, "All off") : null,
+      any ? el("button", { class: "btn", ...(studio.back ? {} : { disabled: "" }), title: "The lights as they were before the last change", onclick: () => lightsApi("POST", "/api/lights/back") }, "Put it back") : null,
       el("button", { class: `btn toggle${studio.setup ? " on" : ""}`, "aria-pressed": String(studio.setup),
         onclick: () => { if (!studio.setup && window.toStudioSettings?.("cameras", "Lights")) return; studio.setup = !studio.setup; studio.naming = false; studio.renaming = ""; renderLights(); } }, "Set up"),
       studio.pretend ? el("span", { class: "hint" }, "Pretend lights, to try it") : null)] : []);
-  fill($("#lightCards"), [studio.lights, studio.setup, studio.renaming], () => studio.lights.map((l) => studio.setup && studio.renaming === l.id ? renameForm(l) : lightCard(l)));
+  fill($("#lightCards"), [studio.lights, studio.setup, studio.renaming, studio.animation?.lights, Object.keys(shows.can)], () => studio.lights.map((l) => studio.setup && studio.renaming === l.id ? renameForm(l) : lightCard(l)));
+  fill($("#lightShow"), [studio.lights.map((l) => [l.id, l.name, l.kind, l.state.on]), studio.animation, studio.animations, studio.setup, shows.naming], showPart);
+  fill($("#lightPlan"), [studio.lights.map((l) => [l.id, l.name, l.kind]), studio.places, shows.placing], planPart);
   fill($("#lightLooks"), [any, studio.looks, studio.naming, studio.setup], () => any ? [el("h3", {}, "Looks"),
-    studio.looks.length || studio.naming ? null : el("p", { class: "hint" }, "Set the lights how you like them, then save that as a look to bring back with one tap."),
+    studio.looks.length || studio.naming ? null : el("p", { class: "hint" }, "Set the lights how you like them, then save that as a look to bring back with one tap. Effects and animations are part of it."),
     ...lookRows(), studio.naming ? lookForm()
       : el("button", { class: "btn wide", onclick: () => { studio.naming = true; renderLights(); $("#lightLooks input").focus(); } }, icon("plus"), "Save this look")] : []);
-  fill($("#lightAdd"), [any, studio.setup, studio.found, studio.adding, studio.withPlugin, studio.plugins, studio.doing, studio.home, studio.homeOpen, studio.homeKey, studio.homeFound, studio.homeBusy], () => studio.homeOpen ? [el("div", { class: "light-add" }, homePart())]
+  fill($("#lightAdd"), [any, studio.setup, studio.found, studio.adding, studio.withPlugin, studio.plugins, studio.doing, studio.home, studio.homeOpen, studio.homeKey, studio.homeFound, studio.homeBusy, shows.address, shows.found], () => studio.homeOpen ? [el("div", { class: "light-add" }, homePart())]
     : !any || studio.setup ? [addPart()] : []);
   fill($("#lightBatteries"), [studio.batteries, any, studio.setup, studio.renaming, studio.doing], batteryPart);
   if (key && !focus.isConnected) {

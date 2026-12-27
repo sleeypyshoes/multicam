@@ -29,6 +29,13 @@ class FakeHome:
         self.asked_for = []        # what each subscription named
         self.tries = 0             # keys that were sent
         self.slow = 0.0
+        self.wled = ""             # where a WLED controller is, for its strip: light.wled_1 and the light for all of its strips together
+
+    def with_wled(self, url):
+        self.wled = url
+        for end in ("", "_1"):
+            self.states[f"light.wled{end}"] = ["on", {"friendly_name": f"LED STRIP{end}", "supported_color_modes": ["rgb"], "color_mode": "rgb", "brightness": 217,
+                                                      "hs_color": [197.6, 100], "supported_features": 36}]
 
     def app(self):
         app = web.Application()
@@ -62,10 +69,12 @@ class FakeHome:
             await ok([{"entity_id": e, "state": s, "attributes": a} for e, (s, a) in self.states.items()])
         elif what == "config/entity_registry/list":
             await ok([{"entity_id": e, "area_id": None, "device_id": "d1" if "strip" in e else None, "hidden_by": None,
-                       "entity_category": "config" if e == "switch.strip_freeze" else None} for e in self.states if e != "light.hall"]
+                       "entity_category": "config" if e == "switch.strip_freeze" else None} for e in self.states if e != "light.hall" and "wled" not in e]
+                     + [{"entity_id": f"light.wled{end}", "device_id": "d2", "unique_id": f"aabbccddeeff{end}"} for end in ("", "_1") if self.wled]
                      + [{"entity_id": "light.hall", "area_id": "hall", "device_id": None, "hidden_by": None, "entity_category": None}])
         elif what == "config/device_registry/list":
-            await ok([{"id": "d1", "area_id": "studio"}])
+            await ok([{"id": "d1", "area_id": "studio", "identifiers": [["zha", "x"]]}]
+                     + ([{"id": "d2", "area_id": "studio", "identifiers": [["wled", "aabbccddeeff"]], "configuration_url": self.wled}] if self.wled else []))
         elif what == "config/area_registry/list":
             await ok([{"area_id": "hall", "name": "Hallway"}, {"area_id": "studio", "name": "Studio"}])
         elif what == "subscribe_entities":
@@ -122,4 +131,7 @@ class FakeHome:
 
 
 if __name__ == "__main__":
-    web.run_app(FakeHome().app(), host="127.0.0.1", port=int(sys.argv[1]) if len(sys.argv) > 1 else 8124)
+    home = FakeHome()
+    if len(sys.argv) > 2:
+        home.with_wled(sys.argv[2])
+    web.run_app(home.app(), host="127.0.0.1", port=int(sys.argv[1]) if len(sys.argv) > 1 else 8124)
