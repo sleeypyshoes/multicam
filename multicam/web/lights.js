@@ -12,6 +12,7 @@ function openLights() {
   if (studio.batteries.length) api("POST", "/api/batteries/check").catch((e) => toast(e.message, "error"));
 }
 function closeLights() {
+  if (window.ONLY_SETTINGS) return;
   $("#lightSheet").classList.add("hidden");
   Object.assign(studio, { found: null, adding: null, withPlugin: "", naming: false, setup: false, dragging: "" });
 }

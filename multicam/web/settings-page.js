@@ -13,13 +13,20 @@ function initSettingsPage() {
     card("devices", "Phones and tablets on this Wi-Fi", $("#lanBox")));
   document.body.append(page);
 
+  // Both count as open, for good: they are then drawn again at every change
+  $("#manager").classList.remove("hidden");
+  $("#lightSheet").classList.remove("hidden");
   resetForm();
   loadDrivers();
   renderCamList();
   // Set up, for good: rename, remove and add. How bright they are is changed under Lights
   studio.setup = true;
-  $("#lightSheet").classList.remove("hidden");
   renderLights();
+  // The name offered for the next camera counts those there are, which are heard of a moment after the page opens
+  new MutationObserver(() => {
+    const name = $("#camForm").elements.name;
+    if (!state.editingId && /^Camera \d+$/.test(name.value)) name.value = `Camera ${state.cameras.length + 1}`;
+  }).observe($("#camList"), { childList: true });
   const edit = editCamera;
   window.editCamera = (cam) => { edit(cam); window.studioAt($("#camForm")); };
 

@@ -2323,7 +2323,7 @@ function renderLan() {
   kids.push(firewallNote(lan.firewall));
   box.replaceChildren(...kids.filter(Boolean));
 }
-function closeManager() { $("#manager").classList.add("hidden"); }
+function closeManager() { if (!window.ONLY_SETTINGS) $("#manager").classList.add("hidden"); }
 
 function renderCamList() {
   const rows = state.cameras.map((c) => [c.id, c.name, c.driver_label, ...statusOf(c), boxVersion(c),

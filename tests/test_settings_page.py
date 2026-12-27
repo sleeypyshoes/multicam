@@ -32,6 +32,15 @@ def test_cameras_opens_studios_settings():
     assert "if (one) tell(" in SHARED and "return one; };" in SHARED
 
 
+def test_it_is_drawn_again_at_every_change():
+    """The list and the lights are only drawn while their window is open: here both stay open, whatever Escape does."""
+    lights = (WEB / "lights.js").read_text(encoding="utf-8")
+    for box in ("manager", "lightSheet"):
+        assert f'$("#{box}").classList.remove("hidden");' in SETTINGS
+    assert "function closeManager() { if (!window.ONLY_SETTINGS)" in APP
+    assert "function closeLights() {\n  if (window.ONLY_SETTINGS) return;" in lights
+
+
 def test_the_pin_is_only_studios_there():
     """Studio has a row for it, for every part at once."""
     assert "function needSwitch(lan) {\n  if (window.ONLY_SETTINGS) return null;" in APP
