@@ -748,7 +748,8 @@ async def test_one_that_plays_by_itself_leads_the_others(rig, studio, monkeypatc
     # Out of reach on its way: nothing can stop it from here, so that is said
     monkeypatch.setattr("multicam.kit.moves.BACK", 0.2)
     await rig.moves.play(m["id"])
-    await until(lambda: rig.moves.legs[m["id"]]["from"] == 0)
+    await until(lambda: lead.worker.note.startswith("run") and rig.moves.legs[m["id"]]["from"] == 0 and rig.moves.next[m["id"]] == 1)
+    await asyncio.sleep(0.5)
     await lead.stop()
     await until(lambda: not rig.moves.playing)
     assert "Lead may still be moving by itself" in rig.kit.to_dict()["moves"][0]["problem"]
