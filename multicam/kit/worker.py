@@ -157,9 +157,11 @@ class Worker:
                 try:        # the way back for what it began: a slider that moves, a camera that would stay locked
                     if self.ready and "stop" in self.can and self.plugin.device != "camera":
                         await self.do("stop", LAST_WORDS)
+                    self.ready = False      # from here on nothing else is asked of it, however long it takes to end
                     await self.do("bye", LAST_WORDS)
                 except KitError:
                     pass
+            self.ready = False
             assert proc.stdin
             proc.stdin.close()
             try:
@@ -191,6 +193,7 @@ class Worker:
                 waiting.set_exception(KitError(why))
         if not self._over.done():
             self._over.set_result(why)
+            self.ready = False      # before its program has ended, which can take a while
         ready = getattr(self, "_ready", None)
         if ready and not ready.done():
             ready.set_exception(KitError(why))
