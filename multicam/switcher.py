@@ -17,7 +17,7 @@ import time
 from collections import deque
 from typing import TYPE_CHECKING, Any
 
-from .autolive import SOURCE as AUTO, Auto
+from .autolive import SCRIPT, SOURCE as AUTO, Auto
 from .cameras import CameraError
 from .takes import now_iso, stamp
 
@@ -89,7 +89,8 @@ class Switcher:
             pending = {"camera_id": self.pending["camera_id"], "camera_name": target.name if target else "",
                        "cut_at": now_iso(self.pending["due"]), "cut_ts": round(self.pending["due"] * 1000),
                        "remaining_ms": max(0, round((self.pending["due"] - time.time()) * 1000))}
-        return {"on": self.on, "auto": bool(self._cfg.get("auto")), "camera_id": live.id if live else None, "camera_name": live.name if live else "",
+        return {"on": self.on, "auto": bool(self._cfg.get("auto")), "auto_rules": self.auto.settings(),
+                "camera_id": live.id if live else None, "camera_name": live.name if live else "",
                 "countdown": self.countdown, "countdown_seconds": self.countdown_seconds, "pending": pending,
                 "recent": list(reversed(self.recent))}
 
@@ -98,15 +99,20 @@ class Switcher:
 
     # ----- changing it --------------------------------------------------------------------
     def configure(self, on: bool | None = None, countdown: bool | None = None,
-                  countdown_seconds: float | None = None, auto: bool | None = None) -> dict[str, Any]:
+                  countdown_seconds: float | None = None, auto: bool | None = None, auto_main: str | None = None,
+                  auto_often: dict[str, str] | None = None, auto_pace: str | None = None,
+                  auto_swing: float | None = None) -> dict[str, Any]:
         """Live switching on or off, the countdown on or off, and how long it is (ValueError if
-        that isn't a number of seconds within COUNTDOWN_LIMITS), and Auto on or off."""
+        that isn't a number of seconds within COUNTDOWN_LIMITS), Auto on or off, and how Auto chooses
+        (autolive.py, change)."""
         if countdown_seconds is not None:
             seconds = float(countdown_seconds)
             lo, hi = COUNTDOWN_LIMITS
             if not math.isfinite(seconds) or not lo <= seconds <= hi:
                 raise ValueError(f"The countdown can be {lo:g} to {hi:g} seconds")
-        was_on = self.on
+        before = self.auto.settings()
+        self.auto.change(auto_main, auto_often, auto_pace, auto_swing)
+        was_on, was_auto = self.on, bool(self._cfg.get("auto"))
         if countdown_seconds is not None:
             self.countdown_seconds = round(seconds, 1)
         if on is not None:
@@ -120,6 +126,8 @@ class Switcher:
         self.auto.check()
         if self.on and not was_on:
             self._log_live("on")   # a take already rolling learns which camera was live from here
+        if self.auto.settings() != before or bool(self._cfg.get("auto")) != was_auto:
+            self._log_rules()
         self.m.save()
         self._broadcast()
         return self.to_dict()
@@ -166,6 +174,19 @@ class Switcher:
         self._do_cut(target, False, source)
         return "cut"
 
+    def script(self, camera_id: str | None) -> str:
+        """The reader got to a camera mark in the script (None: one that gives it back to Auto). Only while Auto chooses, and never
+        over a person's own cut. Returns "cut" or "already", or why nothing was cut (Auto.marked)."""
+        cam = self._camera(camera_id) if camera_id else None
+        if camera_id and cam is None:
+            raise CameraError("No such camera")
+        what = self.auto.marked(cam)
+        if what != "cut":
+            return what
+        if self.pending:                        # Auto's own, or it would have been held
+            self._cancel()
+        return self.cut(cam.id, countdown=False, source=SCRIPT)
+
     def _fire(self) -> None:
         self._timer = None
         pending, self.pending = self.pending, None
@@ -199,6 +220,11 @@ class Switcher:
             self.m.takes.add("switch", {**stamp(), "camera_id": live.id, "camera_name": live.name,
                                         "countdown": False, "source": source})
 
+    def _log_rules(self) -> None:
+        """How Auto chooses, in the take, so that an edit made afterwards chooses the same way. Only once somebody uses it."""
+        if self._cfg.get("auto") or any(k in self._cfg for k in ("auto_main", "auto_often", "auto_pace", "auto_swing")):
+            self.m.takes.add("auto", {**stamp(), "on": self.auto.on, **self.auto.settings()})
+
     def turned(self, cameras: set[str]) -> None:
         """What these stand on turns round now. Noted in the take, live or not, so that an edit can leave the moment out."""
         for cam in map(self._camera, sorted(cameras)):
@@ -207,6 +233,7 @@ class Switcher:
 
     def take_started(self) -> None:
         self._log_live("start")
+        self._log_rules()
 
     def camera_off(self, cam, was_live: bool) -> None:
         """A camera was turned off. If it was the live one, the first one left is live now: a cut like any other."""

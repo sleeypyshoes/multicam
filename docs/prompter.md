@@ -257,12 +257,24 @@ With a countdown set (Off, 2, 3, 5, 10 s, or any length from 0.5 to 60 s, kept b
 a cut happens that long after it is asked for: the camera about to go live gets an amber border
 and NEXT with the seconds left, and any press or tap during the countdown cancels it.
 
-**Auto** (next to **Me**, under the cameras) lets multicam choose the camera, in the style of AnySync's automatic cut. The first
-camera is the main one: it is live the longest (about 10 seconds), and every other shot goes back to it. The others take turns
-(about 5 seconds). No shot is under 3 seconds. With the prompter listening it cuts in the pauses between sentences; otherwise it
-goes by time. While recording it only chooses cameras that record. It leaves out a camera whose slider or gimbal turns round
-within the next few seconds. A tap on a camera takes over: that camera stays live for at least 15 seconds, and then Auto goes on.
-If the live camera drops out, another one is live a second later.
+**Auto** (next to **Me**, under the cameras) lets multicam choose the camera, in the style of AnySync's automatic cut. Under it:
+
+- **Main camera** (the first one until another is chosen): live the longest, and most other shots go back to it.
+- **How often it uses the others**, for each: Never, Rarely, Sometimes or Often. With only Rarely ones, the main camera usually stays on for another while instead. Never: only if nothing else has a picture.
+- **How quickly it cuts**, in usual seconds for the main camera / the others / the shortest shot: Calm 15 / 9 / 6,
+  Normal 10 / 7 / 5, Quick 6.5 / 4 / 3. One used Often stays half as long again.
+- **Swing**, 0 (robotic) to 100 (human), 50 to begin with: how much shot lengths vary, how often the main camera is held twice as long,
+  how loosely the next camera is drawn rather than taken in turn, how many sentence ends are let go by (up to half), and how long
+  after one a cut lands (up to 0.5 seconds). Above 0 the same pattern of cameras isn't repeated while there is another choice (one used Rarely
+  doesn't count).
+
+With the prompter listening it cuts at the ends of sentences; otherwise it goes by time. It doesn't know what the script
+says. While recording it only chooses cameras that record. It leaves out a camera whose slider or gimbal turns round within the
+next few seconds. A tap on a camera takes over: that camera stays live for at least 15 seconds, and then Auto goes on. If the live
+camera drops out, another one is live a second later.
+
+A take notes how Auto chose, at its start and at every change, for AnySync to choose the same way:
+`{"kind": "auto", "at", "ts", "on", "main": <camera id>, "pace": "normal", "swing": 50, "often": {<camera id>: "rarely"}}`.
 
 ### Messages
 
@@ -275,7 +287,7 @@ Every cut, on `/ws`:
 
 `take_id` is null when nothing is recording (the cut is then not logged). `countdown` is true for
 a cut made at the end of a countdown, and `at` is then the moment of the cut, not of the press.
-`source` is `page`, `auto` (Auto chose it), `pad` (LB / RB), `camera_off` (the live camera was turned off) or whatever was sent to `/api/switch`.
+`source` is `page`, `auto` (Auto chose it), `script` (a mark in the script), `pad` (LB / RB), `camera_off` (the live camera was turned off) or whatever was sent to `/api/switch`.
 
 Inside the PiPrompter's frame, multicam's page also posts each cut to the parent window:
 
@@ -289,7 +301,8 @@ Inside the PiPrompter's frame, multicam's page also posts each cut to the parent
 The switcher's state, on `/ws` whenever it changes and as `switcher` in the snapshot:
 
 ```json
-{"type": "switcher", "switcher": {"on": true, "auto": false, "camera_id": "a1b2c3d4", "camera_name": "Wide",
+{"type": "switcher", "switcher": {"on": true, "auto": false,
+  "auto_rules": {"main": "a1b2c3d4", "pace": "normal", "swing": 50, "often": {"e5f6a7b8": "sometimes"}}, "camera_id": "a1b2c3d4", "camera_name": "Wide",
   "countdown": true, "countdown_seconds": 5.0,
   "pending": {"camera_id": "e5f6a7b8", "camera_name": "Close", "cut_at": "...", "cut_ts": 1798047235100,
               "remaining_ms": 4980},
@@ -306,12 +319,19 @@ does today.
 
 - `GET /api/switcher`: the state above.
 - `POST /api/switcher` `{"on": true, "auto": true, "countdown": true, "countdown_seconds": 3}` (any of them).
-  `countdown_seconds` is 0.5 to 60 (400 otherwise) and is kept in the config.
+  `countdown_seconds` is 0.5 to 60 (400 otherwise) and is kept in the config. How Auto chooses: `"auto_main": "a1b2c3d4"`,
+  `"auto_pace": "calm" | "normal" | "quick"`, `"auto_swing": 0 to 100` and `"auto_often": {"e5f6a7b8": "never" | "rarely" | "sometimes" | "often"}` (only the
+  cameras that change).
 - `POST /api/switch` `{"camera_id": "e5f6a7b8"}` or `{"step": 1}` / `{"step": -1}`, optionally
   `"countdown": false` to skip the countdown for this one cut, and `"source"`. Answers
   `{"ok": true, "result": "cut" | "counting" | "cancelled" | "already", "switcher": {...}}`.
   During a countdown any `/api/switch` cancels it. An error (400) when switching is off. One exception: a `camera_id` other than
   the one Auto is counting down to is cut to, as the countdown isn't that person's.
+- `POST /api/script_camera` `{"camera_id": "e5f6a7b8"}` or `{"auto": true}`: the reader got to a camera mark in the script
+  (`[camera: Wide]`, `[camera: auto]`). Only counts while Auto chooses: it cuts at once, with no countdown and the source `script`, and
+  Auto goes on after a shot of the usual length. `auto` lets Auto cut again at the next good moment. Answers `"result"`: `cut`,
+  `already`, `auto`, or why nothing was done: `off` (Auto isn't on), `held` (a person chose the live camera in the last 15 seconds) or
+  `not_now` (that camera has no picture, isn't recording while others are, or is about to turn round). From 0.32.0; 404 before.
 - `POST /api/speech` `{"speaking": false, "quiet_for": 0.8}`: whether somebody is speaking, and if not, for how many seconds nobody has.
   Send it at every change, and again at least every 10 seconds, while `auto` is true: Auto then waits for a pause of 0.7 seconds.
 

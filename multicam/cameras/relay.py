@@ -86,6 +86,7 @@ class RelayCamera(Camera):
         self._session: aiohttp.ClientSession | None = None
         self._remote_id: str | None = None
         self.base = ""
+        self.no_answer = "Relay box not connected"       # what a command is told while there is no link
         # The box's app version: "" for a box from before v0.7.2 (which doesn't say), None until reached
         self.box_version: str | None = None
         self._remote_battery_time: dict[str, Any] | None = None
@@ -112,7 +113,7 @@ class RelayCamera(Camera):
 
     async def _post(self, path: str, body: dict) -> dict:
         if not self._session or not self._remote_id:
-            raise CameraError("Relay box not connected")
+            raise CameraError(self.no_answer)
         url = f"{self.base}/api/cameras/{self._remote_id}/{path}"
         try:
             async with self._session.post(url, json=body, timeout=aiohttp.ClientTimeout(total=25)) as r:
@@ -150,8 +151,14 @@ class RelayCamera(Camera):
             self.state.error = None
         else:
             why = s.get("error") or s.get("note") or "waiting for the camera"
-            self.state.note = f"Relay box online. Camera: {why}"
+            self.state.note = self._waiting(why)
         self.notify()
+
+    def _opening(self) -> str:
+        return f"Connecting to relay box at {self.base}…"
+
+    def _waiting(self, why: str) -> str:
+        return f"Relay box online. Camera: {why}"
 
     def _mirror_recording(self, s: dict[str, Any], there: bool) -> None:
         on, mine, was = bool(s.get("recording")), self.state, self.rolling.known
@@ -188,7 +195,7 @@ class RelayCamera(Camera):
         if not host:
             raise CameraError("Enter the relay box's name or IP address, e.g. camrelay1.local")
         self.base = relay_base_url(host, self.options.get("port"))
-        self.state.note = f"Connecting to relay box at {self.base}…"
+        self.state.note = self._opening()
         self.notify()
         async with aiohttp.ClientSession() as session:
             self._session = session
@@ -198,7 +205,7 @@ class RelayCamera(Camera):
                         snap = await r.json(content_type=None)
                 except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
                     raise CameraError(
-                        f"Can't reach the relay box at {self.base}. Is it on and on the same Wi-Fi?"
+                        f"Can't reach the relay box at {self.base}. Is it on and on the same Wi-Fi?" if self.driver == "relay" else self.no_answer
                     ) from exc
                 self.box_version = str(snap.get("version") or "")
                 cams = snap.get("cameras") or []
