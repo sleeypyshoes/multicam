@@ -39,7 +39,7 @@ ONLY = """--enable-shared --disable-static
  --enable-decoder=h264,hevc,mjpeg,rawvideo,pcm_u8,pcm_s16le,pcm_s16be,pcm_s24le,pcm_s32le,pcm_f32le --enable-parser=h264,hevc,mjpeg
  --enable-encoder=mjpeg,pcm_s16le --enable-muxer=mov --enable-demuxer=mov --enable-protocol=file
  --enable-filter=aresample,aformat,anull,abuffer,abuffersink""".replace("\n", "")
-ON_WINDOWS = "--enable-indev=dshow --enable-mediafoundation --enable-encoder=h264_mf"
+ON_WINDOWS = "--enable-indev=dshow --enable-mediafoundation --enable-d3d11va --enable-encoder=h264_mf"
 ON_A_MAC = "--enable-avfoundation --enable-indev=avfoundation --enable-videotoolbox --enable-encoder=h264_videotoolbox"
 CONFIGURE = f"--toolchain=msvc --arch=x86_64 --target-os=win64 {ONLY} {ON_WINDOWS}"
 OLDEST_MAC = "11.0"
