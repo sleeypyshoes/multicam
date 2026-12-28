@@ -237,7 +237,8 @@ def test_new_preview_settings_restart_the_pipeline_at_a_keyframe():
         wait(lambda: len(rig.jpegs) == 2)
         rig.want = (True, 55)
         rig.play([DELTA])
-        assert len(rig.procs) == 1 and rig.keyframes == 1     # a keyframe is asked for
+        wait(lambda: rig.keyframes == 1)              # a keyframe is asked for
+        assert len(rig.procs) == 1
         rig.play([KEY, DELTA])
         wait(lambda: len(rig.procs) == 2 and len(rig.jpegs) == 5)
         assert "video/x-raw,width=640,height=360" in rig.procs[1].command
