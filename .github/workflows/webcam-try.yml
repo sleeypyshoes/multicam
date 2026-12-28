@@ -30,3 +30,21 @@ jobs:
           Get-ChildItem "Registry::HKEY_CLASSES_ROOT\CLSID\{860BB310-5D01-11d0-BD3B-00A0C911CE86}\Instance" -ErrorAction Continue | Get-ItemProperty | Select-Object FriendlyName, CLSID | Format-List
       - name: A webcam, seen and recorded
         run: python scripts/try-webcam.py
+      - name: What was said
+        if: failure()
+        shell: python
+        run: |
+          import sys
+          sys.path.insert(0, ".")
+          import av
+          from multicam.cameras import webcam
+          print(repr(webcam._said("dummy", "dshow", {"list_devices": "true"})))
+          av.logging.set_level(av.logging.DEBUG)
+          with av.logging.Capture() as said:
+              try:
+                  av.open("dummy", format="dshow", options={"list_devices": "true"})
+              except Exception as e:
+                  print(repr(e))
+          print(said)
+          print(webcam.modes(webcam.Device("x", "x", "video=OBS Virtual Camera")))
+          print(repr(webcam._said("video=OBS Virtual Camera", "dshow", {"list_options": "true"})))
