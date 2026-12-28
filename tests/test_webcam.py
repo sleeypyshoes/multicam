@@ -291,6 +291,7 @@ def test_a_windows_computer_with_a_camera_and_no_microphone(monkeypatch):
 
     said = ('"OBS Virtual Camera" (none)\n  Alternative name "@device_sw_{860BB310}\\{A3FCE0F5}"\n'
             '"USB "HD" Webcam" (video, audio)\n  Alternative name "@device_pnp_\\\\?\\usb#vid_046d"\n'
+            '"Line" (none)\n  Alternative name "@device_cm_{33D9A762-90C8-11D0-BD43-00A0C911CE86}\\wave"\n'
             "Could not enumerate audio only devices (or none found).\n")
 
     def none(where):
@@ -300,7 +301,7 @@ def test_a_windows_computer_with_a_camera_and_no_microphone(monkeypatch):
     monkeypatch.setattr(av, "enumerate_input_devices", none)
     monkeypatch.setattr(webcam, "_said", lambda url, where, options: said if options == {"list_devices": "true"} else "")
     cameras, microphones = webcam.devices()
-    assert [(c.name, c.url) for c in cameras] == [('USB "HD" Webcam', "video=@device_pnp_\\\\?\\usb#vid_046d")]
+    assert [(c.name, c.url) for c in cameras] == [("OBS Virtual Camera", "video=@device_sw_{860BB310}\\{A3FCE0F5}"), ('USB "HD" Webcam', "video=@device_pnp_\\\\?\\usb#vid_046d")]
     assert [m.name for m in microphones] == ['USB "HD" Webcam']
     monkeypatch.setattr(webcam, "_said", lambda *_: "")
     assert webcam.devices() == ([], [])

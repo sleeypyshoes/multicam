@@ -117,7 +117,8 @@ def devices() -> tuple[list[Device], list[Device]]:
         if description.startswith("Capture screen"):      # a Mac's own screens
             continue
         if where == "dshow":
-            if "video" in kinds:
+            # Some, such as OBS's own, don't say what they are. They are cameras unless they are among the sound devices
+            if "video" in kinds or not {"audio", "video"} & {*kinds} and WINDOWS_SOUND not in name.upper():
                 video.append((name, description, f"video={name}"))
             if "audio" in kinds:
                 audio.append((name, description, f"audio={name}"))
@@ -146,6 +147,7 @@ def _said(url: str, where: str, options: dict[str, str]) -> str:
     return "".join(message for _level, _name, message in said)
 
 
+WINDOWS_SOUND = "{33D9A762-90C8-11D0-BD43-00A0C911CE86}"         # in the name of every device Windows lists for sound
 WINDOWS_DEVICE = re.compile(r'"([^\n]*?)"\s*\(([a-z, ]+)\)\s*Alternative name "([^"\n]+)"')
 
 

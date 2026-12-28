@@ -3,7 +3,7 @@ name: Webcam on Windows
 on:
   push:
     branches: ["claude/**"]
-    paths: ["multicam/cameras/webcam.py", "scripts/try-webcam.py", ".github/workflows/webcam-try.yml"]
+    paths: ["multicam/cameras/webcam.py", "scripts/try-webcam.py", "scripts/feed-webcam.py", ".github/workflows/webcam-try.yml"]
 permissions:
   contents: read
 jobs:
@@ -27,9 +27,17 @@ jobs:
             $p = Start-Process regsvr32.exe -ArgumentList "/s", "`"$($d.FullName)`"" -Wait -PassThru
             "regsvr32: $($p.ExitCode)"
           }
+          python -m pip install -q pyvirtualcam
           Get-ChildItem "Registry::HKEY_CLASSES_ROOT\CLSID\{860BB310-5D01-11d0-BD3B-00A0C911CE86}\Instance" -ErrorAction Continue | Get-ItemProperty | Select-Object FriendlyName, CLSID | Format-List
       - name: A webcam, seen and recorded
-        run: python scripts/try-webcam.py
+        shell: pwsh
+        run: |
+          $feed = Start-Process python -ArgumentList "scripts/feed-webcam.py" -PassThru -NoNewWindow
+          Start-Sleep 5
+          python scripts/try-webcam.py
+          $code = $LASTEXITCODE
+          Stop-Process $feed -ErrorAction SilentlyContinue
+          exit $code
       - name: What was said
         if: failure()
         shell: python
