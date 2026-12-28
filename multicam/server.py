@@ -1215,6 +1215,14 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
             data = await request.json() if request.can_read_body else {}
             lights.use_look(request.match_info["look_id"], (data if isinstance(data, dict) else {}).get("seconds") or 0)
 
+        @routes.post("/api/looks/{look_id}/copy")
+        @light_errors
+        async def looks_copy(request: web.Request):
+            """{project?}: another of it. {id, name}"""
+            data = await request.json() if request.can_read_body else {}
+            made = await lights.copy_look(request.match_info["look_id"], data.get("project") if isinstance(data, dict) else None)
+            return {"id": made["id"], "name": made["name"]}
+
         @routes.patch("/api/looks/{look_id}")
         @light_errors
         async def looks_change(request: web.Request):

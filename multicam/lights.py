@@ -1475,6 +1475,18 @@ class Lights:
         await self.save()
         self.changed()
 
+    async def copy_look(self, look_id: str, project: Any = None) -> dict[str, Any]:
+        """Another of it, in its own project unless one is given."""
+        look = self.look(look_id)
+        project = look["project"] if project is None else text(project, "The project", empty=True)
+        if len(self.looks) >= MOST_LOOKS:
+            raise LightError(f"Up to {MOST_LOOKS} looks")
+        copied = {**copy.deepcopy(look), "id": uuid.uuid4().hex[:8], "name": free_name(look["name"], project, self.looks), "project": project}
+        self.looks.append(copied)
+        await self.save()
+        self.changed()
+        return copied
+
     async def look_again(self, look_id: str) -> str:
         """The look is how the lights are now, under the same id and name. Returns what restore() needs to undo it."""
         look = self.look(look_id)

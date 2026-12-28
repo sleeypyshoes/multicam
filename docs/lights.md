@@ -110,6 +110,7 @@ over and gives each computer an address of its own ([carry.md](carry.md)).
 | `POST /api/looks` | `{name, project, replace}`; 409 if there is one of that name. `{scene, name}`: the lights of a scene |
 | `POST /api/looks/{id}/use` | `{seconds}`: how slowly it comes, up to 60. Without it, at once |
 | `POST /api/lights/cue` | what a mark in a script asks for: `{look: its name, seconds}` or `{flash: true}`. 400 if there is no look of that name, or no light is on |
+| `POST /api/looks/{id}/copy` | `{project}`: another of it, there or in its own project. Answers with its `id` and `name` |
 | `PATCH /api/looks/{id}` | `{name, project}`, or `{again: true}`: it is how the lights are now, which answers with `undo` |
 | `DELETE /api/looks/{id}` | answers with `undo`: see `/api/removed` in [scenes.md](scenes.md) |
 | `GET /api/lights/{id}/effects` | what a strip can do: `{effects: [{name, labels, colours, palette, sound}], palettes, listens}`. `labels` says which of the effect's settings it uses, and what they are called |
