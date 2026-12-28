@@ -84,6 +84,18 @@ won't change at the moment. To see everything a camera has, send the helper `{"c
 Values (ISO, shutter, ...) are converted from the SDK's raw codes in
 `multicam/cameras/sony_crsdk.py`.
 
+## Picture profile, gamma and log
+
+Multicam says when a camera is in log, on its picture and in the Image tab, and puts a viewing LUT on the preview
+(never on the recording). Every camera's state has `colour`: `{log, sure, profile, gamma, mode, look, lut, text}`, or
+null when the camera doesn't say. `sure` is false when only the profile's number is known: then it goes by what that
+profile holds from the factory.
+
+The profile's own gamma and colour mode need a helper built from v0.39 or later to be changed: build it again after
+updating. With an older helper Multicam still reads them, from `dump`, every few seconds. Whether an A7 IV lets them be
+changed over this connection hasn't been tried on a real one yet; the picture profile itself is one of the settings
+it reports.
+
 ## The focus wheel
 
 In manual focus the wheel moves the lens to a position. It shows metres when the camera gives the lens's

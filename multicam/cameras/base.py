@@ -16,6 +16,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
+from ..colour import describe as describe_colour
 from .rolling import Rolling, limit_of
 from .runtime import BatteryEstimator
 
@@ -519,7 +520,8 @@ class Camera:
             "rotation": self.rotation,
             "guides": self.guides,
             "state": {**self.state.to_dict(), "recording_known": self.rolling.known, "stop_due": self.rolling.stop_due,
-                      "battery_time": self.battery_time()},
+                      "battery_time": self.battery_time(),
+                      "colour": describe_colour(self.state)},
         }
 
 
