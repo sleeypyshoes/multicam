@@ -170,6 +170,7 @@ canvas { display: block; }
   display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; min-width: 0;
   font-variant-numeric: tabular-nums; }
 .badge .label { overflow: hidden; text-overflow: ellipsis; }
+.badge.log { border: 0; color: inherit; font-family: inherit; flex-shrink: 0; cursor: pointer; }
 /* The preview's own frame rate. The number has room for 3 digits, so the badge never changes size. */
 .fps-badge { position: absolute; left: 10px; bottom: 8px; z-index: 1; padding: 3px 8px; border-radius: 6px; font-size: 13px;
   font-weight: 600; white-space: pre; background: rgba(0, 0, 0, .72); color: #d5d9dd; pointer-events: none;

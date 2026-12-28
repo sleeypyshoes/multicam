@@ -31,6 +31,9 @@ EV_VALUES = ["-3.0", "-2.0", "-1.7", "-1.3", "-1.0", "-0.7", "-0.3", "0", "+0.3"
              "+2.0", "+3.0"]
 FOCUS_MODES = ["Manual", "Automatic", "AF-C", "DMF"]
 FOCUS_AREAS = ["Wide", "Zone", "Centre Fix", "Spot M", "Tracking: Wide", "Tracking: Spot M"]
+# Camera 1 (and 5, 9...) has picture profiles like the A7 IV, and looks it when they are in log
+PROFILES = {"Off": (None, None), "PP1": ("Movie", "Movie"), "PP8": ("S-Log3", "S-Gamut3.Cine"),
+            "PP11": ("S-Cinetone", "S-Cinetone")}
 KELVIN_RANGE = (2500, 9900, 100)
 
 PALETTES = [
@@ -54,6 +57,14 @@ def _kelvin_tint(k: float) -> tuple[float, float, float]:
     """Warmer below 5500K, bluer above (the picture is corrected the other way, as a camera does)."""
     d = (k - 5500) / 4000
     return (1.0 + 0.25 * d, 1.0, 1.0 - 0.25 * d)
+
+
+def _slog3(v: int) -> int:
+    """A Rec.709 value (0..255) as S-Log3 holds it."""
+    x = v / 255
+    lin = x / 4.5 if x < 0.081 else ((x + 0.099) / 1.099) ** (1 / 0.45)
+    y = 420 + math.log10((lin + 0.01) / 0.19) * 261.5 if lin >= 0.01125 else lin * 6773.79 + 95
+    return round(y / 1023 * 255)
 
 
 def _font(size: int) -> ImageFont.ImageFont:
@@ -118,6 +129,7 @@ class SimulatedCamera(Camera):
         }
         self._kelvin = 5600
         self._ev = "0"
+        self._profile = str(self.options.get("picture_profile") or "Off")
         self._focus = "AF-C"
         self._area = "Wide"
         self._distance = 30000      # the focus wheel, 0..65535
@@ -163,6 +175,8 @@ class SimulatedCamera(Camera):
         if s["iso"] not in ("AUTO",) and int(s["iso"]) >= 3200:
             noise = Image.effect_noise((w, h), 40 if int(s["iso"]) < 12800 else 80).convert("RGB")
             bg = Image.blend(bg, noise, 0.12)
+        if PROFILES.get(self._profile, (None,))[0] == "S-Log3":
+            bg = bg.point([_slog3(v) for v in range(256)] * 3)
         return bg
 
     def _render_frame(self, t: float) -> bytes:
@@ -250,6 +264,12 @@ class SimulatedCamera(Camera):
             extra_setting("focus_position", "Focus position", "Focus", "range", value=str(self._distance), min=0, max=65535,
                           step=1, hint="Drag to focus by hand", scale=SIM_LENS if self.index % 4 == 0 else []),
         ]
+        if self.index % 4 == 0:
+            gamma, mode = PROFILES.get(self._profile, (None, None))
+            mine.append(extra_setting("picture_profile", "Picture profile", "Image", "choice", value=self._profile,
+                                      options=list(PROFILES)))
+            mine += [extra_setting(k, label, "Image", "text", value=v, readonly=True)
+                     for k, label, v in (("pp_gamma", "Gamma", gamma), ("pp_colour_mode", "Colour mode", mode)) if v]
         manual = self._focus == "Manual"
         self.state.touch = {
             "available": not manual, "how": "touch", "point": self._point,
@@ -268,6 +288,10 @@ class SimulatedCamera(Camera):
             if value not in EV_VALUES:
                 raise CameraError(f"{value} is not a valid exposure compensation")
             self._ev = value
+        elif key == "picture_profile" and self.index % 4 == 0:
+            if value not in PROFILES:
+                raise CameraError(f"{value} is not a picture profile")
+            self._profile = value
         elif key == "focus_mode":
             if value not in FOCUS_MODES:
                 raise CameraError(f"{value} is not a valid focus mode")

@@ -180,7 +180,10 @@ static const PropMap PROPS[] = {
     P("face_metering", FacePriorityInMultiMetering), P("iso_auto_min", IsoAutoRangeLimitMin),
     P("iso_auto_max", IsoAutoRangeLimitMax),
     // Image
-    P("picture_profile", PictureProfile), P("creative_look", CreativeLook), P("look_contrast", CreativeLook_Contrast),
+    P("picture_profile", PictureProfile), P("pp_gamma", PictureProfile_Gamma),
+    P("pp_colour_mode", PictureProfile_ColorMode), P("log_shooting", LogShootingMode),
+    P("log_gamut", LogShootingModeColorGamut),
+    P("creative_look", CreativeLook), P("look_contrast", CreativeLook_Contrast),
     P("look_highlights", CreativeLook_Highlights), P("look_shadows", CreativeLook_Shadows),
     P("look_fade", CreativeLook_Fade), P("look_saturation", CreativeLook_Saturation),
     P("look_sharpness", CreativeLook_Sharpness), P("look_clarity", CreativeLook_Clarity), P("dro", DRO),
