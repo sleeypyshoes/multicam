@@ -63,8 +63,8 @@ class Picture(Source):
             taken = began + n / self.mode.fps
             wait = taken + self.late + (0.05 if self.uneven and n % 7 == 0 else 0) - time.monotonic()
             time.sleep(max(0, wait))
-            if self.uneven and n % 11 == 0:
-                continue
+            if self.uneven and n % 11 == 0 and taken % 1 >= 1 / self.mode.fps:       # never the one a flash begins with: the
+                continue                                                             # film could only show that flash late
             source = self.flat[235 if taken % 1 < 0.1 else 40]
             f = av.VideoFrame(source.width, source.height, "yuvj422p")
             for to, plane in zip(f.planes, source.planes):
