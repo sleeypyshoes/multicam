@@ -137,6 +137,7 @@ const state = {
   editingId: null,
   toolCam: null,  // camera whose desqueeze/LUT the tool options show
   luts: [],
+  ownLuts: [],   // the ones that come with the app
   tab: "exposure",
   picking: null,  // [camera id, setting] while its values are open
   pending: {},    // "camera id/setting" -> the value asked for, until the camera confirms it
@@ -738,7 +739,8 @@ function buildTile(cam) {
       el("div", { class: "top-left" },
         el("span", { class: "badge tally hidden" }, "LIVE"),
         el("span", { class: "badge name" }, el("span", { class: "status" }), el("span", { class: "label" })),
-        el("span", { class: "badge held hidden", title: "On hold" }, icon("lock"))),
+        el("span", { class: "badge held hidden", title: "On hold" }, icon("lock")),
+        el("button", { class: "badge log hidden", tabindex: "-1", onclick: (e) => { e.stopPropagation(); if (!flipLut(cam.id)) openFocus(cam.id); } })),
       el("div", { class: "top-right" },
         el("span", { class: "badge rec hidden" }, el("span", { class: "dot" }), el("span", { class: "timer" }, "00:00")),
         el("span", { class: "badge power hidden" }, "Low power"),
@@ -749,6 +751,16 @@ function buildTile(cam) {
     el("div", { class: "bottom" }));
   fillTile(tile, cam);
   return tile;
+}
+
+// "LOG" while the camera is in log, and whether its picture has a viewing LUT on it on this screen. A tap turns that on or off.
+function fillLog(badge, cam) {
+  const colour = cam.state.colour, lut = lutOf(cam.id);
+  badge.classList.toggle("hidden", !cam.state.connected || !colour?.log);
+  if (!colour?.log) return;
+  setText(badge, `${colour.sure ? "LOG" : "LOG?"}${lut ? " · LUT" : ""}`);
+  badge.title = `${colour.text}. ${lut ? `Shown with ${lut}, tap to see it as it is recorded` : "Shown as it is recorded, so it looks grey and dark. Tap to put a viewing LUT on"}`;
+  badge.setAttribute("aria-label", badge.title);
 }
 
 function fillTile(tile, cam) {
@@ -787,6 +799,7 @@ function fillTile(tile, cam) {
   batt.classList.toggle("fine", !(s.battery < 15 && s.battery != null) && !(s.battery_time?.minutes != null && s.battery_time.minutes < 15 && s.battery_time.state !== "charging"));
   card.classList.toggle("fine", !["low", "critical"].includes(s.storage?.level));
   tile.querySelector(".badge.held").classList.toggle("hidden", !cam.held);
+  fillLog(tile.querySelector(".badge.log"), cam);
   const bottom = tile.querySelector(".bottom");
   bottom.classList.toggle("stale", !s.connected);
   fillStrip(bottom, cam);
@@ -994,6 +1007,7 @@ function renderFocus() {
   const format = ["mode", "resolution", "frame_rate"].map((k) => s.settings[k]).filter(Boolean).join(" · ");
   $("#focusFormat").classList.toggle("hidden", !format || !s.connected);
   setText($("#focusFormat"), format);
+  fillLog($("#focusLog"), cam);
   const multi = state.cameras.length > 1;
   $("#prevCam").classList.toggle("hidden", !multi);
   $("#nextCam").classList.toggle("hidden", !multi);
@@ -1035,7 +1049,7 @@ function renderFocus() {
   const groups = EXTRA_TABS.filter((g) => extra.some((e) => e.group === g));
   syncExtraTabs(groups);
   for (const g of groups) renderExtra(document.querySelector(`.tab[data-tab="x-${g}"] .settings`), cam,
-    inSections(g, [...(g === "Focus" ? touchItems(cam) : []), ...extra.filter((e) => e.group === g)]));
+    inSections(g, [...(g === "Focus" ? touchItems(cam) : []), ...extra.filter((e) => e.group === g)], s.colour));
   const focusTab = document.querySelector('.tab[data-tab="x-Focus"]');
   if (focusTab && wheels.menu.box.parentElement !== focusTab) focusTab.prepend(wheels.menu.box);
   wheels.menu.update(cam.id);
@@ -1117,7 +1131,7 @@ const SECTIONS = {
     ["On the camera's own screen", ["touch_operation", "face_frame_display", "focus_map"]],
     ["Photos", ["af_tracking_sensitivity", "af_priority_s", "af_priority_c", "af_with_shutter", "pre_af", "af_illuminator",
       "aperture_drive_af", "magnifier_initial", "magnifier_af"]]],
-  Image: [["Look", ["picture_profile", "creative_look", "dro", "soft_skin", "picture_effect"]],
+  Image: [["Look", ["picture_profile", "pp_gamma", "pp_colour_mode", "log_shooting", "log_gamut", "creative_look", "dro", "soft_skin", "picture_effect"]],
     ["Adjust the creative look", ["look_contrast", "look_highlights", "look_shadows", "look_fade", "look_saturation",
       "look_sharpness", "look_clarity"]],
     ["Lens corrections", ["lens_breathing", "lens_shading", "lens_chromatic", "lens_distortion"]],
@@ -1134,10 +1148,14 @@ const SECTIONS = {
     ["The camera's own screen", ["display_mode", "finder_monitor", "grid_lines", "grid_type", "screen_counter"]]],
 };
 
-function inSections(group, items) {
+function inSections(group, items, colour = null) {
   const plan = SECTIONS[group];
   if (!plan) return items;
   const left = new Map(items.map((e) => [e.key, e])), out = [];
+  if (group === "Image" && items.length) out.push({ key: "h:log", type: "text", label: "Log",
+    value: colour ? (colour.log ? (colour.sure ? "In log" : "Probably") : colour.sure ? "Not in log" : "Probably not") : "Not known",
+    hint: colour ? `${colour.text}${colour.log ? ". The picture here has a viewing LUT while LUT is on; the recording doesn't" : ""}`
+      : "This camera doesn't say over this connection" });
   const add = (heading, some) => {
     if (some.length && heading) out.push({ key: `h:${heading}`, type: "heading", label: heading });
     out.push(...some);
@@ -1200,10 +1218,16 @@ function renderExtra(box, cam, items) {
   }));
 }
 
+// The white balance, with its number when it is one: "5600K" rather than "Kelvin"
+function wbText(s) {
+  const value = s.settings.white_balance, k = parseInt(s.extra.find((e) => e.key === KELVIN_KEY)?.value, 10);
+  return /^(kelvin|colou?r temp)/i.test(value) && k > 0 ? `${k}K` : value;
+}
+
 function renderSettings(box, cam, keys) {
   const s = cam.state;
   const rows = keys.map((k) => {
-    const value = s.settings[k] ?? "—", asked = state.pending[`${cam.id}/${k}`];
+    const value = (k === "white_balance" ? wbText(s) : s.settings[k]) ?? "—", asked = state.pending[`${cam.id}/${k}`];
     return { k, value: asked ?? value, pending: asked !== undefined,
       locked: !s.connected || cam.held || !(s.options[k] || []).length || (s.recording && RECORDING_ORDER.includes(k)) };
   });
@@ -1651,7 +1675,7 @@ function renderToolButtons() {
   if (!cam) return;
   $(".focus-view").classList.toggle("upright", isUpright(cam));
   const guides = guidesOf(id);
-  fill($("#toolButtons"), [id, tools, mine, cam.rotation, guides], () => [
+  fill($("#toolButtons"), [id, tools, mine, cam.rotation, guides, lutOf(id)], () => [
     button(cam.rotation ? `Rotate · ${cam.rotation}°` : "Rotate", !!cam.rotation, () => turnCam(id)),
     ...TOOL_BUTTONS.map(([key, label]) => button(label, tools[key], flip(key))),
     button(tools.hideGuides && guides.on ? "Guides · hidden here" : "Guides", guidesShow(id), () => {
@@ -1659,15 +1683,22 @@ function renderToolButtons() {
       setGuides(id, { on: !guides.on });
       renderToolButtons();
     }),
-    button("LUT", mine.lutOn && mine.lut, () => {
-      if (!mine.lut) return openTools();
-      setCamTools(id, { lutOn: !mine.lutOn });
-      renderToolButtons();
-    }),
+    button("LUT", !!lutOf(id), () => { if (!flipLut(id)) openTools(); }),
     button(mine.squeeze > 1 ? `Desqueeze ${mine.squeeze}×` : "Desqueeze", mine.squeeze > 1, () => openTools()),
     button("Options…", false, () => openTools())]);
   $("#legend").classList.toggle("hidden", !tools.falseColour);
   $("#histogram").classList.toggle("hidden", !tools.histogram);
+}
+
+// On or off on this screen. False if there is none to put on: choose one first
+function flipLut(id) {
+  if (lutOf(id)) setCamTools(id, { lutOn: false, lutOff: true });
+  else if (camTools(id).lut) setCamTools(id, { lutOn: true });
+  else if (ownLut(id)) setCamTools(id, { lutOn: null });
+  else return false;
+  const cam = state.cameras.find((c) => c.id === id);
+  if (cam) updateCamera(cam);
+  return true;
 }
 
 function openTools() {
@@ -1793,18 +1824,23 @@ function renderTools() {
       setGuides(cam.id, { on: !guides.on }); renderTools();
       if (state.focusId) renderToolButtons();
     }], ["Set up guides…", false, () => openGuides(cam.id)]], "Thirds, safe areas, frame lines for other shapes, and your own. On every screen"));
-    const current = mine.lutOn ? mine.lut : "";
-    rows.push(optionRow("LUT", [["Off", !current, setCam({ lutOn: false })],
-      ...[SLOG3, ...state.luts].map((n) => [n, current === n, setCam({ lut: n, lutOn: true })]),
+    const current = lutOf(cam.id), auto = mine.lutOn === null;
+    rows.push(optionRow("LUT", [["Automatic", auto, setCam({ lutOn: null, lut: "" })],
+      ["Off", !auto && !current, setCam({ lutOn: false, lutOff: true })],
+      ...[...state.ownLuts, ...state.luts].map((n) => [n, !auto && current === n, setCam({ lut: n, lutOn: true })]),
       ["Load .cube…", false, () => $("#lutFile").click()],
       ...(state.luts.includes(current) ? [[`Delete ${current}`, false, () => deleteLut(current)]] : [])],
-    "Preview only: it doesn't change what the camera records"));
+    `${cam.state.colour ? `${cam.state.colour.text}. ` : ""}Automatic puts one on while the camera is in log${auto && current ? ` (now: ${current})` : ""}. Preview only: the recording isn't changed`));
   }
   $("#toolRows").replaceChildren(...rows);
 }
 
 async function loadLutList() {
-  try { state.luts = (await api("GET", "/api/luts")).luts; renderTools(); }
+  try {
+    const got = await api("GET", "/api/luts");
+    state.luts = got.luts; state.ownLuts = got.built_in || [];
+    renderTools();
+  }
   catch (e) { toast(`Couldn't list LUTs: ${e.message}`, "error"); }
 }
 
@@ -1831,7 +1867,7 @@ async function deleteLut(name) {
   try {
     await api("DELETE", `/api/luts/${encodeURIComponent(name)}`);
     luts.delete(name);
-    for (const id of Object.keys(tools.cams)) if (tools.cams[id].lut === name) Object.assign(tools.cams[id], { lut: "", lutOn: false });
+    for (const id of Object.keys(tools.cams)) if (tools.cams[id].lut === name) Object.assign(tools.cams[id], { lut: "", lutOn: null });
     saveTools();
     await loadLutList();
   } catch (e) { toast(e.message, "error"); }
@@ -1995,7 +2031,7 @@ function fillStrip(bottom, cam, pane = false) {
   const s = cam.state, now = Date.now();
   const items = QUICK_READOUTS.map((k) => quickItem(cam, k)).filter(Boolean).map((it) => {
     const asked = state.pending[`${cam.id}/${it.key}`];
-    return { ...it, shown: asked ?? it.value, pending: asked !== undefined, lock: quickLock(cam, it) };
+    return { ...it, shown: asked ?? (it.key === "white_balance" ? wbText(cam.state) : it.value), pending: asked !== undefined, lock: quickLock(cam, it) };
   });
   const focus = s.connected ? quickItem(cam, "focus_mode") : null;
   if (focus) Object.assign(focus, { shown: state.pending[`${cam.id}/focus_mode`] ?? focus.value,
@@ -2820,6 +2856,7 @@ async function init() {
   $("#updateBtn").onclick = onUpdateClick;
   $("#toolSheetClose").onclick = closeTools;
   $("#toolSheet").onclick = (e) => { if (e.target.id === "toolSheet") closeTools(); };
+  $("#focusLog").onclick = () => { if (!flipLut(state.focusId)) openTools(); };
   $("#lutFile").onchange = uploadLut;
   $("#tabs").onclick = (e) => {
     const tab = e.target.dataset.tab;

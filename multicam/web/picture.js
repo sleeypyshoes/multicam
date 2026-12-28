@@ -9,7 +9,6 @@
 // ---------------------------------------------------------------- saved choices
 const PEAK_COLOURS = { Red: [1, 0.05, 0.05], Green: [0.1, 1, 0.2], Blue: [0.2, 0.5, 1], Yellow: [1, 0.95, 0.1] };
 const PEAK_LEVELS = { Low: 0.34, Medium: 0.2, High: 0.11 };
-const SLOG3 = "S-Log3 (built in)";
 // Phones and other devices on the Wi-Fi get a lighter copy of each picture (made once on the computer),
 // unless "Full picture" is chosen in Tools. This computer's own screen always gets the full one.
 const ON_THIS_COMPUTER = ["127.0.0.1", "localhost", "[::1]", "::1"].includes(location.hostname);
@@ -23,7 +22,7 @@ const tools = {
   focusBoxes: true,   // the camera's own focus, face and tracking frames
   fps: true,          // each picture's own frame rate on this screen, in its corner
   captions: true,   // the PiPrompter's live captions, when multicam is in its frame
-  cams: {},   // camId -> { squeeze: 1, lut: "", lutOn: false }
+  cams: {},   // camId -> { squeeze: 1, lut: "", lutOn: null }
 };
 try { Object.assign(tools, JSON.parse(localStorage.getItem("multicam.tools") || "{}")); } catch { /* start fresh */ }
 
@@ -31,7 +30,15 @@ function saveTools() {
   try { localStorage.setItem("multicam.tools", JSON.stringify(tools)); } catch { /* not saved, still works */ }
   redrawAll();
 }
-const camTools = (id) => ({ squeeze: 1, lut: "", lutOn: false, ...tools.cams[id] });
+// lutOn: true or false once somebody chose on this screen; null leaves it to the camera, see lutOf
+for (const c of Object.values(tools.cams)) if (c.lutOn === false && !c.lut && !c.lutOff) c.lutOn = null;   // from before 0.39
+const camTools = (id) => ({ squeeze: 1, lut: "", lutOn: null, ...tools.cams[id] });
+// The LUT on a camera's picture on this screen, or "". A camera in log gets the one that comes with the app by itself
+const ownLut = (id) => state.cameras.find((c) => c.id === id)?.state.colour?.lut || "";
+function lutOf(id) {
+  const mine = camTools(id);
+  return mine.lutOn === null ? ownLut(id) : mine.lutOn ? mine.lut : "";
+}
 function setCamTools(id, change) {
   tools.cams[id] = { ...camTools(id), ...change };
   saveTools();
@@ -68,34 +75,10 @@ function parseCube(text) {
   return { size, data, min, max };
 }
 
-// S-Log3 / S-Gamut3.Cine to a normal-looking Rec.709 picture, with soft highlights.
-function makeSlog3Lut() {
-  const size = 33, data = new Uint8Array(size ** 3 * 4);
-  const lin = (v) => {
-    const c = v * 1023;
-    return c >= 171.2102946929 ? 10 ** ((c - 420) / 261.5) * 0.19 - 0.01
-      : (c - 95) * 0.01125 / (171.2102946929 - 95);
-  };
-  const out = (x) => {
-    x = Math.max(0, x);
-    if (x > 0.5) x = 0.5 + 0.5 * (x - 0.5) / (x + 0.1);   // roll highlights off instead of clipping
-    return x < 0.018 ? 4.5 * x : 1.099 * x ** 0.45 - 0.099;
-  };
-  let i = 0;
-  for (let b = 0; b < size; b++) for (let g = 0; g < size; g++) for (let r = 0; r < size; r++) {
-    const R = lin(r / (size - 1)), G = lin(g / (size - 1)), B = lin(b / (size - 1));
-    data[i++] = 255 * Math.min(1, out(1.6269474 * R - 0.5401385 * G - 0.0868089 * B));
-    data[i++] = 255 * Math.min(1, out(-0.1785155 * R + 1.4179409 * G - 0.2394254 * B));
-    data[i++] = 255 * Math.min(1, out(-0.0444361 * R - 0.1959199 * G + 1.2403560 * B));
-    data[i++] = 255;
-  }
-  return { size, data, min: [0, 0, 0], max: [1, 1, 1] };
-}
-
+// The ones that come with the app are made in viewlut.py, and fetched like any other.
 function getLut(name) {
   const have = luts.get(name);
   if (have) return typeof have === "object" ? have : null;
-  if (name === SLOG3) { luts.set(name, makeSlog3Lut()); return luts.get(name); }
   luts.set(name, "loading");
   fetch(`${BASE}/api/luts/${encodeURIComponent(name)}`)
     .then((r) => { if (!r.ok) throw new Error("not found"); return r.text(); })
@@ -456,7 +439,7 @@ function drawView(view, player) {
   canvas.style.width = `${cssW}px`;
   canvas.style.height = `${cssH}px`;
 
-  const lut = cam.lutOn && cam.lut ? cam.lut : "";
+  const lut = lutOf(view.camId);
   const needsGpu = tools.zebra || tools.peaking || tools.falseColour || lut;
   // The picture is drawn the camera's way up (pw x ph) onto a turned canvas; the rest is drawn the viewer's way up
   const [pw, ph] = upright ? [h, w] : [w, h];

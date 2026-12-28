@@ -125,6 +125,7 @@ SLOT_PROBLEMS = {1: "No card", 2: "Card error", 3: "Card locked", 4: "Card needs
                  6: "Card locked", 7: "Card needs formatting", 8: "Card is read-only"}
 CONFIRM_WAIT = 3.0              # seconds to wait for the camera to report a changed value
 HALF_PRESS = 0.8                # seconds "Focus now" holds the shutter button half-way
+OLD_HELPER_POLL = 5.0           # seconds between looks at what an old helper doesn't tell by itself
 MAG_STEP = 40                   # how far one press moves the focus magnifier, on Sony's 640 x 480 grid
 WB_KELVIN = 0x0100
 BATTERY_UNIT_MINUTES = 1        # CrBatteryRemainDisplayUnit_minute: BatteryRemain is in minutes
@@ -212,6 +213,7 @@ class SonyCrSdkCamera(Camera):
         self._raw_options: dict[str, list[int]] = {}
         self._props: dict[str, Any] = {}      # the last properties from the helper, raw
         self._props_changed = asyncio.Event()
+        self._dumped: dict[str, Any] = {}     # what only an old helper's dump has (sony_settings.BY_NUMBER)
         self._point: list[float] | None = None        # where the picture was last tapped
         self._lens: list[list[float | None]] = []     # the lens's distances: [[focus position, metres], ...]
         self._held = False                            # the camera is holding a tapped spot
@@ -274,6 +276,8 @@ class SonyCrSdkCamera(Camera):
         self._lost = asyncio.get_running_loop().create_future()
         reader = asyncio.create_task(self._read_loop())
         stderr = asyncio.create_task(self._stderr_loop())
+        self._dumped = {}
+        old_helper = None
         try:
             connect = {
                 "cmd": "connect",
@@ -299,6 +303,7 @@ class SonyCrSdkCamera(Camera):
             self.notify()
             await self._send({"cmd": "liveview", "on": True, "fps": self._lv_fps()})
             self._live = True
+            old_helper = asyncio.create_task(self._ask_old_helper())
             # runs until the helper exits or the camera goes; then we start afresh
             await asyncio.wait({reader, self._lost}, return_when=asyncio.FIRST_COMPLETED)
             raise CameraError(self._lost.result() if self._lost.done() else "Camera bridge stopped")
@@ -306,6 +311,8 @@ class SonyCrSdkCamera(Camera):
             self._live = False
             reader.cancel()
             stderr.cancel()
+            if old_helper:
+                old_helper.cancel()
             if self._proc.returncode is None:
                 # Closing stdin asks the helper to disconnect properly, so the
                 # camera doesn't think it's still in use. Force it if it hangs.
@@ -338,6 +345,30 @@ class SonyCrSdkCamera(Camera):
         assert self._proc and self._proc.stderr
         async for line in self._proc.stderr:
             log.info("[bridge %s] %s", self.id, line.decode(errors="replace").rstrip())
+
+    async def _ask_old_helper(self) -> None:
+        """Reads the gamma and colour mode through a helper that is older than them. Ends at once with a newer one,
+        or a camera without them."""
+        seen = False
+        while True:
+            await asyncio.sleep(OLD_HELPER_POLL if self._dumped else min(1.0, OLD_HELPER_POLL))
+            if not self._props or _val(self._props, "picture_profile") == 0:      # off: there is no gamma to read
+                continue
+            if any(name in self._props and name not in self._dumped for name in ss.BY_NUMBER.values()):
+                return
+            try:
+                found = ss.from_dump((await self._send({"cmd": "dump"})).get("all") or {})
+            except (CameraError, asyncio.TimeoutError, OSError) as exc:
+                log.info("camera %s: the helper can't list every setting: %s", self.id, exc)
+                return
+            seen = seen or bool(found)
+            if not seen:
+                return
+            if found != self._dumped:
+                kept = {k: v for k, v in self._props.items() if k not in self._dumped}
+                self._dumped = found
+                self.apply_props(kept)
+                self.notify()
 
     def _handle_event(self, ev: dict[str, Any]) -> None:
         if "req" in ev and ev["req"] in self._pending:
@@ -374,7 +405,9 @@ class SonyCrSdkCamera(Camera):
 
     def apply_props(self, props: dict[str, Any]) -> None:
         """Apply a props event: {"iso": {"value": raw, "values": [raw...]}, ...}."""
-        self._props = props
+        if _val(props, "picture_profile") != _val(self._props, "picture_profile"):
+            self._dumped = {}       # they belonged to the other profile
+        self._props = props = {**self._dumped, **props}
         for key, fmt in FORMATTERS.items():
             p = props.get(key)
             if not p:
@@ -414,7 +447,8 @@ class SonyCrSdkCamera(Camera):
 
     # ----- the camera's other settings (sony_settings.py) ------------------------------
     def _refresh_extra(self) -> None:
-        props, extra = self._props, []
+        props, kelvin = self._props, self._kelvin_extra()
+        extra = [kelvin] if kelvin else []
         for d in ss.SETTINGS:
             raw, _, writable, _ = ss.parse(props.get(d.name))
             if raw is None:
@@ -426,10 +460,9 @@ class SonyCrSdkCamera(Camera):
                 extra.append(extra_setting(d.key, d.label, d.group, kind, value=value))
                 continue
             locked = not writable or len(options) < 2
+            why = ss.OLD_HELPER if props[d.name].get("old_helper") else d.locked
             extra.append(extra_setting(d.key, d.label, d.group, kind, value=value, options=options,
-                                       readonly=locked, hint=d.locked if locked else d.hint))
-            if d.key == "exposure_comp" and (kelvin := self._kelvin_extra()):
-                extra.append(kelvin)
+                                       readonly=locked, hint=why if locked else d.hint))
             if d.key == "focus_area":
                 extra += self._focus_actions(raw, writable)
             if d.key == "magnifier" and not locked and raw >> 32:
@@ -440,8 +473,12 @@ class SonyCrSdkCamera(Camera):
 
     def _kelvin_extra(self) -> dict[str, Any] | None:
         raw, values, writable, is_range = ss.parse(self._props.get(KELVIN_KEY))
-        if raw is None or len(values) < 2:
+        if raw is None:
             return None
+        if len(values) < 2:        # it says what it is, but not what it could be: to be read only
+            on = _val(self._props, "white_balance") == WB_KELVIN and raw > 0
+            return extra_setting(KELVIN_KEY, "Kelvin", "Exposure", "text", value=f"{raw}K" if on else None, readonly=True,
+                                 hint="The camera won't change the colour temperature from here right now")
         lo, hi = values[0], values[1] if is_range else values[-1]
         step = values[2] if is_range and len(values) > 2 else values[1] - values[0]
         on = _val(self._props, "white_balance") == WB_KELVIN

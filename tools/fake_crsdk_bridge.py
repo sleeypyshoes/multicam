@@ -7,6 +7,7 @@ SDK driver and UI can be tested end to end. Use it with:
 """
 import io
 import json
+import os
 import struct
 import sys
 import threading
@@ -27,14 +28,20 @@ OTHER = {
     "focus_mode": ([1, 2, 3, 4, 6], False), "focus_area": (AREAS + [a + 0x10 for a in AREAS], False),
     "subject_recognition": ([1, 2], False), "recognition_target": ([1, 3, 4], False), "eye_select": ([1, 2, 3], False),
     "movie_format": ([5, 2, 3, 8, 9], False), "picture_profile": (list(range(12)), False),
+    "pp_gamma": ([1, 2, 3, 0x101, 0x302, 0x303, 0x403], False), "pp_colour_mode": ([1, 2, 3, 6, 8, 9, 12, 10], False),
+    "gamma_assist": ([1, 2], False),
     "look_contrast": ([-9, 9, 1], True), "wb_shift_ab": ([164, 220, 2], True), "audio_recording": ([1, 0], False),
     "touch_operation": ([1, 2], False), "touch_function": ([1, 3, 4], False),
 }
-props = {"movie_format": 9, "picture_profile": 0, "look_contrast": -5, "wb_shift_ab": 192, "audio_recording": 1,
+props = {"movie_format": 9, "picture_profile": 0, "pp_gamma": 1, "pp_colour_mode": 1, "gamma_assist": 1, "look_contrast": -5, "wb_shift_ab": 192, "audio_recording": 1,
          "kelvin": 5600, "exposure_comp": 0, "focus_mode": 3, "focus_area": 1, "subject_recognition": 2,
          "recognition_target": 1, "eye_select": 1, "touch_operation": 2, "touch_function": 4, "s1": 1,
          "follow_focus": 23000, "focus_position": 23000,
          "af_position": (320 << 16) | 240, "iso": 800, "shutter": (1 << 16) | 50, "aperture": 400, "white_balance": 0, "battery": 76, "recording": 0}
+# What is in each picture profile (gamma, colour mode), and with FAKE_OLD_HELPER a helper from before those had names
+IN_PROFILE = {n: [1, 1] for n in range(12)}
+IN_PROFILE.update({7: [0x302, 12], 8: [0x303, 8], 9: [0x303, 9], 10: [0x403, 10], 11: [3, 3]})
+OLD = bool(os.environ.get("FAKE_OLD_HELPER"))
 touched = {"at": None}
 lens = {"model": "FE 24-50mm F2.8 G", "scale": [[0, 19], [30000, 100], [65535, 0xFFFFFFFF]]}
 locked = set()     # settings the camera won't let anyone change: {"cmd": "lock", "prop": ...}
@@ -57,6 +64,10 @@ def focus_props():
     out = {k: {"value": props[k], "values": values, "range": is_range,
                "writable": not (mf and k in ("focus_area", "subject_recognition", "recognition_target", "eye_select"))}
            for k, (values, is_range) in OTHER.items()}
+    for k in ("pp_gamma", "pp_colour_mode"):
+        out[k]["writable"] = props["picture_profile"] != 0
+        if OLD or props["picture_profile"] == 0:
+            del out[k]
     out["overheating"] = {"value": 0, "writable": False, "values": [0, 2, 1], "range": True}
     out["movie_setting"] = {"value": 0x39, "writable": False, "values": []}
     out["s1"] = {"value": props["s1"], "writable": True, "values": [1, 2]}
@@ -133,9 +144,18 @@ def main():
         elif cmd == "set":
             if c["prop"] not in stuck:
                 props[c["prop"]] = int(c["value"])
+                inside = IN_PROFILE[props["picture_profile"]]
+                if c["prop"] in ("pp_gamma", "pp_colour_mode"):
+                    inside[c["prop"] == "pp_colour_mode"] = int(c["value"])
+                props["pp_gamma"], props["pp_colour_mode"] = inside
             send_json({"req": req, "ok": True})
             send_props()
             send_boxes()
+        elif cmd == "dump":
+            send_json({"req": req, "ok": True, "all": {
+                "428": {"value": props["pp_gamma"], "writable": True, "values": []},
+                "436": {"value": props["pp_colour_mode"], "writable": True, "values": []},
+                "785": {"value": 0, "writable": False, "values": []}}})
         elif cmd == "lock":
             locked.add(c["prop"])
             send_json({"req": req, "ok": True})
