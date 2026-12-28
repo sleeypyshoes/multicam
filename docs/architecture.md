@@ -27,7 +27,8 @@
   can't freeze the rest.
 - `multicam/server.py`: endpoints
   - `GET /stream/{id}`: MJPEG live view (works in an `<img>`)
-  - `GET /snapshot/{id}.jpg`: latest frame
+  - `GET /snapshot/{id}.jpg`: latest frame. `?view=1` puts the viewing LUT on it while the camera is in log,
+    so a person or an AI can judge the light; otherwise it's the same picture
   - `GET /ws`: WebSocket with camera state changes
   - `GET /api/state`, `GET /api/drivers`
   - `POST /api/cameras/{id}/setting` `{"key":"iso","value":"800"}`
@@ -35,7 +36,8 @@
   - `POST /api/cameras/{id}/copy_settings` `{"to":["id"],"keys":["iso"]}`
     (see `multicam/copy_settings.py`)
   - `GET /api/luts`, `GET|PUT|DELETE /api/luts/{name}`: `.cube` files, kept in
-    `luts/` next to the config
+    `luts/` next to the config. The answer's `built_in` lists the ones in `multicam/viewlut.py`, which can be read
+    but not replaced
   - `POST /api/cameras`, `PATCH /api/cameras/{id}`, `DELETE /api/cameras/{id}`
   - `POST /api/cameras/{id}/enabled`, `POST /api/cameras/{id}/hold` `{"on":true}`,
     `POST /api/hold`: cameras turned off, and cameras nobody can change (see `docs/prompter.md`)

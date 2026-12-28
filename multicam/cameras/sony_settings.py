@@ -87,6 +87,13 @@ MOVIE_SETTINGS = {0x26 + i: "{0}M 4:{1[1]}:{1[2]} {2}-bit".format(*r.split()) fo
 CREATIVE_LOOKS = {1: "ST", 2: "PT", 3: "NT", 4: "VV", 5: "VV2", 6: "FL", 7: "IN", 8: "SH", 9: "BW", 10: "SE",
                   11: "FL2", 12: "FL3", **{0x100 + n: f"Custom look {n}" for n in range(1, 7)}}
 PICTURE_PROFILES = {0: "Off", **{n: f"PP{n}" for n in range(1, 12)}, **{0x40 + n: f"PPLUT{n}" for n in range(1, 5)}}
+GAMMAS = {1: "Movie", 2: "Still", 3: "S-Cinetone", 0x101: "Cine1", 0x102: "Cine2", 0x103: "Cine3", 0x104: "Cine4",
+          0x201: "ITU709", 0x202: "ITU709 (800%)", 0x302: "S-Log2", 0x303: "S-Log3", 0x401: "HLG", 0x402: "HLG1",
+          0x403: "HLG2", 0x404: "HLG3"}
+COLOUR_MODES = {1: "Movie", 2: "Still", 3: "S-Cinetone", 4: "Cinema", 5: "Pro", 6: "ITU709 Matrix", 7: "Black & White",
+                8: "S-Gamut3.Cine", 9: "S-Gamut3", 10: "BT.2020", 11: "709", 12: "S-Gamut", 13: "709tone"}
+LOG_SHOOTING = {1: "Off", 0x501: "Flexible ISO"}
+LOG_GAMUTS = {1: "S-Gamut3.Cine", 2: "S-Gamut3"}
 DRO = {0: "Off", 1: "On", 0x10: "Plus", **{0x10 + n: f"Lv{n}" for n in range(1, 9)}, 0x20: "Auto"}
 HDMI = {1: "4320p/2160p", 2: "2160p", 3: "2160p/1080p", 4: "1080p", 5: "720p", 6: "480p", 7: "576p", 0x104: "1080i",
         0x106: "480i", 0x107: "576i", 0xFFFF: "Auto"}
@@ -121,6 +128,8 @@ _PHOTO = "Photo mode only"
 _NOT_NOW = "Not while recording, or not available in the camera's current mode"
 _SQ = "S&Q mode only"
 _PP = "Not while a picture profile is on"
+_IN_PP = "Needs a picture profile, and not while recording"
+_IN_PP_HINT = "Changes the picture profile chosen above, on the camera"
 _HDMI = "Blanks the HDMI picture for a moment"
 
 SETTINGS = [
@@ -186,6 +195,10 @@ SETTINGS = [
     Setting("face_metering", "Meter for faces", "Exposure", OFF_ON, "toggle"),
 
     Setting("picture_profile", "Picture profile", "Image", PICTURE_PROFILES, locked=_NOT_NOW),
+    Setting("pp_gamma", "Gamma", "Image", GAMMAS, locked=_IN_PP, hint=_IN_PP_HINT),
+    Setting("pp_colour_mode", "Colour mode", "Image", COLOUR_MODES, locked=_IN_PP, hint=_IN_PP_HINT),
+    Setting("log_shooting", "Log shooting", "Image", LOG_SHOOTING, locked=_NOT_NOW),
+    Setting("log_gamut", "Log colour gamut", "Image", LOG_GAMUTS, locked="Only with log shooting on"),
     Setting("creative_look", "Creative look", "Image", CREATIVE_LOOKS, locked=_PP),
     Setting("look_contrast", "Contrast", "Image", _signed, locked=_PP),
     Setting("look_highlights", "Highlights", "Image", _signed, locked=_PP),
@@ -258,6 +271,17 @@ SETTINGS = [
             hint="This app: lets the app change what the camera's dials normally set"),
 ]
 BY_KEY = {s.key: s for s in SETTINGS}
+
+# A helper built before 0.39 doesn't know these by name, but its "dump" has every property under Sony's number for it
+# (Camera Remote SDK v2.02). So they can be read from it, only not changed.
+OLD_HELPER = "To change this from here, build the Sony helper again (docs/sony-sdk.md)"
+BY_NUMBER = {"428": "pp_gamma", "436": "pp_colour_mode", "785": "log_shooting", "786": "log_gamut"}
+
+
+def from_dump(every: dict[str, Any]) -> dict[str, Any]:
+    """The properties of BY_NUMBER out of a dump, as read-only ones. A value that makes no sense is left out."""
+    return {name: {"value": every[n]["value"], "writable": False, "values": [], "old_helper": True}
+            for n, name in BY_NUMBER.items() if n in every and every[n].get("value") in BY_KEY[name].labels}
 
 
 def lens_scale(rows: list[list[int]]) -> list[list[float | None]]:

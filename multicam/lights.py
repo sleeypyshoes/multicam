@@ -29,6 +29,7 @@ from .batteries import Batteries
 from .gone import CHANGED, DELETED, LOOK, Gone, free_name
 from .homeassistant import Home, HomeError
 from .kit import Kit, KitError
+from . import shows
 from .shows import SETTLES, AnimationError, Show
 from .wled import Controller, StripError
 
@@ -402,6 +403,8 @@ HOME = "ha:"
 STRIP = "wled:"
 CONNECTS = 10.0      # seconds that a setting waits for a plug-in's light that is still connecting
 FADE = 0.1             # seconds between two steps of a fade
+FLASHES = shows.FLASH_AGAIN
+SLOWEST = 60           # seconds a look can take to come
 
 
 def part_way(a: dict[str, Any], b: dict[str, Any], x: float) -> dict[str, Any]:
@@ -465,6 +468,10 @@ class Lights:
         self._said: dict[str, tuple[str, str]] = {}         # light id -> (how it is: "" ok away unsure, in words)
         self._saving = asyncio.Lock()
         self._later: asyncio.TimerHandle | None = None
+        self.flashing: set[str] = set()         # the lights that a flash has now
+        self._flash: asyncio.Task | None = None
+        self._flashed = -FLASHES
+        self._coming: asyncio.Task | None = None      # a look that comes slowly
         self.batteries = Batteries(folder, self.changed, radio)
         self._load()
 
@@ -525,6 +532,7 @@ class Lights:
         """Another computer may use the lights from here on (carry.py). They stay as they are."""
         for light_id in self._by_hand:
             self._by_hand[light_id] += 1      # a fade that goes on leaves them alone
+        await self._end_cues()
         self.show.halt()
         self._goes_on = None
         self._back.clear()
@@ -559,7 +567,7 @@ class Lights:
             low, high = light.get("kelvin") or KELVIN.get(light["kind"], KELVIN["white"])
             out.append({**{k: light[k] for k in ("id", "name", "kind", "state")}, "status": how, "problem": words, "kelvin_range": [low, high],
                         "kit": self._kit_part(light), "home": light["address"].startswith(HOME), "strip": self._strip_part(light)})
-        return {"lights": out, "looks": self.looks, "animations": self.animations, "animation": self.show.now, "places": self.places(), "back": len(self._back), "batteries": self.batteries.to_list(), "doing": self.doing,
+        return {"lights": out, "looks": self.looks, "animations": self.animations, "animation": self.show.now, "pictures": self.show.rate, "places": self.places(), "back": len(self._back), "batteries": self.batteries.to_list(), "doing": self.doing,
                 "pretend": self.file is None, "home": self.home.shown() if self.home else None, "plugins": [p.shown() for p in self.kit.on.values() if p.device == "light"] if self.kit else []}
 
     def changed(self) -> None:
@@ -600,7 +608,8 @@ class Lights:
             seg = on.segment(light["strip"]["seg"])
         except StripError:
             return None
-        return {"first": seg["start"] + 1, "last": seg["stop"], "leds": (on.info.get("leds") or {}).get("count", seg["stop"]), "listens": wled.SOUND in on.state}
+        return {"first": seg["start"] + 1, "last": seg["stop"], "leds": (on.info.get("leds") or {}).get("count", seg["stop"]), "listens": wled.SOUND in on.state,
+                "taken_over": on.taken_over}
 
     def watch(self) -> None:
         """Connects to the controllers of the strips, and goes on with an animation that was playing. Not in a demo: that leaves a home alone."""
@@ -662,6 +671,8 @@ class Lights:
     def _as_strip_says(self, light: dict[str, Any], on: Controller) -> None:
         try:
             said = on.says(light["strip"]["seg"], light["state"])
+            if light["id"] in self.flashing:
+                return
             if self.show.has(light["id"]):      # every LED of it has a colour of its own now, so what it says of those isn't how it is set
                 if said.get("on") is False and not self.show.settling:
                     self.show.leave(light["id"])
@@ -748,6 +759,7 @@ class Lights:
     # ----- animations ---------------------------------------------------------------
     def _halt(self) -> None:
         """Stops the animation. Each light goes back to how it is set."""
+        self._no_more_coming()
         self._goes_on = None
         for light_id in self.show.halt():
             light = next((x for x in self.lights if x["id"] == light_id), None)
@@ -768,6 +780,7 @@ class Lights:
         if not lights:
             raise LightError("Turn on the lights that should take part first" if not named else "A plug can only be on or off, so it can't take part")
         self._remember("animation" if change else "")
+        self._no_more_coming()
         self._play({**animation, "lights": [x["id"] for x in lights]})
         self.changed()
         return self.show.now or animation
@@ -916,7 +929,7 @@ class Lights:
             return
         if device.ready:
             said = {k: v for k, v in device.worker.values.items() if k in START}
-            if said and not self.show.has(light["id"]) and light["id"] not in self._want and (light["id"] not in self._work or self._work[light["id"]].done()):
+            if said and light["id"] not in self.flashing and not self.show.has(light["id"]) and light["id"] not in self._want and (light["id"] not in self._work or self._work[light["id"]].done()):
                 try:
                     light["state"] = checked(light["state"], said, light["kind"], light.get("kelvin"))
                 except LightError as exc:
@@ -973,7 +986,7 @@ class Lights:
         entity = light["address"].removeprefix(HOME)
         why = self.home.why_not(entity)
         self._said[light["id"]] = ("away", why) if why else ("ok", "")
-        if why:
+        if why or light["id"] in self.flashing:
             return
         said = self.home.states[entity]
         kind, kelvin = homeassistant.can(entity, said["a"])
@@ -1337,9 +1350,16 @@ class Lights:
         self.changed()
         return same
 
-    def use_look(self, look_id: str) -> None:
-        """Lights added since the look was saved stay as they are."""
+    def use_look(self, look_id: str, seconds: Any = 0) -> None:
+        """Lights added since the look was saved stay as they are. ``seconds``: how slowly it comes."""
         look, here = self.look(look_id), {x["id"]: x for x in self.lights}
+        if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or not 0 <= seconds <= SLOWEST:
+            raise LightError(f"A look can take from 0 to {SLOWEST} seconds")
+        if seconds:
+            self._no_more_coming()
+            to = {i: copy.deepcopy(state) for i, state in look["lights"].items() if i in here}
+            self._coming = asyncio.get_running_loop().create_task(self.fade(to, seconds, copy.deepcopy(look.get("animation"))), name="look")
+            return
         self._remember("")
         self._halt()
         for light_id, state in look["lights"].items():
@@ -1348,6 +1368,97 @@ class Lights:
         if look.get("animation"):
             self._play(look["animation"])
         self.changed()
+
+    def _no_more_coming(self) -> None:
+        task, now = self._coming, asyncio.current_task()
+        if task and task is not now:
+            task.cancel()
+            self._coming = None
+
+    async def _end_cues(self) -> None:
+        self._no_more_coming()
+        if self._flash:
+            self._flash.cancel()
+            await asyncio.gather(self._flash, return_exceptions=True)
+
+    def look_called(self, name: Any) -> dict[str, Any]:
+        said = " ".join(name.split()).casefold() if isinstance(name, str) else ""
+        found = [x for x in self.looks if x["name"].casefold() == said]
+        if not found:
+            raise LightError(f"There is no look called {str(name)[:40]}")
+        return found[-1]
+
+    def cue(self, data: Any) -> None:
+        """What a mark in a script asks for: {look: its name, seconds} or {flash: true}."""
+        if not isinstance(data, dict) or (data.get("flash") is True) == ("look" in data):
+            raise LightError("A cue is a look by its name, or a flash")
+        if data.get("flash") is True:
+            self.flash()
+        else:
+            self.use_look(self.look_called(data["look"])["id"], data.get("seconds") or 0)
+
+    def flash(self) -> None:
+        """The lights that are on go to full white at once, and back to how they were. One more within a second does nothing."""
+        lights = [x for x in self.lights if x["state"]["on"] and x["kind"] != "switch"]
+        if not lights:
+            raise LightError("Turn on the lights that should flash first")
+        now = time.monotonic()
+        if now - self._flashed < FLASHES or (self._flash and not self._flash.done()):
+            return
+        self._flashed = now
+        self.flashing = {x["id"] for x in lights}
+        self._flash = asyncio.get_running_loop().create_task(self._do_flash(lights), name="flash")
+
+    async def _do_flash(self, lights: list[dict[str, Any]]) -> None:
+        strips: dict[Controller, list[dict[str, Any]]] = {}
+        others = []
+        for light in lights:
+            on = self.strip(light)
+            if on:
+                strips.setdefault(on, []).append(light)
+            else:
+                others.append(light)
+        try:
+            done = await asyncio.gather(*(self._flash_strips(on, those) for on, those in strips.items()), *(self._flash_lamp(x) for x in others), return_exceptions=True)
+            for why in done:
+                if isinstance(why, Exception):
+                    log.info("a flash: %s", why)
+        finally:
+            self.flashing = set()
+            for light in others:
+                self.show.told_again(light["id"])
+        for on in strips:      # it may still say how bright the flash was
+            try:
+                await on.ask()
+            except StripError as exc:
+                log.info("after a flash: %s", exc)
+
+    async def _flash_strips(self, on: Controller, lights: list[dict[str, Any]]) -> None:
+        segs = {x["strip"]["seg"]: x for x in lights}
+        try:
+            await on.paint({n: ["ffffff"] * on.leds(n) for n in segs}, {n: 255 for n in segs}, now=True)
+            began = time.monotonic()
+            await asyncio.sleep(shows.FLASH)
+            while (x := (time.monotonic() - began - shows.FLASH) / shows.FLASH_ENDS) < 1:
+                left, picture = (1 - x) ** 2, {}
+                for n, light in segs.items():
+                    dim = light["state"]["brightness"] / 100
+                    under = self.show.colours(light) or [tuple(c / 255 for c in wled.rgb_of(light["state"]))] * on.leds(n)
+                    picture[n] = shows.hexes([tuple(c * dim + (1 - c * dim) * left for c in rgb) for rgb in under])
+                await on.paint(picture)
+                await asyncio.sleep(1 / shows.PICTURES)
+        finally:
+            bright = {n: max(1, round(x["state"]["brightness"] * 2.55)) for n, x in segs.items()}
+            own = {n: (x["state"].get("effect") or wled.EFFECT)["freeze"] for n, x in segs.items() if not self.show.has(x["id"])}
+            await on.calm(bright, own)
+
+    async def _flash_lamp(self, light: dict[str, Any]) -> None:
+        white = checked(light["state"], {"on": True, "mode": "white", "brightness": 100, "kelvin": 6500}, light["kind"], light.get("kelvin"))
+        try:
+            await self.send_now(light, white, False, 0.0)
+            await asyncio.sleep(shows.FLASH * 2)
+        finally:
+            await self.send_now(light, dict(light["state"]), False, shows.FLASH_ENDS)
 
     def _free(self, name: str, project: str, mine: dict[str, Any] | None = None) -> None:
         for x in self.looks:
@@ -1417,6 +1528,7 @@ class Lights:
 
     async def close(self) -> None:
         """The lights stay as they are. A strip goes on with its own effect, and an animation goes on when Multicam is back."""
+        await self._end_cues()
         playing = copy.deepcopy(self.show.now)
         for light_id in self.show.halt():
             light = next((x for x in self.lights if x["id"] == light_id), None)

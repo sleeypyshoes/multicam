@@ -25,7 +25,7 @@ from pathlib import Path
 from aiohttp import WSMsgType, web
 from yarl import URL
 
-from . import API_VERSION, __version__, boxkey, guides, practice, selfupdate, suite
+from . import API_VERSION, __version__, boxkey, guides, practice, selfupdate, suite, viewlut
 from .cameras.base import CameraHeld
 from .carry import CarryError
 from .cameras import DRIVER_FIELDS, DRIVERS, SETTING_LABELS, CameraError, device, webcam
@@ -35,6 +35,7 @@ from .lan import LOCAL_NAMES, give, on_this_computer, own_host
 from .qr import qr_svg
 from .cameras.sony_remote_api import discover as sony_discover
 from .wifi_list import networks as wifi_networks
+from .colour import describe as describe_colour
 from .copy_settings import COPY_KEYS, copy_settings
 from .grants import KEY_HEADER
 from .kit import KitError, LiveThere
@@ -304,6 +305,9 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
             raise web.HTTPNotFound(text="No frame yet")
         age = cam.frames.age() or 0.0
         live = cam.state.connected and age <= FROZEN_AFTER
+        lut = (describe_colour(cam.state) or {}).get("lut") if request.query.get("view") == "1" else None
+        if lut:       # ?view=1: a log picture made to look normal, to judge it by. state.colour.lut says which LUT
+            frame = await asyncio.to_thread(viewlut.apply, frame, lut)
         return web.Response(body=frame, content_type="image/jpeg", headers={
             "Cache-Control": "no-cache", "X-Frame-Age-Ms": str(round(age * 1000)), "X-Frame-Live": "1" if live else "0",
             "Access-Control-Expose-Headers": "X-Frame-Age-Ms, X-Frame-Live"})
@@ -696,10 +700,13 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
     @routes.get("/api/luts")
     async def luts(_request):
         names = sorted((p.stem for p in manager.lut_dir.glob("*.cube")), key=str.lower)
-        return web.json_response({"luts": [n for n in names if LUT_NAME.fullmatch(n)]})
+        return web.json_response({"luts": [n for n in names if LUT_NAME.fullmatch(n) and n not in viewlut.BUILT_IN],
+                                  "built_in": list(viewlut.BUILT_IN)})
 
     @routes.get("/api/luts/{name}")
     async def get_lut(request: web.Request):
+        if request.match_info["name"] in viewlut.BUILT_IN:
+            return web.Response(text=await asyncio.to_thread(viewlut.cube, request.match_info["name"]))
         path = lut_path(request.match_info["name"])
         if not path.is_file():
             raise web.HTTPNotFound(text="No such LUT")
@@ -708,6 +715,8 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
     @routes.put("/api/luts/{name}")
     async def put_lut(request: web.Request):
         path = lut_path(request.match_info["name"])
+        if path.stem in viewlut.BUILT_IN:
+            return json_error("That name belongs to one that comes with the app")
         data = await request.read()
         if b"LUT_3D_SIZE" not in data[:65536]:
             return json_error("That isn't a 3D .cube LUT")
@@ -1127,6 +1136,12 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
             """As the lights were before the last change."""
             await lights.put_back()
 
+        @routes.post("/api/lights/cue")
+        @light_errors
+        async def lights_cue(request: web.Request):
+            """{look: its name, seconds?} or {flash: true}: what a mark in a script asks for."""
+            lights.cue(await fields(request))
+
         @routes.put("/api/lights/places")
         @light_errors
         async def lights_places(request: web.Request):
@@ -1197,7 +1212,8 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
         @routes.post("/api/looks/{look_id}/use")
         @light_errors
         async def looks_use(request: web.Request):
-            lights.use_look(request.match_info["look_id"])
+            data = await request.json() if request.can_read_body else {}
+            lights.use_look(request.match_info["look_id"], (data if isinstance(data, dict) else {}).get("seconds") or 0)
 
         @routes.patch("/api/looks/{look_id}")
         @light_errors
