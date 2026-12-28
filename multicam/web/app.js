@@ -2465,6 +2465,7 @@ function renderDriverFields(values = {}) {
   for (const f of (drv && drv.fields) || []) {
     if (f.type === "wifi") { box.append(wifiField(f, values)); continue; }
     if (f.type === "lens") { box.append(...lensFields(f, values)); continue; }
+    if (f.type === "webcam") { box.append(webcamField(f, values)); continue; }
     box.append(el("label", {}, f.label,
       el("input", { name: f.key, placeholder: f.placeholder || "", type: f.secret ? "password" : "text",
         value: values[f.key] || "" })));
@@ -2477,6 +2478,7 @@ function renderDriverFields(values = {}) {
     sony_crsdk: "For the A7 IV and newer bodies. Put the camera on the same Wi-Fi network as this device (Menu › Network › Remote Shoot › PC Remote, connect via Access Point). Needs the Sony SDK helper installed (see docs/sony-sdk.md).",
     relay: "For an A7 III (or other USB camera) on a relay box: a Pi Zero plugged into the camera by USB and joined to the same Wi-Fi as this device. Enter the box's name, e.g. camrelay1.local, or its IP address. See docs/relay-box.md.",
     device: "The camera of the phone or tablet Multicam is running on. You can flip it, or change its lens, on its picture too. It records only while Studio is on the screen.",
+    webcam: "The camera built into this computer, one on USB, or an HDMI capture stick. It records on this computer, in a Multicam folder with your videos. Its light is on while it’s turned on here, and most computers let only one program use it at a time: turn it off here to use it in a video call or an interview.",
     gphoto2_usb: "A camera plugged straight into this device by USB. On the A7 III set USB Connection to PC Remote.",
     dji_osmo: "Experimental and unofficial. Turn the camera on, close the DJI Mimo app on your phone, and keep the camera near this device. The first time, approve the prompt on the camera's screen. The camera then joins the Wi-Fi network you choose below (it must allow WPA2, and a VPN must be off). Joining can take a few minutes the first time. The Osmo 360 isn't supported yet.",
   }[id] || drv?.hint || "";
@@ -2501,6 +2503,35 @@ function lensFields(field, values) {
   side.onchange = () => pick();
   pick(now("lens_zoom"));
   return [el("label", {}, field.label, side), lensLabel];
+}
+
+// The webcams of the computer Multicam runs on. The camera takes the name of the one chosen, until somebody types another
+function webcamField(field, values) {
+  const select = el("select", { name: field.key }, el("option", { value: values[field.key] || "" }, values.device_name || "Looking for cameras…"));
+  const hint = el("span", { class: "hint" }), name = $("#camForm").name, adding = !state.editingId;
+  let given = name.value;
+  const take = () => {
+    const chosen = select.selectedOptions[0]?.dataset.name;
+    if (adding && chosen && name.value === given) name.value = given = chosen;
+  };
+  const look = async () => {
+    let found = [];
+    hint.textContent = "";
+    try { found = (await api("GET", "/api/discover?driver=webcam")).found; } catch (e) { hint.textContent = e.message; }
+    if (!select.isConnected) return;
+    const now = select.value || values[field.key], own = adding ? "" : state.cameras.find((c) => c.id === state.editingId)?.name;
+    const free = (c) => !c.used || c.used === own;
+    select.replaceChildren(
+      ...(now && !found.some((c) => c.device === now) ? [el("option", { value: now }, `${values.device_name || "The camera"} (not plugged in)`)] : []),
+      ...found.map((c) => el("option", { value: c.device, "data-name": c.name, ...(free(c) ? {} : { disabled: "" }) }, free(c) ? c.name : `${c.name} (added already, as ${c.used})`)));
+    if (now) select.value = now;
+    else select.value = found.find(free)?.device ?? "";
+    if (!found.length && !hint.textContent) hint.textContent = "No camera was found. Plug one in, then look again.";
+    take();
+  };
+  select.onchange = take;
+  look();
+  return el("div", { class: "webcam-field" }, el("label", {}, field.label, select, hint), el("button", { type: "button", class: "btn quiet", onclick: look }, "Look again"));
 }
 
 // Wi-Fi networks to choose from. "Another network" swaps the list for a box to type in (hidden networks).

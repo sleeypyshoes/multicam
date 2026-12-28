@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Build the desktop apps' video library: FFmpeg with only its H.264 and H.265 decoders, under the LGPL,
-and PyAV on top of it. PyAV's ready-made wheel brings x264 and x265, which are under the GPL.
+"""Build the desktop apps' video library: FFmpeg with only what Multicam uses, under the LGPL: its H.264 and H.265 decoders,
+and reading and recording webcams (cameras/webcam.py) with the system's own H.264 encoder. PyAV goes on top of it. PyAV's ready-made wheel brings x264 and x265, which are under the GPL.
 
     python scripts/build-video.py
 
@@ -36,8 +36,12 @@ PYAV = "19.1.0"
 PYAV_SHA256 = "ad3b5d28670c1fe1ea8d4754f723ed9a05748fc882ff1af41455c9c76e6262b8"
 ONLY = """--enable-shared --disable-static
  --disable-programs --disable-doc --disable-debug --disable-autodetect --disable-network --disable-everything
- --enable-decoder=h264,hevc --enable-parser=h264,hevc""".replace("\n", "")
-CONFIGURE = f"--toolchain=msvc --arch=x86_64 --target-os=win64 {ONLY}"
+ --enable-decoder=h264,hevc,mjpeg,rawvideo,pcm_u8,pcm_s16le,pcm_s16be,pcm_s24le,pcm_s32le,pcm_f32le --enable-parser=h264,hevc,mjpeg
+ --enable-encoder=mjpeg,pcm_s16le --enable-muxer=mov --enable-demuxer=mov --enable-protocol=file
+ --enable-filter=aresample,aformat,anull,abuffer,abuffersink""".replace("\n", "")
+ON_WINDOWS = "--enable-indev=dshow --enable-mediafoundation --enable-encoder=h264_mf"
+ON_A_MAC = "--enable-avfoundation --enable-coregraphics --enable-applicationservices --enable-indev=avfoundation --enable-videotoolbox --enable-encoder=h264_videotoolbox"
+CONFIGURE = f"--toolchain=msvc --arch=x86_64 --target-os=win64 {ONLY} {ON_WINDOWS}"
 OLDEST_MAC = "11.0"
 
 
@@ -69,7 +73,7 @@ def bash(script: str, env: dict[str, str]) -> None:
 
 
 def on_a_mac(work: Path, wheels: Path) -> None:
-    """The same sources and the same two decoders. The signature is checked in the Windows build; the checksum is the same."""
+    """The same sources, with a Mac's own cameras and encoder. The signature is checked in the Windows build; the checksum is the same."""
     tar = fetch(FFMPEG_URL, work / f"ffmpeg-{FFMPEG}.tar.xz", FFMPEG_SHA256)
     # Not with pip, which wants FFmpeg in place before it will download it
     sdist = fetch(f"https://files.pythonhosted.org/packages/source/a/av/av-{PYAV}.tar.gz", work / f"av-{PYAV}.tar.gz", PYAV_SHA256)
@@ -77,7 +81,7 @@ def on_a_mac(work: Path, wheels: Path) -> None:
     source, ff = work / f"ffmpeg-{FFMPEG}", work / "ffmpeg"
     env = {**os.environ, "MACOSX_DEPLOYMENT_TARGET": OLDEST_MAC}
     print("== FFmpeg", flush=True)
-    subprocess.run(["./configure", f"--prefix={ff}", f"--install-name-dir={ff / 'lib'}", *ONLY.split()], cwd=source, env=env, check=True)
+    subprocess.run(["./configure", f"--prefix={ff}", f"--install-name-dir={ff / 'lib'}", *ONLY.split(), *ON_A_MAC.split()], cwd=source, env=env, check=True)
     subprocess.run(["make", f"-j{os.cpu_count() or 2}"], cwd=source, env=env, check=True)
     subprocess.run(["make", "install"], cwd=source, env=env, check=True)
     print("== PyAV", flush=True)

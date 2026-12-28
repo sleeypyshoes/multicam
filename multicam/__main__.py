@@ -178,6 +178,40 @@ def selftest(out: Path) -> int:
                 raise ValueError(f"{kind}: {seen[kind]}")
         return {**seen, "ffmpeg": av._core.library_meta["libavcodec"]["license"]}
     check("pictures", pictures)
+
+    def webcams():      # can they be read here, and is a film whole that is made of pictures like theirs
+        import tempfile
+        import time
+        import av
+        from .cameras import webcam
+        if sys.platform in webcam.SYSTEMS and not webcam.system():
+            raise ValueError("the video library can't read webcams")
+        there = [[d.name for d in some] for some in webcam.devices()] if webcam.system() else []
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "film.mov"
+            film = webcam.Film(path, webcam.Mode(1280, 720, 30.0), True, 0.0, lambda _error: None)
+            for n in range(30):
+                frame = av.VideoFrame(1280, 720, "yuvj422p")
+                for plane, value in zip(frame.planes, (180, 90, 170)):
+                    plane.update(bytes([value]) * plane.buffer_size)
+                film.picture(frame, n / 30)
+                sound = av.AudioFrame(format="s16", layout="mono", samples=1470)
+                sound.planes[0].update(b"\x00\x10" * (sound.planes[0].buffer_size // 2))
+                sound.sample_rate = 44100
+                film.hear(sound, n / 30)
+                time.sleep(0.02)
+            film.stop(1.0)
+            if not film.finished(60) or film.error:
+                raise ValueError(film.error or "the film was never finished")
+            with av.open(str(path)) as made:
+                frames = list(made.decode(video=0))
+                kind, color = made.streams.video[0].codec_context.name, frames[-1].to_image().getpixel((640, 360))
+            with av.open(str(path)) as made:
+                heard = sum(f.samples for f in made.decode(audio=0))
+        if len(frames) != 30 or heard != 48000 or any(abs(a - b) > 8 for a, b in zip(color, (239, 163, 113))):
+            raise ValueError(f"{len(frames)} pictures, {heard} samples, {color}")
+        return {"there": there, "film": kind, "encoder": webcam.encoder(1280, 720, webcam.exact_rate(30.0))[0]}
+    check("webcams", webcams)
     check("bleak", lambda: __import__("bleak").__name__)
 
     def bleak_backend():

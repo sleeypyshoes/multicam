@@ -8,6 +8,7 @@ from .relay import RelayCamera
 from .simulated import SimulatedCamera
 from .sony_crsdk import SonyCrSdkCamera
 from .sony_remote_api import SonyRemoteApiCamera
+from .webcam import WebcamCamera
 
 DRIVERS: dict[str, type[Camera]] = {
     SimulatedCamera.driver: SimulatedCamera,
@@ -17,6 +18,7 @@ DRIVERS: dict[str, type[Camera]] = {
     RelayCamera.driver: RelayCamera,
     DeviceCamera.driver: DeviceCamera,
     GPhoto2Camera.driver: GPhoto2Camera,
+    WebcamCamera.driver: WebcamCamera,
 }
 
 # Options each driver accepts, shown in the "Add camera" screen.
@@ -36,6 +38,7 @@ DRIVER_FIELDS = {
     ],
     "gphoto2_usb": [],
     "device": [],
+    "webcam": [{"key": "device", "label": "Which camera", "type": "webcam"}],
     "dji_osmo": [
         {"key": "address", "label": "Camera (use Find, or leave blank for the nearest one)",
          "placeholder": "Bluetooth address"},

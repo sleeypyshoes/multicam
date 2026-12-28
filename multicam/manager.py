@@ -226,6 +226,7 @@ class CameraManager:
         cam.add_listener(self._on_camera_change)
         cam.on_options_changed = self.save
         cam.on_boxes = self._on_boxes
+        cam.on_words = self._on_words
         if hasattr(cam, "key_file") and self.config_path:
             cam.key_file = self.config_path.with_name("box-key")       # this monitor's own, for its relay boxes
         # A camera with no preview quality of its own starts with the one chosen for every camera
@@ -298,6 +299,10 @@ class CameraManager:
         log.warning("camera %s: %s", cam.id, kind)
         self._emit({"type": "camera_alert", "camera_id": cam.id, "camera_name": cam.name, "kind": kind, "level": level,
                     "text": words.format(name=cam.name), **stamp()})
+
+    def _on_words(self, cam: Camera, words: str) -> None:
+        self._emit({"type": "camera_alert", "camera_id": cam.id, "camera_name": cam.name, "kind": "words", "level": "warning",
+                    "text": f"{cam.name}: {words}", **stamp()})
 
     async def stop(self) -> None:
         for task in (self._ticker, self._roll_ticker, *self._late.values()):

@@ -70,6 +70,16 @@ jobs:
           python scripts/build-video.py
           python -m pip install --force-reinstall --no-deps (Get-ChildItem dist/video/av-*.whl).FullName
 
+      # OBS's virtual camera is one that Windows gives programs as it does a webcam. Its download may fail, which says nothing of the app
+      - name: A webcam, seen and recorded
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          choco install obs-studio -y --no-progress
+          regsvr32.exe /s "C:\Program Files\obs-studio\data\obs-plugins\win-dshow\obs-virtualcam-module64.dll"
+          Start-Sleep 5
+          python scripts/try-webcam.py
+
       - name: Build app, portable zip and installer
         run: python scripts/build-windows.py
 
