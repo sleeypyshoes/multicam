@@ -118,6 +118,10 @@ def main():
         req, cmd = c.get("req"), c.get("cmd")
         if cmd == "connect":
             time.sleep(0.2)
+            if c.get("ip") == "10.0.0.9":      # a camera that another machine is connected to
+                send_json({"req": req, "ok": False, "error": "Connect failed (0x8202): check the camera's IP address, "
+                           "that PC Remote is on, and the login details."})
+                continue
             send_json({"event": "info", "model": "ILCE-7M4 (fake)", "fingerprint": ""})
             send_json({"req": req, "ok": True})
             send_props()

@@ -61,6 +61,10 @@ also tested against a fake helper (`tools/fake_crsdk_bridge.py`) that speaks the
 
 If the aperture can be read but not changed, turn the lens's aperture ring to **A**.
 
+**"The camera didn't accept the connection (0x8202)":** the camera takes one connection at a time. If another
+machine, such as the Pi, has it, turn the camera off in Multicam there first. Otherwise PC Remote is off or the
+camera's IP address has changed. It isn't the user name or password: those have messages of their own.
+
 ## Touch to focus
 
 Tap the picture, in the grid, or the one in its settings (⋯).

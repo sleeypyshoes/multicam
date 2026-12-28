@@ -324,6 +324,7 @@ public:
     static std::string connect_hint(CrInt32u e) {
         switch (e) {
             case CrError_Connect_TimeOut: return "the camera did not answer. Check its IP address and that PC Remote is on.";
+            case CrError_Connect_ConnectIP: return "the camera may already be connected to another device. If not, check that PC Remote is on and its IP address.";
             case CrError_Connect_FailBusy:
             case CrError_Connect_SessionAlreadyOpened: return "the camera is already connected to another app or computer.";
             case CrError_Connect_SSH_ServerConnectFailed: return "the camera did not answer. Check its IP address and Access Authentication setting.";
