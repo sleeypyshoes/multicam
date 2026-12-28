@@ -77,3 +77,9 @@ def test_the_page_that_asks_for_the_pin_says_where_it_is():
     """In the words of the button."""
     login = (WEB / "login.html").read_text(encoding="utf-8")
     assert "press <b>Add a device</b> on the computer itself, or on a device that's already in" in login
+
+
+def test_web_links_are_handed_to_studios_own_window():
+    """Only once Studio has said so: in any browser's tab a link opens as usual. Studio's windows.test.mjs presses them."""
+    assert "let links = false;" in SHARED and "links = e.data.links === true" in SHARED
+    assert '"studio-link"' in SHARED and "if (!links || " in SHARED
