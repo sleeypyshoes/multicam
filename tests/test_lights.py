@@ -259,6 +259,23 @@ async def test_the_pages_api(aiohttp_client):
     assert (await client.post("/practice/api/lights/find")).status == 403
 
 
+async def test_another_of_a_look(aiohttp_client):
+    """A copy has its own id, a name that is free where it goes, and doesn't change with the first."""
+    mgr = CameraManager(None)
+    client = await aiohttp_client(make_app(mgr))
+    found = (await (await client.post("/api/lights/find")).json())["found"]
+    await client.post("/api/lights", json={"key": found[0]["key"], "name": "Key", "kind": "colour"})
+    look = (await (await client.post("/api/looks", json={"name": "Night", "project": "Ride"})).json())["id"]
+    made = [await (await client.post(f"/api/looks/{look}/copy", json=body)).json() for body in ({}, {"project": "Walk"}, {"project": ""})]
+    assert [m["name"] for m in made] == ["Night (2)", "Night", "Night"]
+    assert [x["project"] for x in mgr.lights.looks] == ["Ride", "Ride", "Walk", ""] and len({x["id"] for x in mgr.lights.looks}) == 4
+    mgr.lights.look(look)["lights"].clear()
+    assert mgr.lights.look(made[0]["id"])["lights"]
+    assert (await client.post(f"/api/looks/{look}/copy")).status == 200        # nothing sent at all
+    assert (await client.post("/api/looks/none/copy", json={})).status == 400
+    assert (await client.post(f"/api/looks/{look}/copy", json={"project": "x" * 41})).status == 400
+
+
 async def test_not_on_a_relay_box(aiohttp_client, tmp_path):
     client = await aiohttp_client(make_app(CameraManager(tmp_path / "config.json"), box={"app_dir": tmp_path}))
     assert (await client.get("/api/lights")).status == 404
