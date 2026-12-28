@@ -2,6 +2,8 @@
 # Run it by hand (Actions > Release > Run workflow) to build without releasing: the files are
 # then kept as the run's artifact. By hand on main with "publish" ticked, it releases the version
 # in multicam/__init__.py and makes its tag; a version that is out already is refused.
+# GitHub is short of Macs, so the Mac files can come later: run the failed jobs again, or run this by hand on main with the
+# release's tag as "mac_of", which builds only its Mac apps and adds them to it.
 name: Release
 
 on:
@@ -13,12 +15,17 @@ on:
         description: "Publish a release (only from main)"
         type: boolean
         default: false
+      mac_of:
+        description: "Only add the Mac apps to this release, such as v0.40.1 (only from main)"
+        type: string
+        default: ""
 
 permissions:
   contents: write
 
 jobs:
   windows:
+    if: ${{ !inputs.mac_of }}
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -142,6 +149,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.mac_of }}         # nothing: the commit this was started from
 
       - uses: actions/setup-python@v5
         with:
@@ -179,10 +188,12 @@ jobs:
 
   mac-release:
     needs: [windows, mac]
-    if: startsWith(github.ref, 'refs/tags/') || inputs.publish
+    if: ${{ !cancelled() && needs.mac.result == 'success' && (inputs.mac_of && github.ref == 'refs/heads/main' || needs.windows.result == 'success' && (startsWith(github.ref, 'refs/tags/') || inputs.publish)) }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.mac_of }}         # nothing: the commit this was started from
       - uses: actions/download-artifact@v4
         with:
           pattern: multicam-macos-*
