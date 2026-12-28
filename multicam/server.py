@@ -28,7 +28,7 @@ from yarl import URL
 from . import API_VERSION, __version__, boxkey, guides, practice, selfupdate, suite, viewlut
 from .cameras.base import CameraHeld
 from .carry import CarryError
-from .cameras import DRIVER_FIELDS, DRIVERS, SETTING_LABELS, CameraError, device
+from .cameras import DRIVER_FIELDS, DRIVERS, SETTING_LABELS, CameraError, device, webcam
 from .cameras.dji_osmo import discover as dji_discover
 from .cameras.preview import LightFeed
 from .lan import LOCAL_NAMES, give, on_this_computer, own_host
@@ -363,7 +363,7 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
     async def drivers(_request):
         return web.json_response({
             "drivers": [{"id": k, "label": v.driver_label, "fields": (device.fields() if k == "device" else DRIVER_FIELDS.get(k, [])) + COMMON_FIELDS}
-                        for k, v in DRIVERS.items() if k != "device" or device.address()] + [
+                        for k, v in DRIVERS.items() if (k != "device" or device.address()) and (k != "webcam" or webcam.system())] + [
                 {"id": KIT + p.id, "label": p.name, "fields": p.all_fields() + COMMON_FIELDS, "find": p.how == "bluetooth",
                  "hint": f"{p.what}. From a plug-in".lstrip(". ")}
                 for p in (manager.kit.on.values() if manager.kit else []) if p.device == "camera"],
@@ -1544,6 +1544,8 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
                 found = await manager.kit.find(driver.removeprefix(KIT))
             elif driver == "dji_osmo":
                 found = await dji_discover()
+            elif driver == "webcam":
+                found = await asyncio.to_thread(webcam.find)
             else:
                 found = await sony_discover(timeout=3)
         except (CameraError, KitError) as exc:

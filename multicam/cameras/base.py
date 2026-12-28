@@ -279,6 +279,8 @@ class Camera:
         self.record_times: dict[bool, list[float]] = {True: [], False: []}
         # Called when the driver changes its own options (e.g. the preview quality), to save them
         self.on_options_changed: Callable[[], None] | None = None
+        # Called with words that everyone should see now, such as that a film has no sound
+        self.on_words: Callable[[Camera, str], None] | None = None
         self.battery_est = BatteryEstimator()
         # Called when only the focus frames moved (many times a second, so apart from ``notify``)
         self.on_boxes: Callable[[Camera], None] | None = None

@@ -61,4 +61,6 @@ if MAC:
                      "CFBundleDisplayName": "Multicam Viewer", "LSMinimumSystemVersion": "11.0", "NSHighResolutionCapable": True,
                      "LSUIElement": True,       # its window is a browser's, with a place of its own in the Dock
                      "NSBluetoothAlwaysUsageDescription": "Multicam finds and controls your cameras and lights over Bluetooth.",
+                     "NSCameraUsageDescription": "Multicam shows and records the webcams and USB cameras you add.",
+                     "NSMicrophoneUsageDescription": "Multicam records sound with your webcam's picture.",
                      "NSLocalNetworkUsageDescription": "Multicam talks to your cameras, and to your phone or tablet, on your network."})
