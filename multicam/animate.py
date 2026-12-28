@@ -18,7 +18,7 @@ DIRECTIONS = ("across", "down", "out")
 SHORTEST, LONGEST = 1.0, 600.0      # seconds once round. Nothing here flashes
 QUICKEST = 0.3                      # seconds between two frames
 MOST_FRAMES, MOST_POINTS, MOST_COLOURS = 120, 300, 8
-START: dict[str, Any] = {"name": "", "motion": "glow", "seconds": 12.0, "depth": 60, "width": 30, "colours": [], "direction": "across", "back": True,
+START: dict[str, Any] = {"name": "", "motion": "glow", "seconds": 12.0, "depth": 60, "width": 30, "colours": [], "direction": "across", "back": True, "both": False,
                          "lights": [], "frames": []}
 
 RGB = tuple[float, float, float]
@@ -55,8 +55,9 @@ def checked(data: Any, now: dict[str, Any] | None = None) -> dict[str, Any]:
         raise AnimationError(f"The direction is one of {', '.join(DIRECTIONS)}")
     out["seconds"] = float(_number(out["seconds"], "seconds", SHORTEST, LONGEST))
     out["depth"], out["width"] = round(_number(out["depth"], "depth", 1, 100)), round(_number(out["width"], "width", 5, 100))
-    if not isinstance(out["back"], bool):
-        raise AnimationError("back is true or false")
+    for key in ("back", "both"):
+        if not isinstance(out[key], bool):
+            raise AnimationError(f"{key} is true or false")
     if not isinstance(out["colours"], list) or len(out["colours"]) > MOST_COLOURS:
         raise AnimationError(f"Up to {MOST_COLOURS} colours")
     out["colours"] = [_colour(c) for c in out["colours"]]
@@ -85,6 +86,14 @@ def _frames(given: Any) -> list[dict[str, Any]]:
 
 def rgb(colour: str) -> RGB:
     return tuple(int(colour[i:i + 2], 16) / 255 for i in (1, 3, 5))      # type: ignore[return-value]
+
+
+def _tangent(before: float, after: float, h0: float, h1: float) -> float:
+    """How fast a value changes at a frame, from how fast it does on either side: never past the frames' own values, and 0 where it turns round."""
+    if before * after <= 0:
+        return 0.0
+    w0, w1 = 2 * h1 + h0, h1 + 2 * h0
+    return (w0 + w1) / (w0 / before + w1 / after)
 
 
 def mix(a: RGB, b: RGB, x: float) -> RGB:
@@ -138,6 +147,7 @@ class Picture:
     def __init__(self, animation: dict[str, Any], lights: dict[str, tuple[list[Spot], RGB]]) -> None:
         self.a, self.lights = animation, lights
         self.colours = [rgb(c) for c in animation["colours"]]
+        self._curves: dict[str, tuple[int, list[Any]]] = {}      # light -> (the frame it is at, how each LED goes on from there)
         self.at = self._along()
         middle = {i: sum(at) / len(at) for i, at in self.at.items()}
         order = sorted(middle, key=lambda i: middle[i])
@@ -188,10 +198,18 @@ class Picture:
         way = 1 + 2 * width
         x = (t / seconds) % 1
         head = way * (0.5 - 0.5 * math.cos(2 * math.pi * x) if a["back"] else x) - width
-        rest = self.colours[1] if len(self.colours) > 1 else None
+        two = a["both"]      # the second glow goes the other way, in the second colour. The one after that is between them
+        rest = self.colours[1 + two] if len(self.colours) > 1 + two else None
+        other = self.colours[1] if two and len(self.colours) > 1 else colour
         out = []
         for p in at:
             strength = math.exp(-((p - head) / (width / 1.7)) ** 2)
+            if two:
+                second = math.exp(-((p - (1 - head)) / (width / 1.7)) ** 2)
+                here = mix(colour, other, second / (strength + second)) if strength + second > 1e-9 else colour
+                strength = 1 - (1 - strength) * (1 - second)
+                out.append(self._dim(mix(rest, here, strength) if rest else here, low + (1 - low) * strength))
+                continue
             out.append(self._dim(mix(rest, colour, strength) if rest else colour, low + (1 - low) * strength))
         return out
 
@@ -206,9 +224,27 @@ class Picture:
         while t >= frames[n]["seconds"] and n < len(frames) - 1:
             t -= frames[n]["seconds"]
             n += 1
-        x = _smooth(min(1.0, t / frames[n]["seconds"]))
-        a, b = (self._points(f, light, count, own) for f in (frames[n], frames[(n + 1) % len(frames)]))
-        return [mix(p, q, x) for p, q in zip(a, b)]
+        if self._curves.get(light, (-1, []))[0] != n:
+            self._curves[light] = (n, self._curve(n, light, count, own))
+        x = min(1.0, t / frames[n]["seconds"])
+        # What moves goes on through a frame at the speed it has, where fading into each by itself would stop and start it every time
+        go, there, end = x * (1 - x) ** 2, x * x * (3 - 2 * x), x * x * (x - 1)
+        return [tuple(min(1.0, max(0.0, p + (q - p) * there + u * go + v * end)) for p, q, u, v in led)      # type: ignore[misc]
+                for led in self._curves[light][1]]
+
+    def _curve(self, n: int, light: str, count: int, own: RGB) -> list[Any]:
+        """From frame ``n`` to the next, for each LED and each of its three colours: (from, to, its speed at the start, its speed at the end)."""
+        frames, many = self.a["frames"], len(self.a["frames"])
+        at = [self._points(frames[(n + i) % many], light, count, own) for i in (-1, 0, 1, 2)]
+        h = [frames[(n + i) % many]["seconds"] for i in (-1, 0, 1)]
+        out = []
+        for four in zip(*at):
+            led = []
+            for w, p, q, z in zip(*four):
+                before, now, after = (p - w) / h[0], (q - p) / h[1], (z - q) / h[2]
+                led.append((p, q, _tangent(before, now, h[0], h[1]) * h[1], _tangent(now, after, h[1], h[2]) * h[1]))
+            out.append(led)
+        return out
 
     @staticmethod
     def _points(frame: dict[str, Any], light: str, count: int, own: RGB) -> list[RGB]:

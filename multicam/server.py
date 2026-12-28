@@ -1127,6 +1127,12 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
             """As the lights were before the last change."""
             await lights.put_back()
 
+        @routes.post("/api/lights/cue")
+        @light_errors
+        async def lights_cue(request: web.Request):
+            """{look: its name, seconds?} or {flash: true}: what a mark in a script asks for."""
+            lights.cue(await fields(request))
+
         @routes.put("/api/lights/places")
         @light_errors
         async def lights_places(request: web.Request):
@@ -1197,7 +1203,8 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
         @routes.post("/api/looks/{look_id}/use")
         @light_errors
         async def looks_use(request: web.Request):
-            lights.use_look(request.match_info["look_id"])
+            data = await request.json() if request.can_read_body else {}
+            lights.use_look(request.match_info["look_id"], (data if isinstance(data, dict) else {}).get("seconds") or 0)
 
         @routes.patch("/api/looks/{look_id}")
         @light_errors

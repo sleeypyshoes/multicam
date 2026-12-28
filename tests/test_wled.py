@@ -20,7 +20,7 @@ def quick(monkeypatch):
         monkeypatch.setattr(L, name, seconds)
     monkeypatch.setattr(H, "STEP", 0.02)
     monkeypatch.setattr(wled, "AGAIN", (0.05, 0.1))
-    for name, value in (("PICTURES", 50), ("MESSAGES", 1000), ("HOME_EVERY", 0.05), ("HOME_ALL", 0.01), ("OTHER_EVERY", 0.02), ("SETTLES", 0.0)):
+    for name, value in (("PICTURES", 50), ("HOME_EVERY", 0.05), ("HOME_ALL", 0.01), ("OTHER_EVERY", 0.02), ("SETTLES", 0.0)):
         monkeypatch.setattr(shows, name, value)
 
 
@@ -49,7 +49,7 @@ async def test_a_strip_is_shown_as_it_is_and_nothing_is_sent_to_find_out(row, tm
     state = lights.get(two)["state"]
     assert (state["on"], state["brightness"], state["hue"], state["saturation"]) == (True, 85, 198, 100)
     assert (state["effect"]["name"], state["effect"]["speed"], state["effect"]["intensity"], state["effect"]["palette"]) == ("Candle", 38, 88, "Lava")
-    assert lights.to_dict()["lights"][0]["strip"] == {"first": 82, "last": 164, "leds": 364, "listens": True}
+    assert lights.to_dict()["lights"][0]["strip"] == {"first": 82, "last": 164, "leds": 364, "listens": True, "taken_over": False}
     assert not row.heard
     # Somebody changes it in WLED's own app
     row.state["seg"][1].update(fx=2)
@@ -230,6 +230,122 @@ async def test_choosing_an_effect_takes_a_strip_out(row, tmp_path):
     await lights.close()
 
 
+async def test_a_change_of_the_one_that_is_on_shows(row, tmp_path):
+    lights, one = await strips(row, tmp_path, 0)
+    lights.animate({"motion": "breathe", "seconds": 60, "colours": ["#ff0000"]})
+    await until(lambda: row.leds[0].endswith("0000") and row.leds[0] != "000000", "red")
+    lights.animate({"change": True, "colours": ["#0000ff"]})
+    await until(lambda: row.leds[0].startswith("0000") and row.leds[0] != "000000", "blue")
+    lights.animate({"motion": "frames", "frames": [{"seconds": 1, "lights": {"*": ["#00ff00"]}}] * 2})
+    await until(lambda: set(row.leds[:81]) == {"00ff00"}, "green")
+    await lights.close()
+
+
+async def test_a_glow_moves_in_small_steps(row, tmp_path, monkeypatch):
+    """Three strips on one controller that takes 15 ms over a message: many small steps, evenly spaced."""
+    monkeypatch.setattr(shows, "PICTURES", 30)
+    lights, *ids = await strips(row, tmp_path, 0, 1, 2)
+    row.takes = 0.015
+    lights.animate({"motion": "glow", "seconds": 8, "depth": 90, "width": 20, "lights": ids, "colours": ["#ffffff"]})
+    await asyncio.sleep(0.5)
+    row.shown.clear()
+    await asyncio.sleep(2)
+    assert len(row.shown) > 30 and lights.to_dict()["pictures"] > 15      # it was 8 a second, on a machine that has nothing else to do 30
+    now = [0 if i >= 264 else int(c[:2], 16) for i, c in enumerate(row.leds)]
+    assert max(now) - min(now[:264]) > 60
+    await lights.close()
+
+
+async def test_a_controller_that_is_slow_gets_fewer_pictures_and_no_queue(row, tmp_path):
+    lights, one = await strips(row, tmp_path, 0)
+    row.takes = 0.1
+    lights.animate({"motion": "glow", "seconds": 2, "lights": [one], "colours": ["#ffffff"]})
+    await asyncio.sleep(1.5)
+    assert lights.controllers[MAC]._waiting <= wled.IN_FLIGHT
+    lights.still()
+    row.painted = 0
+    await asyncio.sleep(0.5)
+    assert row.painted <= 3      # nothing old comes after it
+    row.takes = 0
+    await lights.close()
+
+
+async def test_a_flash(row, tmp_path, aiohttp_server):
+    fake = FakeHome()
+    house = await aiohttp_server(fake.app())
+    lights, one, two = await strips(row, tmp_path, 0, 1)
+    await lights.link_home(f"http://127.0.0.1:{house.port}", KEY)
+    desk = (await lights.add_home("light.desk"))["id"]
+    await until(lambda: lights.home.ready, "the house")
+    lights.set(two, {"on": False})
+    lights.set(desk, {"on": True, "brightness": 50})
+    lights.set(one, {"mode": "colour", "hue": 240, "saturation": 100, "brightness": 20, "effect": {"name": "Candle"}})
+    await idle(lights)
+    before = {i: dict(lights.get(i)["state"]) for i in (one, two, desk)}
+    row.shown.clear()
+    fake.calls.clear()
+    lights.cue({"flash": True})
+    lights.cue({"flash": True})      # too soon: it does nothing
+    await until(lambda: lights._flash.done(), "the flash")
+    assert set(row.shown[0][1][:81]) == {"ffffff"} and row.shown[0][2] == [255, 217, 217]      # at once, and at full brightness
+    assert sum(set(s[1][:81]) == {"ffffff"} for s in row.shown) == 1
+    level = [int(s[1][0][:2], 16) for s in row.shown]
+    assert level == sorted(level, reverse=True) and level[-1] < 40 and len(level) > 8
+    seg = row.state["seg"]
+    assert (seg[0]["bri"], seg[0]["frz"], seg[0]["fx"], seg[1]["on"]) == (51, False, 3, False)
+    assert {i: lights.get(i)["state"] for i in before} == before
+    desk_calls = [c[2] for c in fake.calls if c[1] == "light.desk"]
+    assert [c["brightness"] for c in desk_calls] == [255, max(1, round(before[desk]["brightness"] * 2.55))]
+    # In an animation, that goes on
+    lights._flashed = 0
+    lights.animate({"motion": "breathe", "seconds": 60, "lights": [one], "colours": ["#0000ff"]})
+    await until(lambda: row.leds[0].startswith("0000"), "the animation")
+    lights.flash()
+    await until(lambda: lights._flash.done(), "the flash")
+    await until(lambda: row.leds[0].startswith("0000"), "the animation again")
+    assert lights.show.has(one) and seg[0]["frz"] and seg[0]["bri"] == 51
+    lights.set_all(False)
+    with pytest.raises(LightError):
+        lights.flash()
+    await lights.close()
+
+
+async def test_a_look_that_comes_slowly_by_its_name(row, tmp_path):
+    lights, one = await strips(row, tmp_path, 0)
+    lights.set(one, {"brightness": 100})
+    await lights.save_look("Bright")
+    lights.set(one, {"brightness": 10})
+    lights.animate({"motion": "breathe", "seconds": 50, "lights": [one]})
+    storm = await lights.save_look("The Storm")
+    lights.use_look(lights.look_called("bright")["id"])
+    await idle(lights)
+    lights.cue({"look": " the  storm ", "seconds": 0.5})
+    await asyncio.sleep(0.25)
+    assert 20 < lights.get(one)["state"]["brightness"] < 90 and not lights.show.now
+    await until(lambda: lights.show.now, "the animation at its end")
+    assert lights.get(one)["state"]["brightness"] == 10
+    # Another one on the way takes over
+    lights.cue({"look": "Bright", "seconds": 5})
+    await asyncio.sleep(0.1)
+    lights.cue({"look": "The Storm"})
+    await asyncio.sleep(0.3)
+    assert lights.get(one)["state"]["brightness"] == 10 and lights.show.now
+    for wrong in ({}, {"look": "Nothing"}, {"look": "Bright", "flash": True}, {"look": "Bright", "seconds": 61}, {"look": "Bright", "seconds": "x"}, {"flash": 1}, "flash"):
+        with pytest.raises(LightError):
+            lights.cue(wrong)
+    lights.use_look(storm["id"], 3)
+    await lights.close()
+
+
+async def test_another_program_that_colours_the_strips_is_named(row, tmp_path):
+    lights, one = await strips(row, tmp_path, 0)
+    assert not lights.to_dict()["lights"][0]["strip"]["taken_over"]
+    row.live = True
+    await row.changed()
+    await until(lambda: lights.to_dict()["lights"][0]["strip"]["taken_over"], "it to say so")
+    await lights.close()
+
+
 async def test_put_it_back(row, tmp_path):
     lights, one, two = await strips(row, tmp_path, 0, 1)
     with pytest.raises(LightError):
@@ -365,6 +481,12 @@ async def test_the_web_api(row, tmp_path, aiohttp_client):
     await do("PUT", "/api/lights/places", {one: [0.1, 0.2, 3, 0.2]}, 400)
     await do("POST", "/api/lights/animate", {"motion": "glow"})
     await do("POST", "/api/lights/animate", {"motion": "jump"}, 400)
+    await do("POST", "/api/lights/animate", {"change": True, "both": True})
+    await do("POST", "/api/looks", {"name": "Storm"})
+    await do("POST", "/api/lights/cue", {"look": "storm", "seconds": 0.1})
+    await do("POST", "/api/lights/cue", {"look": "nope"}, 400)
+    await do("POST", "/api/lights/cue", {"flash": True})
+    await until(lambda: manager.lights.show.now, "the look")
     kept = (await do("POST", "/api/animations", {"name": "Glow"}))["id"]
     await do("POST", "/api/animations", {"name": "Glow"}, 409)
     await do("POST", "/api/lights/still")
@@ -406,6 +528,33 @@ def test_a_glow_travels_from_one_to_the_next():
     assert peaks == ["left", "lamp", "right"]
     along = [strength(c) for c in p.show("left", 3)]
     assert max(along) > 0.9 and min(along) < 0.7
+
+
+def test_two_glows_go_opposite_ways():
+    p = picture(motion="glow", seconds=10, depth=100, width=15, back=False, both=True, colours=["#ff0000", "#0000ff"])
+    early, late = (([c[0] for c in p.show("left", t)], [c[2] for c in p.show("right", t)]) for t in (2.5, 7.5))
+    assert max(early[0]) > 0.9 and max(early[1]) > 0.9      # the first comes from the left as the second comes from the right
+    assert max(c[2] for c in p.show("left", 7.5)) > 0.9 and max(c[0] for c in p.show("right", 7.5)) > 0.9 and max(late[0]) < 0.3
+    assert min(p.show("lamp", 5)[0][0::2]) > 0.4      # and they meet in the middle
+    assert picture(motion="glow", both=True).show("left", 1)      # each in the light's own colour
+
+
+def test_what_moves_through_frames_goes_on_at_one_speed():
+    ramp = [{"seconds": 1, "lights": {"*": [f"#{v:02x}0000"]}} for v in (0, 50, 100, 150, 200, 250)] + [{"seconds": 2, "lights": {"*": ["#fa0000"]}}, {"seconds": 5, "lights": {"*": ["#000000"]}}]
+    p = picture(motion="frames", frames=ramp)
+    red = [p.show("lamp", 1.5 + i / 10)[0][0] * 255 for i in range(20)]
+    steps = [b - a for a, b in zip(red, red[1:])]
+    assert max(steps) < 5.5 and min(steps) > 4.5      # fading into each by itself would stop at every frame
+    assert all(p.show("lamp", 5 + i / 10)[0][0] * 255 <= 250.01 for i in range(20))
+
+
+def test_a_picture_in_few_letters():
+    assert wled.in_rows(["aaaaaa"] * 5, None) == [[0, 5, "aaaaaa"]]
+    assert wled.in_rows(["aaaaaa", "bbbbbb", *["cccccc"] * 4, "dddddd"], None) == [[0, "aaaaaa", "bbbbbb", 2, 6, "cccccc", 6, "dddddd"]] or \
+        wled.in_rows(["aaaaaa", "bbbbbb", *["cccccc"] * 4, "dddddd"], None) == [[0, "aaaaaa", "bbbbbb", 2, 6, "cccccc", "dddddd"]]
+    assert wled.in_rows(["aaaaaa", "bbbbbb", "cccccc"], ["aaaaaa", "xxxxxx", "cccccc"]) == [[1, "bbbbbb"]] and wled.in_rows(["aaaaaa"], ["aaaaaa"]) == []
+    long = [f"{i:06x}" for i in range(400)]
+    assert len(wled.in_rows(long, None)) == 3 and all(len(str(r)) < 1500 and isinstance(r[0], int) for r in wled.in_rows(long, None))
 
 
 def test_one_dims_as_another_brightens_and_colours_swap():

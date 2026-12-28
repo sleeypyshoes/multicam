@@ -85,6 +85,7 @@ function lightCard(light) {
   if (light.kind === "switch" || light.kind === "dim") return card;
   if (s.mode === "colour") card.append(lightSlider(light, "hue", "Colour", 0, 360, 1, "°"), lightSlider(light, "saturation", "Strength", 0, 100, 1, "%"));
   else card.append(lightSlider(light, "kelvin", "Warm to cool", ...light.kelvin_range, 100, "K"));
+  if (light.strip?.taken_over) card.append(el("span", { class: "hint" }, "Another program on your network is sending this strip its colours now, so it shows those and not what you choose here."));
   card.append(...effectPart(light));
   if (light.kit) {      // what its plug-in can do more
     if (light.kit.note) card.append(el("span", { class: "hint" }, light.kit.note));
@@ -98,8 +99,12 @@ function lookRows() {
   const projects = [...new Set(studio.looks.map((l) => l.project))].sort((a, b) => a.localeCompare(b));
   return projects.map((project) => el("div", { class: "look-group" }, el("span", { class: "hint" }, project || (projects.length > 1 ? "For any project" : "")),
     el("div", { class: changingLooks() ? "light-cards" : "choices" }, studio.looks.filter((l) => l.project === project).map((look) => changingLooks() ? lookCard(look)
-      : el("button", { class: "btn", onclick: () => lightsApi("POST", `/api/looks/${look.id}/use`) }, look.name)))));
+      : el("button", { class: "btn", onclick: () => lightsApi("POST", `/api/looks/${look.id}/use`, { seconds: lookSeconds() }) }, look.name)))));
 }
+// How slowly a look comes when it is pressed here: this screen's own choice
+const LOOK_TIMES = [["0", "At once"], ["1", "Over 1 second"], ["3", "Over 3 seconds"], ["5", "Over 5 seconds"], ["10", "Over 10 seconds"], ["30", "Over 30 seconds"]];
+function lookSeconds() { try { return Number(localStorage.getItem("lookSeconds")) || 0; } catch { return 0; } }
+const lookTime = () => choiceOf("Looks come", LOOK_TIMES, String(lookSeconds()), (s) => { try { localStorage.setItem("lookSeconds", s); } catch { /* a private window: at once, as before */ } });
 const changingLooks = () => studio.setup || studio.looksOpen;
 function lookCard(look) {
   return el("section", { class: "light-card" },
@@ -349,7 +354,9 @@ function renderLights() {
     ...lookRows(), studio.naming ? lookForm()
       : el("div", { class: "choices" }, any ? el("button", { class: "btn", onclick: () => { studio.naming = true; renderLights(); $("#lightLooks .cam-form input").focus(); } }, icon("plus"), "Save this look") : null,
         studio.looks.length && !studio.setup ? el("button", { class: `btn toggle${studio.looksOpen ? " on" : ""}`, "aria-pressed": String(!!studio.looksOpen), onclick: () => { studio.looksOpen = !studio.looksOpen; renderLights(); } },
-          studio.looksOpen ? "Done" : "Change or delete") : null)] : []);
+          studio.looksOpen ? "Done" : "Change or delete") : null,
+        any ? el("button", { class: "btn", title: "One burst of white, then back to how they are. [flash] in a script does this at a word", onclick: () => lightsApi("POST", "/api/lights/cue", { flash: true }) }, "Flash once") : null),
+    studio.looks.length && !changingLooks() ? lookTime() : null] : []);
   fill($("#lightAdd"), [any, studio.setup, studio.found, studio.adding, studio.withPlugin, studio.plugins, studio.doing, studio.home, studio.homeOpen, studio.homeKey, studio.homeFound, studio.homeBusy, shows.address, shows.found], () => studio.homeOpen ? [el("div", { class: "light-add" }, homePart())]
     : !any || studio.setup ? [addPart()] : []);
   fill($("#lightBatteries"), [studio.batteries, any, studio.setup, studio.renaming, studio.doing], batteryPart);
