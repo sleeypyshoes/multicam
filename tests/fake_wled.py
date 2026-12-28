@@ -29,6 +29,9 @@ class FakeWled:
         self.heard = []            # every message, as it came
         self.painted = 0
         self.busy = 0              # how many messages it is too busy for
+        self.takes = 0.0           # seconds it takes over a message, as a real one does over Wi-Fi
+        self.shown = []            # (when, all the LEDs) after each message that coloured some
+        self.live = False          # another program sends it colours
         self.late = False          # says how it was, just as a change comes in
         self.sockets = set()
 
@@ -41,7 +44,7 @@ class FakeWled:
         return app
 
     def info(self):
-        return {"ver": "16.0.1", "mac": MAC, "name": "Shelf strips", "leds": {"count": 364, "matrix": None}, "ws": len(self.sockets)}
+        return {"ver": "16.0.1", "mac": MAC, "name": "Shelf strips", "leds": {"count": 364, "matrix": None}, "ws": len(self.sockets), "live": self.live}
 
     async def socket(self, request):
         ws = web.WebSocketResponse()
@@ -53,6 +56,8 @@ class FakeWled:
                 if len(message.data) > 1428:
                     await ws.send_json({"error": 9})
                     continue
+                if self.takes:
+                    await asyncio.sleep(self.takes)
                 if self.busy:
                     self.busy -= 1
                     await ws.send_json({"error": 3})
@@ -96,14 +101,20 @@ class FakeWled:
                 if not seg["frz"]:
                     seg["frz"] = True
                     self.leds[seg["start"]:seg["stop"]] = ["000000"] * seg["len"]
-                at = 0
+                at = until = given = 0
                 for x in new["i"]:
                     if isinstance(x, int):
-                        at = x
+                        at, until = (x, until) if not given else (at, x)
+                        given += 1
                     else:
-                        assert len(x) == 6 and at < seg["len"]
-                        self.leds[seg["start"] + at] = x
-                        at += 1
+                        if given < 2 or until <= at:
+                            until = at + 1
+                        assert len(x) == 6 and until <= seg["len"]
+                        for n in range(at, until):
+                            self.leds[seg["start"] + n] = x
+                        at, given = until, 0
+        if any("i" in new for new in m.get("seg", [])):
+            self.shown.append((asyncio.get_running_loop().time(), list(self.leds), [s["bri"] for s in s["seg"]]))
 
     async def tell(self, ws):
         await ws.send_json({"state": self.state, "info": self.info()})

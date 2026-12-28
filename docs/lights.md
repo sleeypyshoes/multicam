@@ -48,13 +48,18 @@ A controller that can't be reached is still a lamp through Home Assistant, witho
 
 **Move together** plays one slow animation on several lights, strips and lamps alike: Flicker, Travelling glow, Flowing colours, Swap colours,
 Take turns or Breathe. The lights that are on take part. Say how slow, how strong and which colours, and give it a name to bring it back.
-Looks and scenes keep the animation that is on. A lamp in it can still be turned up or down; a new effect, or off, takes it out.
+A travelling glow can be **Two, in opposite directions**, each in its own colour. Looks and scenes keep the animation that is on. A lamp in it can still be turned up or down; a new effect, or off, takes it out.
 
 **Where they are** is a plan of the room as you see it from the front. Drag each light to its place, and a strip by its two ends. A glow then
 goes from one light to the next as they really stand. An AI that is connected can also make an animation of its own, step by step.
 
-Multicam plays it, so it goes on only while Multicam runs. A strip gets a colour for each LED about 8 times a second. A lamp in Home Assistant gets
+Multicam plays it, so it goes on only while Multicam runs. A strip gets a colour for each LED up to 30 times a second, and fewer if its
+controller answers slowly: each picture waits until the ones before it were taken in, so none pile up. A lamp in Home Assistant gets
 one a second and glides there, which a Zigbee network can keep up with. A smart plug doesn't take part.
+
+**Looks come** says how slowly a look comes when you press it: at once, or over some seconds. **Flash once** is one burst of white on the lights that are
+on, and then back to how they were. The prompter can do both at a word of the script: `[lights: Thunderstorm, 3 seconds]` and `[flash]`. There is never
+more than one flash a second, as quick flashing can harm people with epilepsy.
 
 **Put it back** undoes the last change to how the lights are set, up to 20 times. Changes to the same light within 3 seconds are one.
 
@@ -103,13 +108,14 @@ over and gives each computer an address of its own ([carry.md](carry.md)).
 | `POST /api/batteries/find`, `/check` | keeps the batteries nearby; reads the ones it has. They are in `batteries` of `GET /api/lights`: `{id, name, percent, celsius, at, low, missed}` |
 | `PATCH`, `DELETE /api/batteries/{id}` | `{name}` |
 | `POST /api/looks` | `{name, project, replace}`; 409 if there is one of that name. `{scene, name}`: the lights of a scene |
-| `POST /api/looks/{id}/use` | |
+| `POST /api/looks/{id}/use` | `{seconds}`: how slowly it comes, up to 60. Without it, at once |
+| `POST /api/lights/cue` | what a mark in a script asks for: `{look: its name, seconds}` or `{flash: true}`. 400 if there is no look of that name, or no light is on |
 | `PATCH /api/looks/{id}` | `{name, project}`, or `{again: true}`: it is how the lights are now, which answers with `undo` |
 | `DELETE /api/looks/{id}` | answers with `undo`: see `/api/removed` in [scenes.md](scenes.md) |
 | `GET /api/lights/{id}/effects` | what a strip can do: `{effects: [{name, labels, colours, palette, sound}], palettes, listens}`. `labels` says which of the effect's settings it uses, and what they are called |
 | `POST /api/lights/{id}/strip` | `{first, last}`: its LEDs, from 1 |
 | `POST /api/lights/strips` | `{url}`: the strips of a WLED controller at home. `/strips/add` `{url, seg}` adds one |
-| `POST /api/lights/animate` | `{motion, lights, seconds, depth, width, colours, direction, back, frames}`, and with `change: true` only what changes in the one that is on |
+| `POST /api/lights/animate` | `{motion, lights, seconds, depth, width, colours, direction, back, both, frames}`, and with `change: true` only what changes in the one that is on |
 | `POST /api/lights/still` | stops it. Each light goes back to its own colour or effect |
 | `POST /api/lights/back` | as it was before the last change |
 | `PUT /api/lights/places` | `{light id: [x, y]}`, or for a strip `[x, y, x, y]` from its first LED to its last. From 0 to 1, from the top left |
@@ -118,8 +124,9 @@ over and gives each computer an address of its own ([carry.md](carry.md)).
 
 A strip's `state` also takes and gives `effect`: any of `{name, speed, intensity, palette, colours, reverse, mirror, freeze, grouping, spacing, c1, c2,
 c3, o1, o2, o3, sound}`, in per cent where it is a number. The motions are `flicker`, `glow`, `wave`, `swap`, `seesaw`, `breathe` and `frames`:
-`frames` is a list of `{seconds, lights: {light id or "*": ["#rrggbb", ...]}}`, gone through in a circle, each fading into the next. Several colours on a
-strip are spread along it (`multicam/animate.py`). `GET /api/lights` gives `animations`, `animation`, `places` and `back` (how many times it can be put back).
+`frames` is a list of `{seconds, lights: {light id or "*": ["#rrggbb", ...]}}`, gone through in a circle, each running into the next without stopping there. `both` is a second glow the other way: the colours are then the first glow's, the second's, and between them. Several colours on a
+strip are spread along it (`multicam/animate.py`). `GET /api/lights` gives `animations`, `animation`, `places` and `back` (how many times it can be put back). `pictures` is how many a second
+the strips really get, and `taken_over` in a light's `strip` says that another program on the network is sending it colours, which it shows instead.
 
 A light's `kind` is `white`, `colour`, or from Home Assistant also `dim` (brightness only) or `switch` (on and off only), and `home` says that
 it is from there. `home` beside the lights is `{linked, url, problem}`, or null in a demo, which leaves your home alone.

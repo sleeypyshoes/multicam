@@ -14,6 +14,7 @@ import colorsys
 import json
 import logging
 import re
+import time
 from typing import Any, Callable
 
 import aiohttp
@@ -28,7 +29,11 @@ AGAIN = (2.0, 30.0)             # ... until the next try, the first time and at 
 GLIDE = 2                       # tenths of a second it takes over a change
 MOST_BYTES = 1400               # in one message: it reads no more than one network packet (1428)
 LEDS_IN_ONE = 140               # LEDs with a colour of their own that fit in that
-WAITING = 4                     # messages it hasn't answered yet, before a picture is left out
+IN_FLIGHT = 2                   # messages of a picture that it hasn't answered yet, before the next one waits for it
+PATIENCE = 0.12                 # seconds that wait lasts. It says nothing for up to a second after a setting changed
+MOST_WAITING = 10               # messages without any answer, before pictures are left out: later they would all come at once
+SILENT = 1.0                    # ... but one in this many seconds, to see whether it is back
+WHOLE = 2.0                     # seconds until every LED is told again, and not only those that changed
 NEAR = {"hue": 3, "saturation": 3}
 
 AWAY = "The LED controller doesn't answer. Is it on, and on the same network as this computer?"
@@ -152,6 +157,9 @@ class Controller:
         self._said = asyncio.Event()
         self._last: dict[str, Any] | None = None      # the newest setting that went out
         self._waiting = 0
+        self._answered = asyncio.Event()
+        self._sent_at = self._set_at = 0.0
+        self._shown: dict[int, tuple[list[str], float]] = {}      # segment -> (the colours its LEDs were last told, when all of them were)
 
     # ----- the connection -----------------------------------------------------------
     def watch(self) -> None:
@@ -177,6 +185,7 @@ class Controller:
                     if not peer or not at_home(peer[0]):
                         raise StripError(NOT_HOME)
                     self._waiting = 0
+                    self._shown.clear()
                     async for message in self._ws:
                         if message.type is not aiohttp.WSMsgType.TEXT:
                             break
@@ -203,14 +212,20 @@ class Controller:
         self.info, self._names, self.effects = info, names, read_effects(names, about, bool((info.get("leds") or {}).get("matrix")))
 
     def _take(self, said: dict[str, Any]) -> bool:
-        self._waiting = 0
-        if said.get("error") == 3 and self._last:      # busy just then, so it left that message out
+        self._waiting = 0 if "state" in said else max(0, min(self._waiting, IN_FLIGHT) - 1)
+        self._answered.set()
+        if said.get("error"):
+            self._shown.clear()      # a picture may have been left out
+        if said.get("error") == 3 and self._last and time.monotonic() - self._set_at < 1:      # busy just then, so it left that message out
             message, self._last = self._last, None
             asyncio.get_running_loop().call_later(0.15, lambda: asyncio.ensure_future(self._again(message)))
             return False
         if "state" not in said:
             return False
         self.state = said["state"]
+        for seg in self.state.get("seg") or []:
+            if not seg.get("frz"):
+                self._shown.pop(seg.get("id"), None)      # it shows its own effect: the next picture starts from nothing
         self.info = {**self.info, **(said.get("info") or {})}
         self.ready, self.problem = True, ""
         self._said.set()
@@ -234,6 +249,7 @@ class Controller:
         except (aiohttp.ClientError, OSError, asyncio.TimeoutError) as exc:
             raise StripError(AWAY) from exc
         self._waiting += 1
+        self._sent_at = time.monotonic()
 
     async def ask(self) -> None:
         """How it is now."""
@@ -349,7 +365,7 @@ class Controller:
         if not want and not whole:
             return
         message = {**whole, "tt": GLIDE, "seg": [{"id": number, **want}, *others]}
-        self._last = message
+        self._last, self._set_at = message, time.monotonic()
         await self._send(message)
         # As it is now, until it says so itself
         seg.update({k: v for k, v in want.items() if k != "col"})
@@ -365,7 +381,8 @@ class Controller:
     async def release(self, number: int, freeze: bool) -> None:
         """Its own effect goes on, after its LEDs had colours of their own."""
         self.segment(number)["frz"] = freeze
-        self._last = {"seg": [{"id": number, "frz": freeze}]}
+        self._last, self._set_at = {"seg": [{"id": number, "frz": freeze}]}, time.monotonic()
+        self._shown.pop(number, None)
         await self._send(self._last)
 
     def leds(self, number: int) -> int:
@@ -373,13 +390,62 @@ class Controller:
         return max(1, seg["stop"] - seg["start"])
 
     @property
-    def busy(self) -> bool:
-        return self._waiting > WAITING
+    def taken_over(self) -> bool:
+        """Another program on the network sends it live colours, which it shows in place of everything else."""
+        return self.info.get("live") is True and not self.state.get("lor")
 
-    async def paint(self, number: int, colours: list[str]) -> None:
-        """A colour (rrggbb) for each LED."""
-        for at in range(0, len(colours), LEDS_IN_ONE):
-            await self._send({"udpn": {"nn": True}, "seg": [{"id": number, "i": [at, *colours[at:at + LEDS_IN_ONE]]}]})
+    async def _room(self) -> bool:
+        """Waits until it has answered most of what it was sent, so that it never gets more than it can keep up with. False: leave this one out."""
+        until = time.monotonic() + PATIENCE
+        while self._waiting >= IN_FLIGHT and time.monotonic() < until:
+            self._answered.clear()
+            try:
+                await asyncio.wait_for(self._answered.wait(), max(0.001, until - time.monotonic()))
+            except asyncio.TimeoutError:
+                break
+        return self._waiting < MOST_WAITING or time.monotonic() - self._sent_at > SILENT
+
+    async def paint(self, picture: dict[int, list[str]], bright: dict[int, int] | None = None, now: bool = False) -> bool:
+        """A colour (rrggbb) for each LED of each of these strips, in as few messages as they fit in. ``bright``: their brightness (0 to 255) too.
+        ``now``: without waiting for answers. False if it can't keep up, so that this picture was left out."""
+        try:
+            return await self._paint(picture, bright, now)
+        except BaseException:      # stopped half way: nobody knows what it shows
+            self._shown.clear()
+            raise
+
+    async def _paint(self, picture: dict[int, list[str]], bright: dict[int, int] | None, at_once: bool) -> bool:
+        now = time.monotonic()
+        parts: list[dict[str, Any]] = []
+        for number, colours in picture.items():
+            was, whole = self._shown.get(number, ([], 0.0))
+            fresh = len(was) != len(colours) or now - whole > WHOLE
+            rows = in_rows(colours, None if fresh else was)
+            for i, row in enumerate(rows or ([[0, colours[0]]] if bright and number in bright else [])):
+                parts.append({"id": number, **({"bri": bright[number]} if bright and number in bright and not i else {}), "i": row})
+            self._shown[number] = (colours, now if fresh else whole)
+        message: list[dict[str, Any]] = []
+        length = 0
+        for part in [*parts, None]:
+            size = len(json.dumps(part, separators=(",", ":"))) + 1 if part else MOST_BYTES
+            if message and length + size > MOST_BYTES - 40:
+                if not at_once and not await self._room():
+                    self._shown.clear()
+                    return False
+                await self._send({"udpn": {"nn": True}, "seg": message})
+                message, length = [], 0
+            if part:
+                message.append(part)
+                length += size
+        return True
+
+    async def calm(self, bright: dict[int, int], freeze: dict[int, bool]) -> None:
+        """After a flash: the brightness these strips had, and their own effect for those in ``freeze``."""
+        for number in freeze:
+            self._shown.pop(number, None)
+        seg = [{"id": n, "bri": b, **({"frz": freeze[n]} if n in freeze else {})} for n, b in bright.items()]
+        self._last, self._set_at = {"tt": 0, "seg": seg}, time.monotonic()
+        await self._send(self._last)
 
     async def cut(self, number: int, first: int, last: int) -> None:
         """Where the strip begins and ends in the whole row, both counted from 1."""
@@ -393,6 +459,33 @@ class Controller:
             if (now["start"], now["stop"]) == (first - 1, last):
                 return          # else it was still on its way from before the change
         raise StripError("The LED controller didn't take that. Look at the strip, and try again")
+
+
+def in_rows(colours: list[str], was: list[str] | None) -> list[list[Any]]:
+    """What to tell a strip, each row short enough for one message: where to begin, then a colour for each LED, or from, to and one colour
+    for several that are the same. ``was``: only those that are different from it."""
+    rows: list[list[Any]] = []
+    row: list[Any] = []
+    length = at = 0      # of the row in letters, and where it has got to
+    i = 0
+    while i < len(colours):
+        if was is not None and was[i] == colours[i]:
+            i += 1
+            continue
+        end = i + 1
+        while end < len(colours) and colours[end] == colours[i]:
+            end += 1
+        new: list[Any] = [i, end, colours[i]] if end - i > 2 else [*([] if row and at == i else [i]), *[colours[i]] * (end - i)]
+        size = sum(len(str(x)) + (1 if isinstance(x, int) else 3) for x in new)
+        if row and length + size > LEDS_IN_ONE * 9:
+            rows.append(row)
+            row, length = [], 0
+            if not isinstance(new[0], int):
+                new.insert(0, i)
+        row += new
+        length += size
+        i = at = end
+    return [*rows, row] if row else rows
 
 
 def session() -> aiohttp.ClientSession:
