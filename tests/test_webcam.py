@@ -283,3 +283,24 @@ for p in fake_webcam.Picture(webcam.Mode(640, 360, 30.0)).demux():
         assert film.name == "Desk 1.mov" and read(film)[2] >= 30
     finally:
         await desk.remove(cam.id)
+
+
+def test_a_windows_computer_with_a_camera_and_no_microphone(monkeypatch):
+    """FFmpeg then fails to list anything, and says what there is in its log alone."""
+    import av
+
+    said = ('"OBS Virtual Camera" (none)\n  Alternative name "@device_sw_{860BB310}\\{A3FCE0F5}"\n'
+            '"USB "HD" Webcam" (video, audio)\n  Alternative name "@device_pnp_\\\\?\\usb#vid_046d"\n'
+            "Could not enumerate audio only devices (or none found).\n")
+
+    def none(where):
+        raise OSError(5, "I/O error")
+
+    monkeypatch.setattr(webcam, "system", lambda: "dshow")
+    monkeypatch.setattr(av, "enumerate_input_devices", none)
+    monkeypatch.setattr(webcam, "_said", lambda url, where, options: said if options == {"list_devices": "true"} else "")
+    cameras, microphones = webcam.devices()
+    assert [(c.name, c.url) for c in cameras] == [('USB "HD" Webcam', "video=@device_pnp_\\\\?\\usb#vid_046d")]
+    assert [m.name for m in microphones] == ['USB "HD" Webcam']
+    monkeypatch.setattr(webcam, "_said", lambda *_: "")
+    assert webcam.devices() == ([], [])

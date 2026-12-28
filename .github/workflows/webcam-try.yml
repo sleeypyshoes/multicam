@@ -28,9 +28,5 @@ jobs:
             "regsvr32: $($p.ExitCode)"
           }
           Get-ChildItem "Registry::HKEY_CLASSES_ROOT\CLSID\{860BB310-5D01-11d0-BD3B-00A0C911CE86}\Instance" -ErrorAction Continue | Get-ItemProperty | Select-Object FriendlyName, CLSID | Format-List
-      - name: What the camera library lists
-        shell: pwsh
-        run: |
-          python -c "import av, av.device; av.logging.set_level(av.logging.DEBUG); print(av.__version__); print(av.device.enumerate_input_devices('dshow'))"
       - name: A webcam, seen and recorded
         run: python scripts/try-webcam.py

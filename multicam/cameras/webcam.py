@@ -106,25 +106,52 @@ def devices() -> tuple[list[Device], list[Device]]:
         raise CameraError("Multicam can't use webcams on this device")
     try:
         with _logs:
-            found = av.enumerate_input_devices(where)
+            found = [(d.name, d.description, d.media_types) for d in av.enumerate_input_devices(where)]
     except (av.FFmpegError, OSError) as exc:
-        if where == "dshow":            # what it says when there is neither a camera nor a microphone
-            return [], []
-        raise CameraError(f"The cameras couldn't be listed: {exc}") from exc
+        if where != "dshow":
+            raise CameraError(f"The cameras couldn't be listed: {exc}") from exc
+        # Windows with no microphone, or with nothing at all: FFmpeg then lists nothing, but still says in its log what there is
+        found = parse_devices(_said("dummy", where, {"list_devices": "true"}))
     video, audio = [], []
-    for d in found:
-        if d.description.startswith("Capture screen"):      # a Mac's own screens
+    for name, description, kinds in found:
+        if description.startswith("Capture screen"):      # a Mac's own screens
             continue
         if where == "dshow":
-            if "video" in d.media_types:
-                video.append((d.name, d.description, f"video={d.name}"))
-            if "audio" in d.media_types:
-                audio.append((d.name, d.description, f"audio={d.name}"))
-        elif "video" in d.media_types:      # a Mac numbers them, anew each time: the name is what stays
-            video.append(("", d.description, d.name))
-        elif "audio" in d.media_types:
-            audio.append(("", d.description, f":{d.name}"))
+            if "video" in kinds:
+                video.append((name, description, f"video={name}"))
+            if "audio" in kinds:
+                audio.append((name, description, f"audio={name}"))
+        elif "video" in kinds:      # a Mac numbers them, anew each time: the name is what stays
+            video.append(("", description, name))
+        elif "audio" in kinds:
+            audio.append(("", description, f":{name}"))
     return _numbered(video), _numbered(audio)
+
+
+def _said(url: str, where: str, options: dict[str, str]) -> str:
+    """What FFmpeg says in its log when asked to open something."""
+    import av
+
+    with _logs:
+        before = av.logging.get_level()
+        av.logging.set_level(av.logging.INFO)
+        try:
+            with av.logging.Capture() as said:
+                try:
+                    av.open(url, format=where, options=options).close()
+                except (av.FFmpegError, OSError):
+                    pass
+        finally:
+            av.logging.set_level(before)
+    return "".join(message for _level, _name, message in said)
+
+
+WINDOWS_DEVICE = re.compile(r'"([^\n]*?)"\s*\(([a-z, ]+)\)\s*Alternative name "([^"\n]+)"')
+
+
+def parse_devices(text: str) -> list[tuple[str, str, list[str]]]:
+    """(name, what people call it, kinds) of each device in what FFmpeg lists on Windows."""
+    return [(m[3], m[1], m[2].split(", ")) for m in WINDOWS_DEVICE.finditer(text)]
 
 
 WINDOWS_MODE = re.compile(r"min s=(\d+)x(\d+) fps=([\d.]+) max s=(\d+)x(\d+) fps=([\d.]+)")
@@ -141,22 +168,9 @@ def parse_modes(text: str) -> list[Mode]:
 
 def modes(camera: Device) -> list[Mode]:
     """What a camera can do. Empty if it doesn't say: it is then opened as it is."""
-    import av
-
     where = system()
     ask = {"list_options": "true"} if where == "dshow" else {"video_size": "2x2", "framerate": "30"}     # a Mac lists them when asked for one it hasn't
-    with _logs:
-        before = av.logging.get_level()
-        av.logging.set_level(av.logging.INFO)
-        try:
-            with av.logging.Capture() as said:
-                try:
-                    av.open(camera.url, format=where, options=ask).close()
-                except (av.FFmpegError, OSError):
-                    pass
-        finally:
-            av.logging.set_level(before)
-    return parse_modes("".join(message for _level, _name, message in said))
+    return parse_modes(_said(camera.url, where, ask))
 
 
 def best(there: list[Mode], size: str = "", fps: str = "") -> Mode | None:
