@@ -173,6 +173,19 @@ async def test_crsdk_reconnects_after_the_camera_goes():
         await cam.stop()
 
 
+async def test_crsdk_says_another_device_may_have_the_camera():
+    """An A7 IV that the Pi had answered the laptop with 0x8202, and the old helper blamed the login."""
+    cam = SonyCrSdkCamera("a7iv", "A7 IV", {"bridge": str(ROOT / "tools" / "fake_crsdk_bridge.py"), "ip": "10.0.0.9"})
+    cam.start()
+    try:
+        await wait_for(lambda: cam.state.error is not None)
+        assert "already be connected to another device" in cam.state.error and "0x8202" in cam.state.error
+        assert "login" not in cam.state.error
+        assert not cam.state.connected
+    finally:
+        await cam.stop()
+
+
 async def test_crsdk_reports_missing_bridge(monkeypatch):
     # a real helper may be built on this computer, so pretend there isn't one
     monkeypatch.setattr(sony_crsdk, "find_bridge", lambda explicit=None: None)

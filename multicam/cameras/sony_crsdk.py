@@ -47,6 +47,14 @@ from .runtime import same_storage, storage_info
 
 log = logging.getLogger(__name__)
 
+# CrError_Connect_ConnectIP: the network connection was refused, before any login. Seen on a real A7 IV
+# that another machine (the Pi) was already connected to. Worded here, not only in the helper, because
+# the helper is built separately and an update of the app doesn't replace it.
+NO_NETWORK_CONNECTION = "(0x8202)"
+IN_USE_OR_AWAY = ("The camera didn't accept the connection (0x8202). It may already be connected to another device, "
+                  "such as your Pi or another computer: turn it off in Multicam there, then try again. If not, "
+                  "check that PC Remote is on and that the camera's IP address hasn't changed.")
+
 DEFAULT_BRIDGE_NAMES = ("multicam-crsdk-bridge",)
 
 # --------------------------------------------------------------------------
@@ -276,7 +284,12 @@ class SonyCrSdkCamera(Camera):
                 "password": self.options.get("password", ""),
                 "fingerprint": self.options.get("fingerprint", ""),
             }
-            reply = await self._send(connect, timeout=30)
+            try:
+                reply = await self._send(connect, timeout=30)
+            except CameraError as exc:
+                if NO_NETWORK_CONNECTION in str(exc):
+                    raise CameraError(IN_USE_OR_AWAY) from None
+                raise
             self.state.model = reply.get("model") or self.state.model
             if reply.get("fingerprint") and not self.options.get("fingerprint"):
                 # Remember it so we don't need to accept it again.
