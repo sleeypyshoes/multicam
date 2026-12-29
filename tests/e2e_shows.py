@@ -107,6 +107,17 @@ with sync_playwright() as p:
     soon("held still", lambda: row()["seg"][1]["frz"] is True)
     pc.click("text=Put it back")
     soon("Put it back undoes the last thing", lambda: row()["seg"][1]["frz"] is False and row()["seg"][1]["rev"] is True and row()["seg"][1]["fx"] == 3)
+    # changing one's mind: the effect that was there comes back as it was, and an effect can be taken off
+    card.locator("[data-effect]").select_option("Blink")
+    soon("another effect is tried", lambda: row()["seg"][1]["fx"] == 1, lambda: row()["seg"][1])
+    card.locator("text=Cancel, back to Candle").click()
+    soon("Cancel brings the first back as it was", lambda: (lambda s: s["fx"] == 3 and s["sx"] == 31 and s["rev"])(row()["seg"][1]), lambda: row()["seg"][1])
+    soon("and there is nothing left to cancel", lambda: card.locator("text=Cancel, back").count() == 0)
+    card.locator("text=No effect").click()
+    soon("No effect takes it off", lambda: row()["seg"][1]["fx"] == 0)
+    check("the list says None", card.locator("[data-effect] option:checked").inner_text() == "None")
+    card.locator("[data-effect]").select_option("Candle")
+    soon("and it can be chosen again", lambda: row()["seg"][1]["fx"] == 3)
 
     call("POST", f"/api/lights/{lamp['id']}/state", {"on": True, "brightness": 60, "mode": "colour", "hue": 20, "saturation": 90})
     pc.click(".show-motions >> text=Travelling glow")
@@ -158,6 +169,14 @@ with sync_playwright() as p:
     shot(phone, "phone-plan", "#lightPlan .plan")
     pc.click(".show-now >> text=Stop")
     soon("Stop gives the strip its own effect back", lambda: not row()["seg"][1]["frz"] and row()["seg"][1]["fx"] == 3)
+    none = pc.locator(".show-motions >> text=None")
+    soon("None is what is on", lambda: none.get_attribute("aria-pressed") == "true")
+    for stop, how in ((".show-motions >> text=None", "None stops an animation"), (".show-motions >> text=Breathe", "and so does pressing it again")):
+        pc.click(".show-motions >> text=Breathe")
+        pc.wait_for_selector(".show-now")
+        pc.click(stop)
+        soon(how, lambda: not call("GET", "/api/lights")["animation"])
+        pc.locator(".show-now").wait_for(state="detached")
     check("no errors on the pages", not errors, errors)
     browser.close()
 

@@ -2,12 +2,13 @@
 // light is (animate.py). lights.js puts these parts in its page.
 "use strict";
 
-const shows = { can: {}, asked: {}, naming: false, more: {}, address: null, found: null, busy: false, placing: "" };
+const shows = { can: {}, asked: {}, naming: false, more: {}, address: null, found: null, busy: false, placing: "", before: {} };
 const MOTIONS = [["flicker", "Flicker", "Like candles, all from the same draught"], ["glow", "Travelling glow", "A glow that passes from one light to the next"],
   ["wave", "Flowing colours", "Colours that drift along all of them"], ["swap", "Swap colours", "The lights slowly pass their colours on"],
   ["seesaw", "Take turns", "One dims as another brightens"], ["breathe", "Breathe", "All of them, slowly up and down"]];
 const DIRECTIONS = [["across", "Side to side"], ["down", "Top to bottom"], ["out", "From the middle"]];
 const motionName = (a) => a.name || (MOTIONS.find(([id]) => id === a.motion) || ["", "Made by hand"])[1];
+const TRYING = 2 * 60 * 1000;       // after this long without another choice, an effect is taken as chosen
 const EFFECT_SLIDERS = ["speed", "intensity", "c1", "c2", "c3"], EFFECT_SWITCHES = ["o1", "o2", "o3"];
 
 function choiceOf(label, options, now, choose, attributes = {}) {
@@ -38,17 +39,23 @@ function effectPart(light) {
   const can = shows.can[light.id], now = light.state.effect;
   if (!can) { askEffects(light); return []; }
   if (!now) return [];
-  const set = (change) => sendLight(light.id, { effect: change });
+  const set = (change) => { delete shows.before[light.id]; sendLight(light.id, { effect: change }); };      // one that is adjusted is kept
   const effect = can.effects.find((e) => e.name === now.name) || { labels: {}, colours: [], palette: false };
   const quiet = can.effects.filter((e) => !e.sound).map((e) => e.name), loud = can.effects.filter((e) => e.sound).map((e) => e.name);
   const by = (a, b) => (a === "Solid" ? -1 : b === "Solid" ? 1 : a.localeCompare(b));
-  const names = [["Effects", quiet.sort(by)], ...(loud.length ? [["Follow the sound", loud.sort(by)]] : [])];
-  if (!quiet.includes(now.name) && !loud.includes(now.name)) names[0][1].push(now.name);
+  const plain = quiet.includes("Solid") ? [["Solid", "None"]] : [];
+  const names = [...plain, ["Effects", quiet.filter((n) => n !== "Solid").sort(by)], ...(loud.length ? [["Follow the sound", loud.sort(by)]] : [])];
+  if (!quiet.includes(now.name) && !loud.includes(now.name)) names[plain.length][1].push(now.name);
   const slider = (key) => effect.labels[key] && sliderOf(light.name, light.id, key, effect.labels[key], now[key], 0, 100, "%", (value) => set({ [key]: value }));
   const toggle = (key, label, title) => el("button", { class: `btn toggle${now[key] ? " on" : ""}`, "aria-pressed": String(now[key]), title, onclick: () => set({ [key]: !now[key] }) }, label);
   const colours = [1, 2].filter((i) => effect.colours[i]).map((i) => colourOf({ Background: "Second colour", Bg: "Background" }[effect.colours[i]] || (/^\d$/.test(effect.colours[i]) ? `Colour ${effect.colours[i]}` : effect.colours[i]),
     now.colours[i - 1], (c) => set({ colours: i === 1 ? [c] : [now.colours[0], c] })));
-  return [choiceOf("Effect", names, now.name, (name) => set({ name }), { "data-effect": light.id }),
+  // While someone tries effects, how the strip was before the first of them is kept, so that Cancel can bring it back
+  const tried = shows.before[light.id], trying = tried?.picked === now.name && Date.now() - tried.at < TRYING, before = trying ? tried.was : null;
+  const choose = (name) => { set({ name }); shows.before[light.id] = { was: before || now, picked: name, at: Date.now() }; };
+  return [choiceOf("Effect", names, now.name, choose, { "data-effect": light.id }),
+    now.name === "Solid" ? null : el("div", { class: "choices" }, el("button", { class: "btn", title: "Only the light's own colour", onclick: () => set({ name: "Solid" }) }, "No effect"),
+      before && before.name !== "Solid" && before.name !== now.name ? el("button", { class: "btn quiet", title: `Back to ${before.name}, as it was`, onclick: () => set(before) }, `Cancel, back to ${before.name}`) : null),
     slider("speed"), slider("intensity"), colours.length ? el("div", { class: "light-colours" }, colours) : null,
     effect.palette && now.name !== "Solid" ? choiceOf("Palette", can.palettes.map((p) => [p, p.replace(/^\* /, "")]), now.palette, (palette) => set({ palette })) : null,
     now.name === "Solid" ? null : el("details", { class: "light-more", ...(shows.more[light.id] ? { open: "" } : {}), ontoggle: (e) => { shows.more[light.id] = e.target.open; } }, el("summary", {}, "More"),
@@ -141,8 +148,8 @@ function showPart() {
     el("p", { class: "hint" }, a ? "These take part. Press one to take it out or put it in." : "One slow animation for several lights, strips and lamps alike. The lights that are on take part."),
     a ? el("div", { class: "choices" }, able.map((l) => { const on = taking.includes(l.id); return el("button", { class: `btn toggle${on ? " on" : ""}`, "aria-pressed": String(on),
       onclick: () => changeShow({ lights: on ? taking.filter((x) => x !== l.id) : [...taking, l.id] }), ...(on && taking.length === 1 ? { disabled: "" } : {}) }, l.name); })) : null,
-    el("div", { class: "show-motions" }, MOTIONS.map(([id, name, hint]) => el("button", { class: `btn toggle${a?.motion === id ? " on" : ""}`, "aria-pressed": String(a?.motion === id), title: hint,
-      ...(taking.length ? {} : { disabled: "" }), onclick: () => (a ? changeShow({ motion: id, name: "" }) : lightsApi("POST", "/api/lights/animate", { motion: id, ...(id === "flicker" ? { seconds: 3 } : {}) })) }, name))),
+    el("div", { class: "show-motions" }, el("button", { class: `btn toggle${a ? "" : " on"}`, "aria-pressed": String(!a), title: "The lights keep their own colours and effects", onclick: () => { if (a) lightsApi("POST", "/api/lights/still"); } }, "None"), MOTIONS.map(([id, name, hint]) => el("button", { class: `btn toggle${a?.motion === id ? " on" : ""}`, "aria-pressed": String(a?.motion === id), title: hint,
+      ...(taking.length ? {} : { disabled: "" }), onclick: () => (a?.motion === id ? lightsApi("POST", "/api/lights/still") : a ? changeShow({ motion: id, name: "" }) : lightsApi("POST", "/api/lights/animate", { motion: id, ...(id === "flicker" ? { seconds: 3 } : {}) })) }, name))),
     a ? movingPart(a) : null,
     studio.animations.length ? el("div", { class: "look-group" }, el("span", { class: "hint" }, "Your animations"), el("div", { class: "choices" }, studio.animations.map((s) => studio.setup
       ? el("button", { class: "btn", "aria-label": `Delete the animation ${s.name}`, onclick: async () => { if (await ask(`Delete the animation ${s.name}? Looks and scenes that have it keep it.`, "Delete")) lightsApi("DELETE", `/api/animations/${s.id}`); } }, s.name, icon("close"))
