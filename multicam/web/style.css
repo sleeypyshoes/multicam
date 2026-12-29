@@ -867,12 +867,13 @@ html:-webkit-full-screen { background: var(--bg); }
 .take { display: grid; grid-template-columns: 1fr auto; gap: 4px 8px; align-items: center; border-bottom: 1px solid var(--line);
   padding-bottom: 10px; }
 .take.now .take-head b::after { content: " · REC"; color: var(--rec); }
-.take-head { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; background: none; border: 0;
-  color: inherit; font: inherit; text-align: left; padding: 6px 0; cursor: pointer; min-height: 48px; justify-content: center; }
+.take-head { display: grid; grid-template-columns: auto 1fr; align-content: center; align-items: center; gap: 2px 0; background: none; border: 0;
+  color: inherit; font: inherit; text-align: left; padding: 6px 0; cursor: pointer; min-height: 48px; }
+.take-head .room-arrow { grid-row: 1 / 3; }
 .take-head span { color: var(--muted); font-size: 14px; }
 .take-files { display: flex; gap: 4px; }
 .take-files .btn { text-decoration: none; color: inherit; display: inline-flex; align-items: center; min-height: 44px; }
-.take-events { grid-column: 1 / -1; margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; }
+.take-events { grid-column: 1 / -1; margin: 0; padding: 0 0 0 28px; list-style: none; display: flex; flex-direction: column; gap: 4px; }
 .take-events li { display: flex; gap: 12px; font-size: 15px; }
 .take-events .t { color: var(--muted); font-variant-numeric: tabular-nums; min-width: 64px; }
 .take-events .k.mark { color: var(--warn); font-weight: 700; }

@@ -1577,7 +1577,7 @@ function renderLog(takes, events) {
     const open = state.logOpen === t.id;
     rows.push(el("div", { class: "take" + (t.recording ? " now" : "") },
       el("button", { class: "take-head", "aria-expanded": open ? "true" : "false",
-        onclick: () => { state.logOpen = open ? null : t.id; loadLog(); } },
+        onclick: () => { state.logOpen = open ? null : t.id; loadLog(); } }, roomArrow(),
       el("b", {}, `${day(t.started)} ${clock(t.started)}`),
       el("span", {}, [length, `${cuts} cut${cuts === 1 ? "" : "s"}`, `${t.marks} mark${t.marks === 1 ? "" : "s"}`].filter(Boolean).join(" · "))),
       el("span", { class: "take-files" },
