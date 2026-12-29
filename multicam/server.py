@@ -121,7 +121,7 @@ def from_another_website(request: web.Request) -> bool:
     return not theirs or not (theirs in ours or (theirs in LOCAL_NAMES and ours & LOCAL_NAMES))
 
 
-CARRIED = re.compile(r"/api/(lights|looks|animations|removed|batteries|kit|moves|scenes)(/|$)|/api/cameras$")
+CARRIED = re.compile(r"/api/(lights|air|looks|animations|removed|batteries|kit|moves|scenes|room)(/|$)|/api/cameras$")
 
 
 @web.middleware
@@ -1081,10 +1081,13 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
         @routes.post("/api/lights/all")
         @light_errors
         async def lights_all(request: web.Request):
-            on = (await fields(request)).get("on")
-            if not isinstance(on, bool):
+            """{on}, or {only: [ids]}: these on and the others off"""
+            data = await fields(request)
+            if "only" in data:
+                return lights.set_only(data["only"])
+            if not isinstance(data.get("on"), bool):
                 raise LightError("on is true or false")
-            lights.set_all(on)
+            lights.set_all(data["on"])
 
         @routes.post("/api/lights/{light_id}/state")
         @light_errors
@@ -1152,7 +1155,68 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
         @light_errors
         async def lights_places(request: web.Request):
             """{id: [x, y]}, or for a strip [x, y, x, y] from its first LED to its last. From 0 to 1, seen from the front."""
-            await lights.put_places(await fields(request))
+            given = await fields(request)
+            await lights.put_places(given)
+            await manager.room.from_places(list(given))
+
+        @routes.post("/api/air/{air_id}/state")
+        @light_errors
+        async def air_state(request: web.Request):
+            """A blind: {open: 0 to 100} or {stop: true}. A fan: {on, speed}. Air conditioning: {on, mode, temp}. {type: "lights"} on /ws says how it went."""
+            lights.air.set(request.match_info["air_id"], await fields(request))
+
+        @routes.patch("/api/air/{air_id}")
+        @light_errors
+        async def air_rename(request: web.Request):
+            await lights.air.rename(request.match_info["air_id"], (await fields(request)).get("name"))
+
+        @routes.delete("/api/air/{air_id}")
+        @light_errors
+        async def air_remove(request: web.Request):
+            """It stays in Home Assistant, and as it is."""
+            await lights.air.remove(request.match_info["air_id"])
+
+        # The room (room.py): where the lights, cameras and people are, in metres
+        @routes.get("/api/room")
+        async def room_state(_request):
+            return web.json_response(manager.room.to_dict())
+
+        @routes.post("/api/room")
+        @light_errors
+        async def room_change(request: web.Request):
+            """{things?, room?, now?, add?, remove?, group?, order?}: docs/lights.md. It says where things are; nothing real moves or is switched."""
+            return await manager.room.change(await fields(request))
+
+        @routes.post("/api/room/{room}/photos")
+        @light_errors
+        async def room_photo_add(request: web.Request):
+            """A JPEG: a photo of that room. {photo: its id}"""
+            return {"photo": await manager.room.add_photo(request.match_info["room"], await request.read())}
+
+        @routes.get("/api/room/photos/{photo}.jpg")
+        async def room_photo(request: web.Request):
+            path = manager.room.photo(request.match_info["photo"])
+            if path is None:
+                raise web.HTTPNotFound(text="No photo")
+            return web.FileResponse(path, headers={"Cache-Control": "private, no-store"})
+
+        @routes.delete("/api/room/photos/{photo}")
+        @light_errors
+        async def room_photo_remove(request: web.Request):
+            """For good."""
+            await manager.room.remove_photo(request.match_info["photo"])
+
+        @routes.post("/api/room/areas/{area}/go")
+        @light_errors
+        async def room_go(request: web.Request):
+            """The presenter, the lights and the live camera go there. {name, look, scene, on, off, live, notes}. 409 with live: ask, as for a scene."""
+            return await manager.room.go(request.match_info["area"])
+
+        @routes.post("/api/room/back")
+        @light_errors
+        async def room_back(_request):
+            """As the room was before the last change."""
+            await manager.room.put_back()
 
         @routes.post("/api/animations")
         @light_errors
@@ -1197,6 +1261,11 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
             data = await fields(request)
             return {"id": (await lights.add_battery(data.get("key"), data.get("name"), data.get("powers", "")))["id"]}
 
+        @routes.get("/api/batteries/pi")
+        async def batteries_pi(_request):
+            """{battery: {percent, plugged, low, minutes_left}}: the one built into this Pi. Null if there is none, and in a demo."""
+            return web.json_response({"battery": await suite.pi_battery() if manager.config_path else None})
+
         @routes.post("/api/batteries/check")
         @light_errors
         async def batteries_check(_request):
@@ -1222,17 +1291,18 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
         @routes.post("/api/looks")
         @light_errors
         async def looks_save(request: web.Request):
-            """{name, project?, replace?}: how every light is set now. 409 with exists: true if there is one of that name. {scene, name?}: the lights of a scene."""
+            """{name, project?, replace?, air?: the ids of the blinds, fans and air conditioners in it}: how every light is set now. 409 with exists: true if there is one of that name. {scene, name?}: the lights of a scene."""
             data = await fields(request)
             if data.get("scene") and manager.scenes:
                 return {"id": (await lights.look_from(manager.scenes.get(data["scene"]), data.get("name")))["id"]}
-            return {"id": (await lights.save_look(data.get("name"), data.get("project"), data.get("replace") is True))["id"]}
+            return {"id": (await lights.save_look(data.get("name"), data.get("project"), data.get("replace") is True, air=data.get("air")))["id"]}
 
         @routes.post("/api/looks/{look_id}/use")
         @light_errors
         async def looks_use(request: web.Request):
             data = await request.json() if request.can_read_body else {}
-            lights.use_look(request.match_info["look_id"], (data if isinstance(data, dict) else {}).get("seconds") or 0)
+            data = data if isinstance(data, dict) else {}
+            return {"notes": lights.use_look(request.match_info["look_id"], data.get("seconds") or 0, data.get("only", False))}
 
         @routes.post("/api/looks/{look_id}/copy")
         @light_errors

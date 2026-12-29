@@ -357,6 +357,7 @@ with tempfile.TemporaryDirectory() as folder, sync_playwright() as p:
         pc.fill(".light-form [name=called]", "Panel")
         pc.fill(".light-form [name=kit-address]", "192.168.1.50")
         pc.click(".light-form [type=submit]")
+        pc.locator("#lightCards .room-card", has_text="Panel").click()
         light = pc.locator("#lightCards .light-card", has_text="Panel")
         light.locator("[data-key=brightness]").fill("70")
         light.locator("text=Now 70").wait_for()

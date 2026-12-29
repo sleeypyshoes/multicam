@@ -317,7 +317,7 @@ async def test_the_running_order(room, monkeypatch):
     # Or only the lights, from a look
     look = await room.lights.save_look("Evening")
     used = []
-    monkeypatch.setattr(room.lights, "use_look", used.append)
+    monkeypatch.setattr(room.lights, "use_look", lambda look, **_: used.append(look))
     room.log.clear()
     await room.scenes.set_order({**order, "parts": [{"id": "a", "name": "Intro", "look": look["id"], "look_name": "Evening"}, {"id": "b", "name": "Ride", "look": "x", "look_name": "Dawn"}]})
     assert await room.scenes.part("a", tell=False) == {} and used == [look["id"]] and not room.scenes.going

@@ -39,7 +39,7 @@ STATE = "cameras-used.json"
 LOOK = 2.0                      # seconds between two looks at that file
 OWN_CABLE = ("gphoto2_usb", "device", "webcam")
 STAYS = ("bridge", "settings_file", "preview")      # options that are about this computer: its files, and how much picture it can take
-SAME_FOR_ALL = ("hold_rec", "layout", "switcher")   # of config.json
+SAME_FOR_ALL = ("hold_rec", "layout", "switcher", "room")   # of config.json
 MAC = re.compile(r"(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}")
 APPLE = re.compile(r"[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}")      # what a Mac, iPhone or iPad calls a Bluetooth device, each its own way
 FILE = re.compile(r"(scenes|moves)/[\w.-]{1,210}\.jpg|luts/[\w .()+-]{1,60}\.cube")
@@ -256,7 +256,7 @@ class Carry:
         m = self.m
         return copy.deepcopy({
             "cameras": [m.entry_of(c) for c in m.cameras if self.moving(c)], "config": {k: m.config[k] for k in SAME_FOR_ALL if k in m.config},
-            "lights": m.lights.lights, "looks": m.lights.looks, "animations": m.lights.animations, "batteries": m.lights.batteries.all,
+            "lights": m.lights.lights, "looks": m.lights.looks, "animations": m.lights.animations, "air": m.lights.air.all, "batteries": m.lights.batteries.all,
             "devices": [d.entry for d in m.kit.devices], "moves": m.kit.moves.moves, "live": m.kit.moves.live, "scenes": m.scenes.scenes})
 
     async def give(self) -> dict[str, Any]:
@@ -276,7 +276,7 @@ class Carry:
 
     @staticmethod
     def _names(own: dict[str, Any]) -> set[str]:
-        return {f"{kind}/{e['id']}" for kind in ("cameras", "lights", "looks", "animations", "batteries", "devices", "moves", "scenes") for e in own[kind]}
+        return {f"{kind}/{e['id']}" for kind in ("cameras", "lights", "looks", "animations", "air", "batteries", "devices", "moves", "scenes") for e in own[kind]}
 
     async def take(self, theirs: dict[str, Any], mine_first: bool = False) -> dict[str, Any]:
         """Puts another computer's set-up with this one's. ``mine_first``: this one went on by itself meanwhile, so it knows best.
@@ -310,6 +310,8 @@ class Carry:
         return {"ok": True, "notes": notes, "cameras": len(cameras), "lights": len(self.m.lights.lights)}
 
     def _joined(self, theirs: dict[str, Any], mine_first: bool) -> tuple[dict[str, Any], list, dict, list[str], dict[str, str]]:
+        for kind in ("animations", "air"):      # an older Multicam has none
+            theirs.setdefault(kind, [])
         m, mine, agreed, notes = self.m, self._own(), set(self.m.config.get("carried") or []), []
         # The same camera, set up on both: from now on it has one id
         names: dict[str, str] = {}
@@ -321,14 +323,13 @@ class Carry:
                 if old and e["id"] not in ids:
                     names[old] = str(e["id"])
         mine = renamed(mine, {**names, **{KIT + a: KIT + b for a, b in names.items()}})
-        for kind in ("lights", "batteries"):
-            here, ids = {e["address"]: e["id"] for e in mine[kind]}, {e["id"] for e in mine[kind]}
-            twice = {here[e["address"]]: str(e["id"]) for e in theirs[kind] if e["address"] in here and e["id"] not in ids}
+        for kind, what in (("lights", "address"), ("batteries", "address"), ("air", "entity")):
+            here, ids = {e[what]: e["id"] for e in mine[kind]}, {e["id"] for e in mine[kind]}
+            twice = {here[e[what]]: str(e["id"]) for e in theirs[kind] if e[what] in here and e["id"] not in ids}
             mine = renamed(mine, twice)
 
-        theirs.setdefault("animations", [])      # an older Multicam has none
         both = {kind: joined(by_id(mine[kind]), by_id(theirs[kind]), agreed, kind, mine_first)
-                for kind in ("cameras", "lights", "looks", "animations", "batteries", "devices", "moves", "scenes")}
+                for kind in ("cameras", "lights", "looks", "animations", "air", "batteries", "devices", "moves", "scenes")}
 
         # What is only true on one computer
         for kind in ("cameras", "devices"):
@@ -369,11 +370,11 @@ class Carry:
             if p not in on:
                 called = next(e["name"] for e in (*both["devices"].values(), *both["cameras"].values()) if p in (e.get("plugin"), str(e.get("driver")).removeprefix(PREFIX)))
                 notes.append(f"{called} needs its plug-in switched on here: Settings, Plug-ins")
-        if any(x["address"].startswith(HOME) for x in both["lights"].values()) and m.lights.home and not m.lights.home.link:
+        if (both["air"] or any(x["address"].startswith(HOME) for x in both["lights"].values())) and m.lights.home and not m.lights.home.link:
             notes.append("Connect Home Assistant once on this computer, under Lights. Its access key never leaves the computer it was typed in on")
         live = mine["live"] if mine_first or nothing else theirs["live"]
         files = {"lights-mesh.json": keys, "lights.json": {"lights": list(both["lights"].values()), "looks": list(both["looks"].values()),
-                                                                     "animations": list(both["animations"].values())},
+                                                                     "animations": list(both["animations"].values()), "air": list(both["air"].values())},
                  "batteries.json": list(near.values()), "kit.json": {"devices": list(both["devices"].values()), "moves": list(both["moves"].values()), "live": live},
                  "scenes.json": {"scenes": list(both["scenes"].values()), "order": m.scenes.order}}
         return files, list(both["cameras"].values()), config, notes, names

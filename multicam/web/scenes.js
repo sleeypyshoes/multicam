@@ -63,6 +63,9 @@ function sceneRows(scene) {
     rows.push({ what: d.name, ...(d.status !== "ready" ? { state: "bad", says: "not answering" } : nearly(d, scene.places[d.id]) ? { state: "ok", says: "in place" }
       : { state: not, says: going ? "moving" : "moved since" }) });
   }
+  for (const x of studio.air.filter((a) => scene.air?.[a.id])) {
+    rows.push({ what: x.name, ...(!x.state || x.problem ? { state: "bad", says: "not answering" } : sameAir(x, scene.air[x.id]) ? { state: "ok", says: "set" } : { state: x.to ? "wait" : not, says: x.to || going ? "on its way" : "changed since" }) });
+  }
   const cam = state.cameras.find((c) => c.id === scene.live);
   if (cam) {
     rows.push({ what: cam.name, ...(liveOn() && state.switcher.camera_id === cam.id ? { state: "ok", says: "live" } : !cam.state.connected ? { state: "bad", says: "not answering" }
@@ -92,6 +95,7 @@ const orderPart = () => scenes.order?.parts.findIndex((p) => p.id === scenes.ord
 const goScene = (scene) => sceneApi("POST", `/${scene.id}/go`, {});
 async function goPart(part) {
   const answer = await sceneApi("POST", "/part", { part: part.id });
+  airNotes(answer);
   if (answer?.told === false) toast("Studio didn’t hear that, so what you film now isn’t put in this part", "warning");
   return answer;
 }
@@ -188,7 +192,7 @@ function saveForm() {
   return el("form", { class: "light-form cam-form scene-form", autocomplete: "off", onsubmit: (e) => { e.preventDefault(); saveScene(e.target, seconds); } },
     el("label", {}, "Name", el("input", { name: "name", maxlength: 40, required: "", placeholder: "e.g. Interview, Product close-up" })), ...projectField(scenes.order?.name || ""),
     el("fieldset", { class: "scene-keeps" }, el("legend", {}, "What it keeps"), keeps().map(([key, name, now]) => el("label", {},
-      el("input", { type: "checkbox", name: key, ...(now ? { checked: "" } : { disabled: "" }), onchange: fillKeeps }), el("span", {}, el("b", {}, name), el("small", {}))))),
+      el("input", { type: "checkbox", name: key, ...(now ? { checked: "" } : { disabled: "" }), onchange: fillKeeps }), el("span", {}, el("b", {}, name), el("small", {})))), airTicks()),
     el("div", { class: "scene-field" }, el("span", {}, "Lights change over"), secondsChoice(2, (n) => { seconds = n; })),
     el("div", { class: "scene-field" }, el("span", {}, "Photo of the room"), photoButton("Add a photo", async (jpeg) => { scenes.photo = jpeg; setText(says, "Photo added"); }), says),
     el("div", { class: "form-actions" }, el("button", { class: "btn quiet", type: "button", onclick: closeScenes }, "Cancel"), el("button", { class: "btn primary", type: "submit" }, "Save scene")));
@@ -196,7 +200,7 @@ function saveForm() {
 async function saveScene(form, seconds, replace = false) {
   const { name, project, lights, kit: moving, live } = form.elements;
   try {
-    const { id } = await api("POST", "/api/scenes", { name: name.value, project: project.value, lights: lights.checked, kit: moving.checked, live: live.checked, seconds, replace });
+    const { id } = await api("POST", "/api/scenes", { name: name.value, project: project.value, lights: lights.checked, kit: moving.checked, live: live.checked, seconds, replace, air: airTicked(form) });
     if (scenes.photo) await sendPhoto(id, scenes.photo);
   } catch (e) {
     if (e.data?.exists && await ask(`${e.message}. Replace it with how everything is now?`, "Replace")) return saveScene(form, seconds, true);
@@ -211,11 +215,11 @@ async function saveScene(form, seconds, replace = false) {
 }
 
 /** A button that takes a photo with a phone, or picks one: made smaller here, and given as a JPEG. */
-function photoButton(name, take) {
-  const input = el("input", { type: "file", accept: "image/*", capture: "environment", class: "hidden" });
+function photoButton(name, take, pick = false) {      // pick: also one that was taken before. Smaller, as an AI is sent several
+  const input = el("input", { type: "file", accept: "image/*", ...(pick ? {} : { capture: "environment" }), class: "hidden" });
   input.onchange = async () => {
     try {
-      const bitmap = await createImageBitmap(input.files[0]), part = Math.min(1, 1920 / Math.max(bitmap.width, bitmap.height));
+      const bitmap = await createImageBitmap(input.files[0]), part = Math.min(1, (pick ? 1400 : 1920) / Math.max(bitmap.width, bitmap.height));
       const canvas = el("canvas", { width: Math.round(bitmap.width * part), height: Math.round(bitmap.height * part) });
       canvas.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
       await take(await new Promise((done) => canvas.toBlob(done, "image/jpeg", 0.85)));

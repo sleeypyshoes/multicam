@@ -1,7 +1,7 @@
-"""Lights and plugs that a person's own Home Assistant controls, beside the studio lights (lights.py).
+"""Lights, plugs, blinds, fans and air conditioning that a person's own Home Assistant controls, beside the studio lights (lights.py).
 
-Its access key opens the whole house, and Home Assistant can't limit a key to some lights. So that is done here: only a light or a plug
-that a person picked is ever listened to or switched. The key stays in home-assistant.json beside the config: no page, log or other
+Its access key opens the whole house, and Home Assistant can't limit a key to some lights. So that is done here: only what
+a person picked is ever listened to or switched. The key stays in home-assistant.json beside the config: no page, log or other
 computer gets it, and it is only sent to an address on the person's own network.
 
 One WebSocket (developers.home-assistant.io/docs/api/websocket) brings each change as it happens and takes the commands.
@@ -35,6 +35,7 @@ AGAIN = (2.0, 30.0)             # ... until the next try, the first time and at 
 STEP = 0.5                      # ... between two settings of one light, which it glides over: a Zigbee network can't take more
 BIGGEST = 64 << 20              # bytes in one message: a full house, when picking
 TRANSITION = 32                 # in supported_features of a light
+BLINDS = {"blind", "curtain", "shade", "shutter"}      # device_class of a cover
 COLOURS = {"hs", "xy", "rgb", "rgbw", "rgbww"}
 KELVIN = (2700, 6500)           # for a light that mixes its white from colours, which Home Assistant does for us
 CLOSE = {"brightness": 2, "hue": 6, "saturation": 6}      # what a lamp rounds: this near is what it was asked
@@ -92,7 +93,18 @@ def clean_url(given: Any) -> str:
 
 
 def is_ours(entity: Any) -> bool:
-    return isinstance(entity, str) and re.fullmatch(r"(light|switch)\.[a-z0-9_]{1,250}", entity) is not None
+    return isinstance(entity, str) and re.fullmatch(r"(light|switch|cover|fan|climate)\.[a-z0-9_]{1,250}", entity) is not None
+
+
+def air_kind(entity: str, attributes: dict[str, Any]) -> str:
+    """blind, fan or air (conditioning), or "" for what is never offered: a garage door, a gate or a door is a cover too, and one that
+    doesn't say what it is could be any of them. Neither is heating: a room gets too warm, or a house too cold, by a look."""
+    domain = entity.split(".")[0]
+    if domain == "cover":
+        return "blind" if attributes.get("device_class") in BLINDS else ""
+    if domain == "climate":
+        return "air" if {"cool", "fan_only"} & set(attributes.get("hvac_modes") or []) else ""
+    return "fan" if domain == "fan" else ""
 
 
 def can(entity: str, attributes: dict[str, Any]) -> tuple[str, list[int]]:
@@ -456,6 +468,15 @@ class Home:
             return      # a plug that is so already
         await self._line.ask("call_service", domain=entity.split(".")[0], service=service, service_data=data, target={"entity_id": entity})
 
+    async def call(self, entity: str, domain: str, service: str, data: dict[str, Any]) -> None:
+        """For what isn't a light (air.py)."""
+        if not is_ours(entity) or entity not in self._picked() or entity.split(".")[0] != domain:
+            raise HomeError("That wasn't picked, so it is left alone")
+        why = self.why_not(entity)
+        if why or not self._line:
+            raise HomeError(why or AWAY)
+        await self._line.ask("call_service", domain=domain, service=service, service_data=data, target={"entity_id": entity})
+
     # ----- connecting, and picking ----------------------------------------------------
     async def connect(self, url: Any, token: Any) -> None:
         """Both every time: whoever could change only the address could have the key sent to a place of their own."""
@@ -498,7 +519,7 @@ class Home:
         self.link = None
 
     async def find(self) -> list[dict[str, Any]]:
-        """The lights and plugs there are, for a person to pick from. Settings of a device, which are switches too, are left out."""
+        """The lights, plugs, blinds, fans and air conditioners there are, for a person to pick from. Settings of a device, which are switches too, are left out."""
         if not self.link:
             raise HomeError(NOT_LINKED)
         async with Line(self.link) as line:
@@ -519,8 +540,11 @@ class Home:
             if not is_ours(entity) or known.get("entity_category") or known.get("hidden_by"):
                 continue
             area = known.get("area_id") or devices.get(known.get("device_id"), {}).get("area_id")
-            kind, kelvin = can(entity, state["attributes"])
+            air = entity.split(".")[0] in ("cover", "fan", "climate")
+            kind, kelvin = (air_kind(entity, state["attributes"]), []) if air else can(entity, state["attributes"])
+            if not kind:
+                continue
             out.append({"entity": entity, "name": str(state["attributes"].get("friendly_name") or entity.split(".")[1].replace("_", " "))[:80],
-                        "area": areas.get(area, ""), "kind": kind, "kelvin": kelvin, "plug": entity.startswith("switch."),
+                        "area": areas.get(area, ""), "kind": kind, "kelvin": kelvin, "plug": entity.startswith("switch."), "air": air,
                         "away": state["state"] == "unavailable"})
-        return sorted(out, key=lambda x: (x["plug"], not x["area"], x["area"].casefold(), x["name"].casefold()))
+        return sorted(out, key=lambda x: (x["plug"], x["air"], not x["area"], x["area"].casefold(), x["name"].casefold()))
