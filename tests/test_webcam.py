@@ -148,7 +148,7 @@ async def test_it_shows_and_records_with_its_sound_in_step(desk, tmp_path, monke
     assert size == (640, 360) and rate == 30
     assert pictures / 30 == pytest.approx(ended - began, abs=0.6) and heard == pytest.approx(pictures / 30, abs=0.05)
     assert abs(film.stat().st_mtime - ended) < 0.7                # when it ended, as a camera's card has it
-    whole = [w for w in whites if w > 0.3]
+    whole = [w for w in whites if 0.3 < w < pictures / 30 - 0.1]       # not one the film ends in: its beep comes a moment later
     assert len(whole) >= 2
     for w in whole:
         assert min(abs(w - b) for b in beeps) < 0.05, (whites, beeps)
