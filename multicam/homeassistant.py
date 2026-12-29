@@ -459,16 +459,27 @@ class Home:
     # ----- connecting, and picking ----------------------------------------------------
     async def connect(self, url: Any, token: Any) -> None:
         """Both every time: whoever could change only the address could have the key sent to a place of their own."""
-        token = token.strip() if isinstance(token, str) else ""
-        if not re.fullmatch(r"[\x21-\x7e]{20,2000}", token):
-            raise HomeError("Paste the whole access key. It is a long row of letters and numbers")
-        link = {"url": clean_url(url), "token": token}
+        link = self._link(url, token)
         async with Line(link):
             pass
         await asyncio.to_thread(self._keep, link)
         await self.close()
         self.link = link
         self.watch()
+
+    async def keep(self, url: Any, token: Any) -> None:
+        """One that works on the person's other computer (carry.py). Home Assistant may be off just now, so it isn't tried first."""
+        link = self._link(url, token)
+        await asyncio.to_thread(self._keep, link)
+        await self.close()
+        self.link = link
+
+    @staticmethod
+    def _link(url: Any, token: Any) -> dict[str, str]:
+        token = token.strip() if isinstance(token, str) else ""
+        if not re.fullmatch(r"[\x21-\x7e]{20,2000}", token):
+            raise HomeError("Paste the whole access key. It is a long row of letters and numbers")
+        return {"url": clean_url(url), "token": token}
 
     def _keep(self, link: dict[str, str]) -> None:
         from .vendor.meshlight.state_file import atomic_write      # only this person's account may read it

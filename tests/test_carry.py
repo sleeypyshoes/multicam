@@ -238,7 +238,8 @@ async def test_what_a_page_may_ask(two, aiohttp_client):
     client = await aiohttp_client(make_app(pc.m))
     given = await (await client.post("/api/setup/give")).json()
     assert given["cameras"][0]["options"]["password"] == "secret"
-    for method, path in (("POST", "give"), ("POST", "take"), ("GET", "files"), ("GET", "file?name=scenes/a.jpg"), ("POST", "file"), ("POST", "settle")):
+    for method, path in (("POST", "give"), ("POST", "take"), ("GET", "files"), ("GET", "file?name=scenes/a.jpg"), ("POST", "file"), ("POST", "settle"),
+                         ("POST", "remember"), ("POST", "back"), ("POST", "accounts/give"), ("POST", "accounts/take")):
         passed_on = await client.request(method, f"/api/setup/{path}", headers={"X-Forwarded-For": "192.168.1.9"}, json={})
         assert passed_on.status == 403, path
     assert (await client.post("/api/setup/give", headers={"Origin": "http://evil.example"})).status == 403
@@ -278,3 +279,50 @@ async def test_unreadable_keys_are_left_alone(two):
     assert (pi.folder / "lights-mesh.json").read_text() == "{broken"
     with pytest.raises(LightError):
         pi.lights.driver()
+
+
+async def test_a_copied_set_up_is_put_back_as_it_was(two):
+    pc, pi, lamps = two
+    await pc.m.add({"driver": "simulated", "name": "PC camera"})
+    await pi.m.add({"driver": "simulated", "name": "Pi camera", "options": {"password": "own"}})
+    await pc.lights.add(lamps[0].address, "Key", "colour")
+    await idle(pc.lights)
+    with pytest.raises(CarryError, match="no set-up kept"):
+        await pi.carry.put_back()
+    await pi.carry.remember()
+    await pi.carry.take(json.loads(json.dumps(await pc.carry.give())))
+    assert set(pi.cams()) == {"PC camera", "Pi camera"} and pi.lights.lights
+    await pi.carry.take(json.loads(json.dumps(await pc.carry.give())))       # another time, as when the cameras change hands
+    await pi.carry.put_back()
+    assert set(pi.cams()) == {"Pi camera"} and pi.cams()["Pi camera"].options["password"] == "own" and pi.lights.lights == []
+    with pytest.raises(CarryError):
+        await pi.carry.put_back()
+
+
+async def test_putting_back_never_lowers_the_lights_count(two):
+    pc, _, lamps = two
+    await pc.lights.add(lamps[0].address, "Key", "colour")
+    await idle(pc.lights)
+    await pc.carry.remember()
+    file = pc.folder / "lights-mesh.json"
+    later = {**json.loads(file.read_text()), "seq": 90000, "seqAllocatedUpTo": 90100}
+    file.write_text(json.dumps(later))
+    await pc.carry.put_back()
+    now = json.loads(file.read_text())
+    assert now["seq"] >= 90100 and now["netKey"] == later["netKey"]
+
+
+async def test_the_account_goes_along_only_when_asked_for(two):
+    pc, pi, _ = two
+    link = {"url": "http://192.168.1.5:8123", "token": "k" * 40}
+    assert pc.carry.accounts() == {"home": None}
+    await pc.carry.take_accounts({"home": link})
+    assert pc.carry.accounts() == {"home": link} and "k" * 40 not in json.dumps(await pc.carry.give())
+    await pi.carry.take_accounts(pc.carry.accounts())
+    assert pi.lights.home.link == link
+    await pi.carry.take_accounts({"home": None})
+    assert pi.lights.home.link is None and not pi.lights.home.file.exists()
+    for bad in ({"home": 3}, {"home": {"url": "http://192.168.1.5:8123", "token": "short"}}, {"home": {"url": "ftp://x", "token": "k" * 40}}):
+        with pytest.raises(CarryError):
+            await pi.carry.take_accounts(bad)
+    await pi.carry.take_accounts({})

@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Iterable
 
 from . import suite
+from .homeassistant import HomeError
 from .kit import KitError
 from .kit.camera import PREFIX
 from .lights import HOME, KIT, MOST_LIGHTS, STRIP
@@ -422,6 +423,103 @@ class Carry:
             else:
                 m.config[key] = value
         m.save()
+
+    # ----- Copy my setup ---------------------------------------------------------------
+    # Studio copies a whole set-up to another computer, after a yes on the one it comes from, and can put it back as it was.
+    FILES = ("lights-mesh.json", "lights.json", "batteries.json", "kit.json", "scenes.json")
+
+    async def remember(self) -> None:
+        """Keeps this set-up in before-copy, for put_back. The one before-carry holds is replaced each time the cameras change hands."""
+        def keep() -> None:
+            kept = self.folder / "before-copy"
+            shutil.rmtree(kept, ignore_errors=True)
+            kept.mkdir(mode=0o700)
+            for name in self.FILES:
+                if (self.folder / name).is_file():
+                    shutil.copy2(self.folder / name, kept / name)
+            own = {"cameras": self._own()["cameras"], "config": {k: self.m.config[k] for k in SAME_FOR_ALL if k in self.m.config},
+                   "carried": self.m.config.get("carried") or []}
+            atomic_write(kept / "cameras.json", json.dumps(own))      # last: without it, there is nothing to put back
+
+        from .vendor.meshlight.state_file import atomic_write
+
+        async with self._changing:
+            try:
+                await asyncio.to_thread(keep)
+            except OSError as exc:
+                raise CarryError("There is no room to keep this computer's own set-up, so nothing was changed") from exc
+
+    async def put_back(self) -> None:
+        """This computer's set-up as it was when it was remembered."""
+        kept = self.folder / "before-copy"
+        async with self._changing:
+            if self.m.busy():
+                raise CarryError("A camera is recording here. Stop it first")
+            if self.m.lights.doing:
+                raise CarryError("Lights are being looked for here. Wait a moment, then try again")
+            try:
+                own = json.loads(await asyncio.to_thread((kept / "cameras.json").read_text, encoding="utf-8"))
+                cameras, config, carried = list(own["cameras"]), dict(own["config"]), list(own["carried"])
+                keys = await asyncio.to_thread(self._kept_keys, kept / "lights-mesh.json")
+            except (OSError, ValueError, KeyError, TypeError) as exc:
+                raise CarryError("There is no set-up kept to put back") from exc
+            was = self.elsewhere
+            try:
+                await self._let_go()
+                await asyncio.to_thread(self._restore, kept, keys)
+                await self._put(cameras, config)
+            except OSError as exc:
+                raise CarryError("The set-up couldn't be saved on this computer. Is its disk full?") from exc
+            finally:
+                self._mark(was)
+                if not was:
+                    self._take_up()
+                self.m._broadcast_list()
+            self._agree(set(carried))
+            await asyncio.to_thread(shutil.rmtree, kept, True)
+
+    def _kept_keys(self, file: Path) -> dict[str, Any] | None:
+        """The lights' keys as they were, but never with a lower count: a light no longer listens to one it has heard before."""
+        if not file.is_file():
+            return None
+        old, now = json.loads(file.read_text(encoding="utf-8")), self._keys()
+        if (old.get("netKey"), old.get("provisionerAddress")) == (now.get("netKey"), now.get("provisionerAddress")):
+            old["seq"] = old["seqAllocatedUpTo"] = max(old.get("seq", 0), old.get("seqAllocatedUpTo", 0), now["seq"], now["seqAllocatedUpTo"])
+        return old
+
+    def _restore(self, kept: Path, keys: dict[str, Any] | None) -> None:
+        from .vendor.meshlight.state_file import atomic_write
+
+        for name in self.FILES:
+            if name == "lights-mesh.json" and keys is not None:
+                atomic_write(self.folder / name, json.dumps(keys, indent=2))
+            elif (kept / name).is_file():
+                atomic_write(self.folder / name, (kept / name).read_text(encoding="utf-8"))
+            else:
+                (self.folder / name).unlink(missing_ok=True)
+
+    def accounts(self) -> dict[str, Any]:
+        """The one account Multicam has, with its key."""
+        home = self.m.lights.home
+        return {"home": dict(home.link) if home and home.link else None}
+
+    async def take_accounts(self, said: dict[str, Any]) -> None:
+        """{home: {url, token}} or {home: None}, which deletes the key here and leaves the lights in the list."""
+        home = self.m.lights.home
+        if "home" not in said or not home:
+            return
+        try:
+            if said["home"] is None:
+                await home.forget()
+            else:
+                await home.keep(said["home"].get("url"), said["home"].get("token"))
+        except HomeError as exc:
+            raise CarryError(str(exc)) from exc
+        except AttributeError as exc:
+            raise CarryError("That account can't be read") from exc
+        if not self.elsewhere:
+            home.watch()
+        self.m.lights.changed()
 
     # ----- pictures and LUTs ----------------------------------------------------------
     def files(self) -> dict[str, str]:

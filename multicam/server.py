@@ -1634,6 +1634,35 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
             data = await body(request)
             return web.json_response(await carry.take(data.get("setup"), data.get("mine_first") is True))
 
+        @routes.post("/api/setup/remember")
+        @carried
+        async def setup_remember(request: web.Request):
+            studio_only(request)
+            await carry.remember()
+            return web.json_response({"ok": True})
+
+        @routes.post("/api/setup/back")
+        @carried
+        async def setup_back(request: web.Request):
+            studio_only(request)
+            await carry.put_back()
+            return web.json_response({"ok": True})
+
+        @routes.post("/api/setup/accounts/give")
+        @carried
+        async def setup_accounts(request: web.Request):
+            """With keys, for Studio on this computer, after a person said yes there."""
+            studio_only(request)
+            return web.json_response(carry.accounts(), headers={"Cache-Control": "no-store"})
+
+        @routes.post("/api/setup/accounts/take")
+        @carried
+        async def setup_accounts_take(request: web.Request):
+            studio_only(request)
+            data = await body(request)
+            await carry.take_accounts(data if isinstance(data, dict) else {})
+            return web.json_response({"ok": True})
+
         @routes.get("/api/setup/files")
         async def setup_files(request: web.Request):
             studio_only(request)
