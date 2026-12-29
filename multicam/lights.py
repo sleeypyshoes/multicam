@@ -574,7 +574,7 @@ class Lights:
         for entry in data.get("lights") or []:
             try:
                 kind = entry["kind"] if entry["kind"] in KINDS else "white"
-                if tubes.model(str(entry["address"])):      # could be added as white only until 0.49.0
+                if tubes.model(str(entry["address"])):      # could be added as white only until 0.50.0
                     entry = {**entry, "kelvin": APUTURE, "state": {"effect": {"name": "Solid"}, **entry["state"]}}
                     kind = "colour"
                 self.lights.append({"id": str(entry["id"]), "address": str(entry["address"]), "name": text(entry["name"], "A name"), "kind": kind,
