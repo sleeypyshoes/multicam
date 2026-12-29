@@ -22,7 +22,8 @@ along without one, and you are told to find it once. After that each remembers i
 If both computers have a set-up already, they are put together. Where both know the same camera, device or light, the one you bring over
 decides. Something removed on one is removed on the other. What was here before is kept in `before-carry`, beside `config.json`, until the next time.
 
-Home Assistant's lights come along, but its access key doesn't: connect it once on each computer.
+Home Assistant's lights come along, but its access key doesn't: connect it once on each computer, or tick Accounts and keys in Studio's
+**Copy my setup**, which asks for a yes on the computer it comes from.
 
 Lights of two different light networks can't be put together: those that can't come along are named.
 
@@ -39,6 +40,8 @@ something missing there taken for removed.
 | `POST /api/setup/give` | everything, **with passwords and the lights' keys** |
 | `POST /api/setup/take` | `{setup, mine_first}`. Answers `{notes}`: what is left for a person to do |
 | `GET /api/setup/files`, `GET` and `POST /api/setup/file` | the pictures and LUTs, one at a time |
+| `POST /api/setup/remember`, `POST /api/setup/back` | keep this set-up in `before-copy`, and put it back as it was. Copy my setup in Studio uses both |
+| `POST /api/setup/accounts/give`, `POST /api/setup/accounts/take` | `{home: {url, token}}`, **with the key**, or `{home: null}`: none, or delete it here |
 
 All but the first only answer this computer itself. While another computer uses them, a change to them answers 409 with `elsewhere: true`.
 
