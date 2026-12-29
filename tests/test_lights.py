@@ -245,6 +245,18 @@ async def test_an_aputure_light_beside_a_smallrig_one(tmp_path):
     await again.close()
 
 
+async def test_an_aputure_light_is_found_by_the_number_on_its_screen(tmp_path):
+    """It only calls itself Mesh Device, so the list gives the BT UID, which tells two of them apart."""
+    one, two_, rc = FakeLamp(b"000F5-F5E8E5" + b"\x0f" * 4), FakeLamp(b"000F5-F5F3AE" + b"\x0f" * 4), FakeLamp()
+    two_.address = "AA:BB:CC:00:00:02"
+    lights = real(tmp_path, one, two_, rc)
+    found = {f["key"]: f for f in await lights.find()}
+    assert [(found[x.address]["name"], found[x.address]["uid"], found[x.address]["kind"]) for x in (one, two_)] == [
+        ("Aputure light", "F5E8E5", "colour"), ("Aputure light", "F5F3AE", "colour")]
+    assert found[rc.address]["name"] == "LAMP" and "uid" not in found[rc.address]
+    await lights.close()
+
+
 async def test_a_light_says_itself_what_it_can_do(tmp_path):
     """Added as the wrong kind, each is put right by its own model name; one that doesn't say keeps what was chosen."""
     b, c, quiet = FakeLamp(), FakeLamp(), FakeLamp()

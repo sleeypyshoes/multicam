@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 OPCODE = 0x26
@@ -55,3 +56,11 @@ def read(access: bytes) -> dict[str, Any] | None:
     if kind == HSI & 0x7F:
         return {**out, "type": "hsi", "hue": min(360, fields >> 53 & 0x1FF), "sat": min(100, fields >> 46 & 0x7F)}
     return None
+
+
+def uid(device_uuid: bytes) -> str | None:
+    """The BT UID that a free light shows in its own menu, from what it advertises, or None if it isn't one of these.
+    Seen on two MT Pros: the 16 bytes are the text 000F5-F5E8E5 and four times 0x0F."""
+    device_uuid = bytes(device_uuid)
+    found = re.fullmatch(rb"[0-9A-F]{5}-([0-9A-F]{6})\x0f{4}", device_uuid)
+    return found[1].decode() if found else None
