@@ -1,8 +1,9 @@
 """Studio lights: on and off, brightness, white and colour, and looks (how every light was set) to bring back.
 
-SmallRig lights that work with the SmallGoGo app are Bluetooth Mesh lights. A light belongs to one network at a time, so it must be
-removed from SmallGoGo before it can be added here; removing it here frees it again. One Bluetooth connection reaches all of them.
-The protocol is in vendor/meshlight, and is not SmallRig's own documentation: see docs/lights.md for what was tried on which light.
+SmallRig lights that work with the SmallGoGo app, and Aputure ones that work with Sidus Link, are Bluetooth Mesh lights. A light belongs to
+one network at a time, so it must leave its app before it can be added here; removing it here frees it again. One Bluetooth connection reaches
+all of them, of either make. The network is in vendor/meshlight, with SmallRig's commands, and Aputure's commands are in vendor/sidus. Neither is
+the maker's own documentation: see docs/lights.md for what was tried on which light.
 
 Files beside the config: lights.json (names, how they are set, looks), removed.json (gone.py) and lights-mesh.json (the keys of our light network: without it
 every light has to be reset). Pretend lights, in a demo, need no Bluetooth.
@@ -39,6 +40,7 @@ log = logging.getLogger(__name__)
 MOST_LIGHTS, MOST_LOOKS, MOST_ANIMATIONS, MOST_BACK = 24, 100, 100, 20
 ONLY_SCENES = {"places", "live", "seconds", "plays", "pictures", "room", "saved"}      # what a scene has and a look doesn't (scenes.py)
 KELVIN = {"colour": (2700, 10000), "white": (2700, 6500)}      # RC 100C and RC 100B, from SmallRig's pages
+APUTURE = [2000, 10000]      # the MT Pro's, from its manual. A light with less stops at its own end
 KINDS = (*KELVIN, "dim", "switch")      # those from Home Assistant can also be a lamp that only dims, or one that is only on or off
 RANGES = {"brightness": (0, 100), "hue": (0, 360), "saturation": (0, 100)}
 START = {"on": True, "mode": "white", "brightness": 50, "kelvin": 5600, "hue": 0, "saturation": 100}
@@ -53,7 +55,7 @@ ASKING = 2.0           # seconds a light gets to answer
 
 NEEDS = "Lights need two extra parts (bleak and cryptography). For a copy run with Python: pip install bleak cryptography"
 NO_BLUETOOTH = "Bluetooth isn't answering. Check that this computer has Bluetooth and that it is turned on"
-NOT_REACHED = "Not reached. Is it plugged in, close by, and is SmallGoGo closed on your phone?"
+NOT_REACHED = "Not reached. Is it plugged in, close by, and is its own app (SmallGoGo or Sidus Link) closed on your phone?"
 NO_ANSWER = "Sent, but the light didn't answer"
 
 
@@ -175,12 +177,13 @@ class Pretend:
 
 
 class MeshLights:
-    """SmallRig's Bluetooth lights. ``ble``: the module that has the radio (the tests bring their own)."""
+    """SmallRig's and Aputure's Bluetooth lights. ``ble``: the module that has the radio (the tests bring their own)."""
 
     def __init__(self, keys_file: Path, ble: Any = None) -> None:
         try:
             from .vendor.meshlight import state_file, store
             from .vendor.meshlight.mesh_client import MeshClient
+            from .vendor.sidus import protocol as sidus
             if ble is None:
                 import bleak  # noqa: F401
                 from .vendor.meshlight import ble
@@ -191,22 +194,34 @@ class MeshLights:
         except (RuntimeError, ValueError) as exc:      # never replaced by new keys: that would lose every light
             log.error("%s can't be used: %s", keys_file, exc)
             raise LightError(f"The lights' keys can't be read ({keys_file}). Put back a copy of it, or remove it and reset each light") from exc
+        self.sidus = sidus
         write = state_file.make_state_writer(keys_file)
 
         async def save(keys: dict[str, Any]) -> None:
             await write(store.serialize_mesh_state(keys))
 
+        self._save = save
         # No deadline of its own: Lights sends only the newest setting, so nothing old waits in a queue here
         self.client = MeshClient(
             get_state=lambda: self.keys, persist_state=save, command_deadline_s=0,
             scan_for_lamp_advertisements=ble.scan_for_lamp_advertisements, open_provisioning_connection=ble.open_provisioning_connection,
             open_proxy_connection=ble.open_proxy_connection, wait_for_proxy_advertisement=ble.wait_for_proxy_advertisement)
 
+    def _node(self, address: str) -> dict[str, Any]:
+        return next((n for n in self.keys["nodes"] if n["uuid"] == address), {})
+
+    def is_sidus(self, address: str) -> bool:
+        """Whether it takes Aputure's commands. Both makes can have the same Bluetooth part, so it is by what it answered (kind())."""
+        return self._node(address).get("commands") == "sidus"
+
+    async def _ask_sidus(self, address: str) -> dict[str, Any]:
+        return await self.client.read_payload(address, self.sidus.ask(), self.sidus.read, timeout_s=ASKING, close_on_timeout=False)
+
     def _known(self, address: str) -> bool:
         return any(n["uuid"] == address for n in self.client.list_nodes())
 
     async def find(self) -> list[dict[str, Any]]:
-        """Only listens: nothing is sent to a light, so SmallGoGo keeps the ones it has."""
+        """Only listens: nothing is sent to a light, so another app keeps the ones it has."""
         try:
             found = await self.client.discover()
         except Exception as exc:
@@ -233,7 +248,7 @@ class MeshLights:
             except Exception as exc:
                 log.warning("finishing a light: %s", exc)
                 await self.client.forget(node["uuid"], force_local=True)
-        raise LightError("Couldn't add the light. Bring it close, remove it from SmallGoGo and close that app, "
+        raise LightError("Couldn't add the light. Bring it close, remove it from its own app (SmallGoGo or Sidus Link) and close that app, "
                          "reset the light's Bluetooth, then look again") from why
 
     async def leave(self, address: str, force: bool) -> None:
@@ -253,6 +268,9 @@ class MeshLights:
 
     async def send(self, address: str, state: dict[str, Any], switch_on: bool) -> None:
         try:
+            if self.is_sidus(address):
+                await self._send_sidus(address, state, switch_on)
+                return
             if not state["on"]:
                 self._sent(await self.client.set_power([address], on=False))
                 return
@@ -267,6 +285,20 @@ class MeshLights:
             log.warning("light %s: %s", address, exc)
             raise LightError(NOT_REACHED) from exc
 
+    async def _send_sidus(self, address: str, state: dict[str, Any], switch_on: bool) -> None:
+        async def say(message: bytes) -> None:
+            self._sent(await self.client.send_payload([address], message))
+        if not state["on"]:
+            await say(self.sidus.power(False))
+            return
+        if switch_on:
+            await say(self.sidus.power(True))
+            await asyncio.sleep(AFTER_ON)
+        if state["mode"] == "colour":
+            await say(self.sidus.hsi(state["hue"], state["saturation"], state["brightness"]))
+        else:
+            await say(self.sidus.cct(state["kelvin"], state["brightness"]))
+
     async def read(self, address: str) -> dict[str, Any] | None:
         """How the light says it is set, or None if it doesn't say. LightError: no Bluetooth connection to any of our lights."""
         try:
@@ -275,7 +307,8 @@ class MeshLights:
             log.warning("light %s: %s", address, exc)
             raise LightError(NOT_REACHED) from exc
         try:
-            said = await self.client.read_status(address, timeout_s=ASKING, close_on_timeout=False)
+            said = await (self._ask_sidus(address) if self.is_sidus(address)
+                          else self.client.read_status(address, timeout_s=ASKING, close_on_timeout=False))
         except Exception as exc:
             log.info("light %s doesn't say how it is set: %s", address, exc)
             return None
@@ -286,15 +319,27 @@ class MeshLights:
         return {}      # an effect, or set in a way we don't know: it answered
 
     async def kind(self, address: str) -> str | None:
-        """What it can do, by the model it says it is ("2:100B_M01_L01"); None if it doesn't say."""
+        """What it can do, by the model it says it is ("2:100B_M01_L01"); None if it doesn't say. Aputure's don't, but answer their own
+        question, by which they are known from then on."""
         try:
             model = (await self.client.read_version(address, timeout_s=ASKING, close_on_timeout=False))["type"]
         except Exception as exc:
             log.info("light %s doesn't say what it is: %s", address, exc)
+            await self._try_sidus(address)
             return None
         log.info("light %s says it is %s", address, model)
         found = re.match(r"(?:\d+:)?\d+([BC])(?:_|$)", model)
         return {"B": "white", "C": "colour"}[found[1]] if found else None
+
+    async def _try_sidus(self, address: str) -> None:
+        try:
+            await self._ask_sidus(address)
+        except Exception as exc:
+            log.info("light %s doesn't answer Aputure's question either: %s", address, exc)
+            return
+        self._node(address)["commands"] = "sidus"
+        await self._save(self.keys)
+        log.info("light %s is an Aputure one", address)
 
     async def close(self) -> None:
         await self.client.stop()
@@ -1116,13 +1161,15 @@ class Lights:
         try:
             address = await driver.join(str(key), name)
             kind = await driver.kind(address) or kind
+            kelvin = self._own_range(address, kind)
             # One that was reset and is added again takes its old place, so the looks still know it
             light = next((x for x in self.lights if x["address"] == address), None)
             if light:
-                light.update(name=name, kind=kind, state=checked(light["state"], {"on": True}, kind))
+                light.update(name=name, kind=kind, state=checked(light["state"], {"on": True}, kind, kelvin))
             else:
                 light = {"id": uuid.uuid4().hex[:8], "address": address, "name": name, "kind": kind, "state": dict(START)}
                 self.lights.append(light)
+            self._put_range(light, kelvin)
             self._sent.pop(light["id"], None)
             await self.save()
             self.set(light["id"], {"on": True})
@@ -1130,19 +1177,32 @@ class Lights:
         finally:
             self._end()
 
+    def _own_range(self, address: str, kind: str) -> list[int] | None:
+        """From how warm to how cool, where that isn't as usual for its kind."""
+        driver = self.driver()
+        return list(APUTURE) if kind == "colour" and isinstance(driver, MeshLights) and driver.is_sidus(address) else None
+
+    @staticmethod
+    def _put_range(light: dict[str, Any], kelvin: list[int] | None) -> None:
+        light.pop("kelvin", None)
+        if kelvin:
+            light["kelvin"] = kelvin
+
     async def rename(self, light_id: str, name: Any, kind: Any = None) -> None:
         """``kind`` too, for one that was added as the wrong kind."""
         light, name = self.get(light_id), text(name, "The name")
         if kind is not None:
             if not light["address"].startswith((KIT, HOME)):      # a plug-in and Home Assistant say themselves what their light can do
-                light["state"] = checked(light["state"], {"on": light["state"]["on"]}, known_kind(kind))
+                kelvin = self._own_range(light["address"], known_kind(kind))
+                light["state"] = checked(light["state"], {"on": light["state"]["on"]}, kind, kelvin)
                 light["kind"] = kind
+                self._put_range(light, kelvin)
         light["name"] = name
         await self.save()
         self.changed()
 
     async def remove(self, light_id: str, force: bool = False) -> None:
-        """Frees the light, so that SmallGoGo can have it. ``force``: only here, for a light that is lost or was reset."""
+        """Frees the light, so that its own app can have it. ``force``: only here, for a light that is lost or was reset."""
         light = self.get(light_id)
         self.show.leave(light_id)
         task = self._work.pop(light_id, None)

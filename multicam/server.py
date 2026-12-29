@@ -199,6 +199,7 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
             camlink = WEB_DIR.parent / "vendor" / "camlink"
             found = [("Multicam", root / "LICENSE"), ("camlink (Osmo Client)", camlink / "LICENSE"), ("camlink: notices", camlink / "NOTICE.md"),
                      ("meshlight (Klixa)", camlink.with_name("meshlight") / "LICENSE"), ("meshlight: notices", camlink.with_name("meshlight") / "NOTICE.md"),
+                     ("Aputure light messages", camlink.with_name("sidus") / "LICENSE"), ("Aputure light messages: notices", camlink.with_name("sidus") / "NOTICE.md"),
                      ("Inter font", WEB_DIR / "gg-LICENSE-Inter.txt"), ("Jost font", WEB_DIR / "gg-LICENSE-Jost.txt")]
         parts = [f"<h2>{name}</h2><pre>{html_escape(p.read_text(encoding='utf-8'))}</pre>" for name, p in found if p.is_file()]
         return web.Response(text=LICENCES_PAGE.replace("PARTS", "".join(parts)), content_type="text/html")

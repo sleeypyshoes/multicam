@@ -12,6 +12,7 @@ from multicam.server import make_app
 from multicam.vendor.meshlight import lq_protocol as lq
 from multicam.vendor.meshlight import mesh_client
 from multicam.vendor.meshlight.ble import LampAdvertisement
+from multicam.vendor.sidus import protocol as sidus
 
 from fake_lights import FakeBle, FakeLamp
 from test_freestyle import next_of, until
@@ -192,6 +193,56 @@ def test_the_answers_of_a_real_rc_100b_and_100c():
         assert (said["type"], said["kelvin"], said["intensity"]) == ("cct", kelvin, brightness)
     assert lq.decode_version(b"2:100B_M01_L01_V01_00_03\0") == {"type": "100B_M01_L01", "firmware_version": "01_00_03"}
     assert lq.decode_version(b"2:100C_M01_L01_V01_00_000") == {"type": "100C_M01_L01", "firmware_version": "01_00_000"}
+
+
+def test_the_messages_of_a_real_aputure_mt_pro():
+    """Read from Bluetooth, 29 December 2026: what it answered before anything was set, after blue at 40% and after 5600 K at 40%."""
+    assert sidus.hsi(240, 100, 40) == bytes.fromhex("261c0000000000191e6481") and sidus.cct(5600, 40) == bytes.fromhex("264a00000000400123" "6482")
+    assert sidus.power(True) == bytes.fromhex("268d000000000000" "00018c") and sidus.power(False) == bytes.fromhex("268c00000000000000008c")
+    blue, white = sidus.read(bytes.fromhex("269d0100000000191e6401")), sidus.read(bytes.fromhex("26cb010000004001236402"))
+    assert blue == {"on": True, "type": "hsi", "hue": 240, "sat": 100, "intensity": 40}
+    assert white == {"on": True, "type": "cct", "kelvin": 5600, "intensity": 40}
+    assert sidus.read(bytes.fromhex("269d010000004081d60302"))["type"] == "cct"
+    assert sidus.read(bytes.fromhex("269e0100000000191e6401")) is None and sidus.read(bytes.fromhex("31240e")) is None and sidus.read(sidus.ask()) is None
+    for kelvin in (2000, 5600, 10000):
+        assert sidus.read(sidus.cct(kelvin, 73))["kelvin"] == kelvin
+
+
+async def test_an_aputure_light_beside_a_smallrig_one(tmp_path):
+    mt, rc = FakeLamp(), FakeLamp()
+    mt.sidus = bytes.fromhex("269d010000004081d60302")
+    lights = real(tmp_path, mt, rc)
+    light = await lights.add(mt.address, "MT Pro", "colour")
+    other = await lights.add(rc.address, "Key", "colour")
+    await idle(lights)
+    assert light["kelvin"] == [2000, 10000] and "kelvin" not in other
+    mt.told.clear(), rc.received_lq.clear()
+    lights.set(light["id"], {"mode": "colour", "hue": 240, "saturation": 100, "brightness": 40})
+    lights.set(other["id"], {"brightness": 12})
+    await idle(lights)
+    assert sidus.hsi(240, 100, 40) in mt.told and rc.received_lq[0] == lq.encode_cct(5600, 12)
+    lights.set(light["id"], {"mode": "white", "kelvin": 2000})
+    await idle(lights)
+    assert sidus.cct(2000, 40) in mt.told
+    lights.set(light["id"], {"on": False})
+    await idle(lights)
+    assert mt.told[-1] == sidus.power(False)
+    lights.set(light["id"], {"on": True})
+    await idle(lights)
+    assert mt.told[-3:] == [sidus.power(True), sidus.cct(2000, 40), sidus.ask()]
+    assert {x["status"] for x in lights.to_dict()["lights"]} == {"ok"}
+    # Its own knob, and a restart: it is still known as an Aputure one
+    mt.sidus = bytes.fromhex("269d0100000000191e6401")
+    await lights.close()
+    again = real(tmp_path, mt, rc)
+    await again.check()
+    state = again.get(light["id"])["state"]
+    assert (state["mode"], state["hue"], state["brightness"]) == ("colour", 240, 40) and again.get(light["id"])["kelvin"] == [2000, 10000]
+    await again.rename(light["id"], "Tube", "white")
+    assert "kelvin" not in again.get(light["id"])
+    await again.remove(light["id"])
+    assert mt.reset_count == 1 and not mt.provisioned and rc.provisioned
+    await again.close()
 
 
 async def test_a_light_says_itself_what_it_can_do(tmp_path):

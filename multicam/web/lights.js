@@ -160,7 +160,7 @@ function lookForm() {
 }
 
 const kindChoice = (now) => el("label", {}, "What it can do", el("select", { name: "kind" },
-  [["white", "White, warm to cool (RC 100B)"], ["colour", "White and colour (RC 100C)"]].map(([value, name]) =>
+  [["white", "White, warm to cool (such as RC 100B)"], ["colour", "White and colour (such as RC 100C, MT Pro)"]].map(([value, name]) =>
     el("option", { value, ...(value === now ? { selected: "" } : {}) }, name))));
 
 async function findLights() {
@@ -192,7 +192,7 @@ function renameForm(light) {
     el("button", { class: "btn primary", type: "submit" }, "Save")));
 }
 async function removeLight(light) {
-  if (!await ask(`Remove ${light.name}? It leaves your looks${light.home ? ", and stays in Home Assistant" : light.kit ? "" : ", and can then be added to SmallGoGo"}.`, "Remove")) return;
+  if (!await ask(`Remove ${light.name}? It leaves your looks${light.home ? ", and stays in Home Assistant" : light.kit ? "" : ", and can then be added to its own app"}.`, "Remove")) return;
   try { await api("DELETE", `/api/lights/${light.id}`); } catch (e) {
     if (await ask(`${light.name}: ${e.message} Remove it here anyway? You then have to reset the light's Bluetooth before anything else can use it.`, "Remove anyway")) {
       await lightsApi("DELETE", `/api/lights/${light.id}?force=1`);
@@ -289,17 +289,17 @@ function nearPart(alone = false) {
     el("div", { class: "form-actions" }, el("button", { class: "btn quiet", type: "button", onclick: () => { studio.adding = null; renderLights(); } }, "Cancel"),
       el("button", { class: "btn primary", type: "submit", ...(studio.doing ? { disabled: "" } : {}) }, studio.doing === "adding" ? "Adding, up to a minute…" : "Add light")));
   const rows = (studio.found || []).map((f) => el("div", { class: "cam-row" }, el("div", { class: "info" }, el("b", {}, f.name),
-    el("span", {}, f.free ? "Ready to add" : "Belongs to SmallGoGo or another app. To free it, close the app and hold RESET on the light for 5 seconds")),
+    el("span", {}, f.free ? "Ready to add" : "Belongs to its own app. To free it, close the app and reset the light's Bluetooth: SmallRig, hold RESET for 5 seconds. Aputure, MENU, BT Setting, BT Reset")),
   f.free ? el("button", { class: "btn", onclick: () => { studio.adding = f; renderLights(); } }, "Add") : null));
   return el("div", { class: "light-add" },
     el("button", { class: "btn wide", ...(studio.doing ? { disabled: "" } : {}), onclick: findLights }, icon("plus"), studio.doing === "finding" ? "Looking…" : "Add a light"),
-    studio.found && !rows.length ? el("p", { class: "empty-note" }, "No lights found. Switch the light on, bring it close, and close SmallGoGo on your phone") : null,
+    studio.found && !rows.length ? el("p", { class: "empty-note" }, "No lights found. Switch the light on, bring it close, and close SmallGoGo or Sidus Link on your phone") : null,
     el("div", { class: "found" }, rows),
     studio.plugins.map((p) => el("button", { class: "btn wide", onclick: () => { studio.withPlugin = p.id; renderLights(); $("#roomAdd:not(.hidden) input, #lightAdd input")?.focus(); } }, icon("plus"), `Add with ${p.name}`)),
     alone ? null : homePart(),
     alone ? null : stripAddPart(),
     studio.lights.length && !studio.found ? null : el("p", { class: "hint" },
-      "Add a light is for SmallRig lights that work with the SmallGoGo app. A light works with one app at a time, so remove it from SmallGoGo before you add it here. "
+      "Add a light is for SmallRig lights that work with the SmallGoGo app and Aputure lights that work with Sidus Link. A light works with one app at a time, so remove it from that app before you add it here. "
       + "You can go back at any time: remove it here first."));
 }
 
