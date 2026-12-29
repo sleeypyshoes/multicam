@@ -70,7 +70,8 @@ class FakeSession:
     exposure = {"mode": 0x01, "iso": 0, "shutter": 0x8032, "wb": (0, 56)}
     silent = False
     wb_auto_needs_zero = False
-    wb_stuck = False
+    wb_stuck = ev_stuck = False
+    iso_table = None          # an Action 5 Pro lists its ISOs only in manual: b"" in auto
     format = {"mode": 1, "res": 0x10, "fps": 2, "colour": 0, 8: 1, 9: 1, 0x46: 2}
 
     def __init__(self, port, host, on_video, on_message, liveview, topics):
@@ -95,7 +96,17 @@ class FakeSession:
         self.topic("camcap_fov", bytes((3, 2, 1, 5)))
         self.topic("camcap_eis", bytes((0,)) if slow else bytes((2, 0, 1)))
         self.topic("camcap_color_mode", bytes((3, 0, 0x3F, 0x3D)))
+        if self.iso_table is not None:
+            self.topic("camcap_iso", bytes((0, len(self.iso_table))) + self.iso_table)
+        self.exposure_topic()
         self.topic("cam_image_effect", bytes((0, 0, self.format["colour"])), capability=False)
+
+    def exposure_topic(self):
+        """What the camera says of its exposure: compensation at [6], in thirds of a stop from 0x10."""
+        data = bytearray(24)
+        data[6] = data[15] = 0x10
+        data[6] = self.exposure.get("ev", 0x10)
+        self.topic("cam_expo_param", bytes(data), capability=False)
 
     def status(self, recording=False, mode=None):
         mode = self.format["mode"] if mode is None else mode
@@ -122,6 +133,11 @@ class FakeSession:
             reply = b"\xe3" if e["mode"] != 4 else b"\x00"
             if e["mode"] == 4:
                 e["iso"] = payload[0]
+        elif cmd_id == 0x2E:
+            reply = b"\xe3" if e["mode"] == 4 else b"\x00"
+            if e["mode"] != 4 and not FakeSession.ev_stuck:
+                e["ev"] = payload[0]
+                threading.Timer(0.05, self.exposure_topic).start()
         elif cmd_id == 0x28:
             e["shutter"] = int.from_bytes(payload[1:3], "little")
         elif cmd_id == 0x2C:
@@ -521,3 +537,78 @@ async def test_turned_off_there_is_no_bluetooth_at_all(fake_camera, monkeypatch)
     assert FakeLink.instances[-1].closed and FakeLink.instances[-1].own_wifi == 1
     await asyncio.sleep(0.5)
     assert len(FakeLink.instances) == links and cam._session is None and not cam.state.connected
+
+
+async def test_iso_can_be_chosen_from_auto(fake_camera, monkeypatch):
+    """An Action 5 Pro lists no ISO while its exposure is automatic. The list is still there to choose from."""
+    monkeypatch.setattr(FakeSession, "iso_table", b"")
+    cam = DjiOsmoCamera("d8", "Action", {})
+    cam.start()
+    try:
+        await wait_for(lambda: cam.state.connected and cam.state.settings.get("iso") and "camcap_iso" in cam._caps)
+        await wait_for(lambda: cam.state.settings.get("mode"))
+        await asyncio.to_thread(cam._read_settings)
+        assert cam._caps["camcap_iso"] == [] and cam.state.settings["iso"] == "AUTO"
+        assert cam.state.options["iso"][:4] == ["AUTO", "100", "200", "400"]
+        await cam.set_setting("iso", "800")
+        assert cam.state.settings["iso"] == "800"
+    finally:
+        await cam.stop()
+
+
+async def test_exposure_compensation(fake_camera, monkeypatch):
+    """Brighter or darker in auto exposure, read back from the camera; locked, with the reason, in manual."""
+    monkeypatch.setattr(dji_osmo, "EV_CONFIRM", 0.4)
+    cam = DjiOsmoCamera("d9", "Action", {})
+    cam.start()
+    ev = lambda: cam.state.get_extra("exposure_comp")  # noqa: E731
+    try:
+        await wait_for(lambda: cam.state.connected and ev() and ev()["value"] == "0")
+        assert ev()["options"][0] == "-3.0" and ev()["options"][-1] == "+3.0" and "-0.7" in ev()["options"]
+        assert not ev()["readonly"]
+        await cam.set_setting("exposure_comp", "+1.3")
+        assert (0x2E, bytes((0x14,))) in FakeSession.sent and ev()["value"] == "+1.3"
+        await cam.set_setting("exposure_comp", "-0.7")
+        assert ev()["value"] == "-0.7"
+        with pytest.raises(dji_osmo.CameraError, match="isn't available"):
+            await cam.set_setting("exposure_comp", "+9")
+        monkeypatch.setattr(FakeSession, "ev_stuck", True)
+        with pytest.raises(dji_osmo.CameraError, match="still -0.7"):
+            await cam.set_setting("exposure_comp", "0")
+        await cam.set_setting("iso", "800")
+        assert ev()["readonly"] and "auto exposure" in ev()["hint"]
+        with pytest.raises(dji_osmo.CameraError, match="only works in auto"):
+            await cam.set_setting("exposure_comp", "0")
+    finally:
+        await cam.stop()
+
+
+async def test_says_that_metering_is_not_offered(fake_camera):
+    """No metering command is known for these cameras, so the page says so."""
+    cam = DjiOsmoCamera("d10", "Action", {})
+    cam.start()
+    try:
+        await wait_for(lambda: cam.state.get_extra("metering"))
+        assert cam.state.get_extra("metering")["type"] == "text" and "no metering choice" in cam.state.get_extra("metering")["hint"]
+    finally:
+        await cam.stop()
+
+
+async def test_wifi_password_is_remembered_for_the_next_camera(tmp_path, monkeypatch):
+    """The next camera on a network joins with the password given for the last one. Pages only get the network's name."""
+    from multicam.manager import CameraManager
+    monkeypatch.setattr(DjiOsmoCamera, "start", lambda self: None)
+    m = CameraManager(tmp_path / "config.json")
+    first = await m.add({"driver": "dji_osmo", "name": "One", "options": {"network": "Home", "password": " se cret "}})
+    second = await m.add({"driver": "dji_osmo", "name": "Two", "options": {"network": "Home"}})
+    other = await m.add({"driver": "dji_osmo", "name": "Three", "options": {"network": "Away"}})
+    typed = await m.add({"driver": "dji_osmo", "name": "Four", "options": {"network": "Home", "password": "new"}})
+    fake = await m.add({"driver": "simulated", "name": "Fake", "options": {"network": "Home"}})
+    assert first.options["password"] == second.options["password"] == " se cret "
+    assert "password" not in other.options and typed.options["password"] == "new" and "password" not in fake.options
+    assert list(m.known_wifi()) == ["Home"]
+    assert all("password" not in c.to_dict()["options"] for c in m.cameras)
+    # moved to a network that is known: that one's password, not the old network's
+    other.options["password"] = "away"
+    await m.update(second.id, options={"network": "Away", "password": ""})
+    assert second.options["password"] == "away"
