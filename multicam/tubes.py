@@ -11,7 +11,7 @@ from . import wled
 from .vendor.sidus import effects as sidus
 
 MODELS = {b"000F5-".hex(): "MT Pro"}      # tried on a real one. Others may take other messages
-OWN, SECOND, THIRD, UNDER = "Colour", "Second colour", "Third colour", "Background"
+OWN, SECOND, THIRD, UNDER = "Colour", "Second colour", "Third colour", "Behind it"
 SWITCHES = ["reverse"]      # of those under More in the page
 
 
