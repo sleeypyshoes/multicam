@@ -150,6 +150,48 @@ async def test_a_light_that_could_not_be_set_up_leaves_nothing_behind(tmp_path, 
     await lights.close()
 
 
+async def test_every_screen_hears_how_far_along_looking_and_adding_are(tmp_path):
+    """What it is doing, for which light, which step of how many, and about how long that step takes."""
+    said = []
+    box = {}
+    ble = FakeBle([FakeLamp()], lambda: box["lights"].driver().keys)
+    lights = box["lights"] = Lights(tmp_path, lambda msg: said.append(msg["progress"]), ble)
+    assert lights.to_dict()["progress"] is None
+    key = (await lights.find())[0]["key"]
+    looking = [p for p in said if p]
+    assert looking and all(p == {"what": "finding", "name": "", "step": 1, "of": 1, "words": "Looking for lights nearby", "lasts": 6} for p in looking)
+    assert said[-1] is None      # ... and that it is over
+    del said[:]
+    await lights.add(key, "Key", "white")
+    steps = []
+    for p in said:
+        if p and (not steps or steps[-1]["step"] != p["step"]):
+            steps.append(p)
+    assert [(p["what"], p["name"], p["step"], p["of"]) for p in steps] == [("adding", "Key", 1, 3), ("adding", "Key", 2, 3), ("adding", "Key", 3, 3)]
+    assert steps[0]["words"] == "Connecting to the light and joining it" and steps[0]["lasts"] == 40
+    assert steps[1]["words"] == "Asking the light what it can do" and steps[2]["words"] == "Saving it and switching it on"
+    assert said[-1] is None and lights.progress is None and not lights.doing
+    await lights.close()
+
+
+async def test_adding_that_fails_ends_what_the_screens_show(tmp_path, monkeypatch):
+    monkeypatch.setattr(mesh_client, "CONFIG_RESPONSE_TIMEOUT_S", 0.05)
+    lights = real(tmp_path, FakeLamp(fail_composition=True))
+    with pytest.raises(LightError, match="Bring it close"):
+        await lights.add((await lights.find())[0]["key"], "Key", "white")
+    assert lights.progress is None and lights.to_dict()["progress"] is None
+    await lights.close()
+
+
+async def test_a_look_for_batteries_has_no_steps(tmp_path):
+    """Only looking for lights and adding one say how far along they are: the page has its own words for the rest."""
+    lights = real(tmp_path)
+    lights._begin("batteries")
+    assert lights.doing == "batteries" and lights.progress is None
+    lights._end()
+    await lights.close()
+
+
 async def test_a_light_that_joined_but_stopped_answering_can_be_finished(tmp_path, monkeypatch):
     """Suhail's second MT Pro, 29 December 2026: it had our keys, and wasn't in the list nor to be found."""
     monkeypatch.setattr(mesh_client, "CONFIG_RESPONSE_TIMEOUT_S", 0.05)

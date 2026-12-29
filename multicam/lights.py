@@ -179,6 +179,9 @@ class Pretend:
 class MeshLights:
     """SmallRig's and Aputure's Bluetooth lights. ``ble``: the module that has the radio (the tests bring their own)."""
 
+    LOOKS_FOR = 6        # seconds: how long the mesh client listens when it looks (discover)
+    JOINS_FOR = 40       # ... and about how long a light takes to join. It can be a minute
+
     def __init__(self, keys_file: Path, ble: Any = None) -> None:
         try:
             from .vendor.meshlight import state_file, store
@@ -539,6 +542,7 @@ class Lights:
             self.home.strips_found = self._strips_found
         self.gone = Gone(folder)        # the looks and scenes that were deleted or saved over
         self.doing = ""          # "finding" or "adding", for every screen
+        self.progress: dict[str, Any] | None = None      # ... and how far along that is: {what, name, step, of, words, lasts}
         self._emit, self._ble = emit, ble
         self._driver: Pretend | MeshLights | None = None
         self._work: dict[str, asyncio.Task] = {}
@@ -658,7 +662,7 @@ class Lights:
             out.append({**{k: light[k] for k in ("id", "name", "kind", "state")}, "status": how, "problem": words, "kelvin_range": [low, high],
                         "kit": self._kit_part(light), "home": light["address"].startswith(HOME), "strip": self._strip_part(light),
                         "effects": bool(self._has_effects(light))})
-        return {"lights": out, "looks": self.looks, "animations": self.animations, "animation": self.show.now, "pictures": self.show.rate, "places": self.places(), "back": len(self._back), "batteries": self.batteries.to_list(), "air": self.air.to_list(), "doing": self.doing,
+        return {"lights": out, "looks": self.looks, "animations": self.animations, "animation": self.show.now, "pictures": self.show.rate, "places": self.places(), "back": len(self._back), "batteries": self.batteries.to_list(), "air": self.air.to_list(), "doing": self.doing, "progress": self.progress,
                 "pretend": self.file is None, "home": self.home.shown() if self.home else None, "plugins": [p.shown() for p in self.kit.on.values() if p.device == "light"] if self.kit else []}
 
     def changed(self) -> None:
@@ -1180,19 +1184,28 @@ class Lights:
                 return light
         raise LightError("That light isn't here any more")
 
-    def _begin(self, what: str) -> None:
+    def _begin(self, what: str, words: str = "", of: int = 1, lasts: float = 0, name: str = "") -> None:
+        """``words`` say the first step, of ``of``; ``lasts`` is about how many seconds it takes, where that is known."""
         if self.doing:
             raise LightError("Already looking for lights. Wait a moment")
         self.doing = what
+        self.progress = {"what": what, "name": name, "step": 1, "of": of, "words": words, "lasts": lasts} if words else None
         self.changed()
+
+    def _step(self, step: int, words: str, lasts: float = 0) -> None:
+        """The next step of what was begun, for every screen."""
+        if self.progress:
+            self.progress = {**self.progress, "step": step, "words": words, "lasts": lasts}
+            self.changed()
 
     def _end(self) -> None:
         self.doing = ""
+        self.progress = None
         self.changed()
 
     async def find(self) -> list[dict[str, Any]]:
         driver = self.driver()
-        self._begin("finding")
+        self._begin("finding", "Looking for lights nearby", lasts=getattr(driver, "LOOKS_FOR", 0))
         try:
             return await driver.find({x["address"] for x in self.lights})
         finally:
@@ -1204,10 +1217,12 @@ class Lights:
         if len(self.lights) >= MOST_LIGHTS:
             raise LightError(f"Up to {MOST_LIGHTS} lights")
         driver = self.driver()
-        self._begin("adding")
+        self._begin("adding", "Connecting to the light and joining it", of=3, lasts=getattr(driver, "JOINS_FOR", 0), name=name)
         try:
             address = await driver.join(str(key), name)
+            self._step(2, "Asking the light what it can do", 3)
             kind = await driver.kind(address) or kind
+            self._step(3, "Saving it and switching it on", 1)
             kelvin = self._own_range(address, kind)
             # One that was reset and is added again takes its old place, so the looks still know it
             light = next((x for x in self.lights if x["address"] == address), None)

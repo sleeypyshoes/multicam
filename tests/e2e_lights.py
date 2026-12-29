@@ -39,18 +39,64 @@ with sync_playwright() as p:
     pc, phone = screen(1280, 800, 2), screen(390, 844, 2)
     pc.click("#lightsBtn")
     shot(pc, "lights-none")
+    # One way to add: Add a device, in the empty room and at the top afterwards. Nearby looks by itself
+    check("there is one Add a device, and no other way to add a light", pc.locator("#lightSheet button", has_text="Add a device").count() == 1
+          and pc.locator("#lightSheet >> text=Add a light").count() == 0 and pc.locator("#lightSheet >> text=Add an LED strip").count() == 0, pc.locator("#lightSheet").inner_text())
     for name, kind in (("Key", "colour"), ("Back", "white")):
-        if pc.locator("#lightTop >> text=Set up").count():
-            pc.click("#lightTop >> text=Set up")
-        pc.click("text=Add a light")
-        row = pc.locator(".light-add .cam-row", has_text=kind)
+        pc.locator("#lightAdd, #lightTop").locator("text=Add a device").first.click()
+        pc.wait_for_selector("#roomAdd .room-near")
+        if name == "Key":
+            check("Nearby looked by itself and says what it found", pc.locator("#roomAdd .room-near").count() == 2
+                  and "Strong signal" in pc.locator("#roomAdd .room-near").first.inner_text(), pc.locator("#roomAdd .room-add-body").inner_text())
+            shot(pc, "add-nearby")
+        row = pc.locator("#roomAdd .room-near", has_text=kind)
         row.locator("button").click()
+        if name == "Key":
+            check("the name is asked for with the keyboard already there", pc.evaluate("document.activeElement?.name") == "light")
+            # how adding looks while it goes: the steps come from the server, here as it would send them
+            pc.evaluate("""() => { Object.assign(studio, { doing: 'adding', progressAt: Date.now(), progress: { what: 'adding', name: 'Key', step: 1, of: 3, words: 'Connecting to the light and joining it', lasts: 40 } }); renderLights(); }""")
+            words = pc.locator("#roomAdd .light-progress").inner_text()
+            check("adding says which light, which step and what it is doing", "Adding Key" in words and "Step 1 of 3: Connecting to the light and joining it" in words and "up to a minute" in words, words)
+            first = pc.evaluate("getComputedStyle(document.querySelector('#roomAdd .light-bar i')).getPropertyValue('--to')")
+            shot(pc, "add-step-1")
+            pc.evaluate("""() => { Object.assign(studio, { doing: 'adding', progressAt: Date.now(), progress: { what: 'adding', name: 'Key', step: 2, of: 3, words: 'Asking the light what it can do', lasts: 3 } }); renderLights(); }""")
+            second = pc.evaluate("getComputedStyle(document.querySelector('#roomAdd .light-bar i')).getPropertyValue('--to')")
+            check("the bar moves on with the step", "Step 2 of 3" in pc.locator("#roomAdd .light-progress").inner_text() and float(second.strip("%")) > float(first.strip("%")), f"{first} {second}")
+            pc.evaluate("() => { Object.assign(studio, { doing: '', progress: null }); renderLights(); }")
+            check("when it ends the form is back with nothing lost", pc.locator("#roomAdd .light-form [name=light]").count() == 1)
         pc.fill(".light-form [name=light]", name)
         pc.select_option(".light-form [name=kind]", kind)
         pc.click(".light-form >> text=Add light")
         pc.wait_for_function("(n) => studio.lights.some((l) => l.name === n)", arg=name)
-        if pc.evaluate("studio.setup"):
-            pc.click("#lightTop >> text=Set up")
+        pc.wait_for_selector("#roomAdd .room-near-done")
+        if name == "Key":
+            said = pc.locator("#roomAdd .room-near-done").inner_text()
+            check("the sheet says what was added and as what", "Key is added, as white and colour" in said, said)
+            check("the other light is still offered, the added one isn't", pc.locator("#roomAdd .room-near").count() == 1)
+        pc.click("#roomAdd >> text=Done")
+    pc.click("#lightTop >> text=Set up")
+    check("Set up has no adding of its own", pc.locator("#lightAdd button").count() == 0 and pc.locator("#lightSheet >> text=Add a light").count() == 0)
+    pc.click("#lightTop >> text=Set up")
+    pc.locator("#lightTop >> text=Add a device").click()
+    pc.wait_for_selector("#roomAdd .empty-note")
+    check("with nothing left it says so, and offers to look again", "No lights found" in pc.locator("#roomAdd .empty-note").inner_text() and pc.locator("#roomAdd button", has_text="Look again").is_enabled())
+    pc.evaluate("""() => { studio.found = [{ key: 'a', name: 'Aputure light', uid: 'A1B2C3', kind: 'colour', signal: -80, free: true }, { key: 'b', name: 'Light', signal: -50, free: true },
+      { key: 'c', name: 'Light', signal: -52, free: true }, { key: 'd', name: 'RC 100B', signal: -70, free: false }]; renderLights(); }""")
+    rows = pc.locator("#roomAdd .room-near")
+    first = rows.nth(0).inner_text()
+    check("a light that says so shows its number, what it can do and a weak signal", "Aputure light A1B2C3" in first and "BT UID A1B2C3" in first and "White and colour" in first and "Weak signal" in first, first)
+    check("one that another app has says how to free it, and can't be added", "Belongs to its own app" in rows.nth(3).inner_text() and rows.nth(3).locator("button").count() == 0)
+    check("two with the same name get a way to tell them apart", pc.locator("#roomAdd >> text=Two with the same name?").count() == 1)
+    rows.nth(0).locator("button").click()
+    check("one that says what it can do isn't asked about", pc.locator("#roomAdd .light-form [name=kind]").count() == 0 and "White and colour" in pc.locator("#roomAdd .light-form").inner_text())
+    pc.fill(".light-form [name=light]", "Tube")
+    pc.click(".light-form >> text=Add light")
+    pc.wait_for_selector("#roomAdd .light-form .light-problem")
+    again = pc.locator("#roomAdd .light-form")
+    check("adding that fails says why in the form, keeps the name, and offers to try again",
+          "isn't there any more" in again.locator(".light-problem").inner_text() and again.locator("[name=light]").input_value() == "Tube" and again.locator("text=Try again").count() == 1, again.inner_text())
+    shot(pc, "add-failed")
+    pc.click("#roomAdd >> text=Done")
     cards = pc.locator("#lightCards .light-card")
     pc.locator(".room-card", has_text="Back").click()
     white = cards.count() == 1 and cards.nth(0).locator(".light-mode").count() == 0
@@ -210,6 +256,20 @@ with sync_playwright() as p:
     practice = browser.new_page()
     practice.goto(BASE + "/practice/")
     check("not in the practice", not practice.is_visible("#lightsBtn"))
+    # As a part of Studio's Settings the lights can be renamed and removed. Adding is on the Room page only, and Settings says so
+    inside = browser.new_context(viewport={"width": 1100, "height": 800}).new_page()
+    inside.on("pageerror", lambda e: errors.append(str(e)))
+    inside.goto(BASE + "/api/ping")
+    inside.set_content(f'<body style="margin:0"><iframe name="studio" src="{BASE}/?settings=1" style="border:0;width:100vw;height:100vh"></iframe>')
+    framed = inside.frame_locator("iframe")
+    framed.locator("#settingsPage").wait_for(state="attached")
+    inside.evaluate("document.querySelector('iframe').contentWindow.postMessage({ type: 'studio', shown: true, settings: 'cameras' }, '*')")
+    framed.locator("#lightAdd .hint").wait_for()
+    says = framed.locator("#lightAdd").inner_text()
+    check("Settings has no adding of its own, and says where it is", "open Room and press Add a device" in says and framed.locator("#lightAdd button").count() == 0
+          and framed.locator("#lightCards + #lightAdd, #settingsPage .sp-card[data-name=Lights]").locator("button", has_text="Add").count() == 0, says)
+    if SHOTS:
+        inside.screenshot(path=f"{SHOTS}/settings-lights.png")
     check("no errors on any page", not errors, errors)
     browser.close()
 sys.exit(1 if failed else 0)

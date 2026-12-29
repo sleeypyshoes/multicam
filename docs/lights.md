@@ -41,14 +41,21 @@ it comes from, a slider and its switch. It stays the way you left it.
 - **New group** makes a group of your own, such as "Desk". Removing a group puts what was in it back where it came with.
 - **Order** sorts by name, or with what is on first, without changing your own order.
 
-**Add a device**, beside it, is the one place to add anything: from Home Assistant, a light nearby, or an LED strip.
+**Add a device**, beside it, is the one place to add anything: from Home Assistant, a light nearby, or an LED strip. Set up and Studio's
+Settings rename, change and remove what is there, and add nothing.
 
 ## Adding a light
 
 1. A light works with one app at a time. Close that app, then reset the light's Bluetooth. SmallRig: hold RESET for 5 seconds (removing it in the
    app may not free it). Aputure: MENU, BT Setting, BT Reset.
-2. In Multicam: Room, **Add a device**, **Nearby**, **Add a light**. Pick the light, name it and say whether it can do colour.
-3. Two lights that look the same in the list: switch one off at the plug, add the other, then switch it back on.
+2. In Multicam: Room, **Add a device**, **Nearby**. It looks by itself, for about six seconds. Each light it finds says what it is, as far as
+   the light tells: an Aputure light its BT UID, the number in its own menu, and that it does colour, and every light how well it is heard.
+   Press **Add**, name it, and for a light that doesn't say, choose whether it can do colour.
+3. Adding shows its three steps on every screen: connecting to the light and joining it (the long one, up to a minute), asking what it can do,
+   and saving it and switching it on. The light coming on is the proof that it answers. If it fails, the form comes back with the reason and
+   the name you typed.
+4. Two lights that look the same in the list: switch one off at the plug, add the other, then switch it back on. A light can't be made to
+   flash before it has joined.
 
 To go back to the light's own app: Room, **Set up**, **Remove**, then add it there.
 
@@ -93,7 +100,7 @@ A strip on a [WLED](https://kno.wled.ge) controller (such as the QuinLED Dig-Qua
 second and third colour, and under **More** what else the effect has, turning it round, mirroring it, holding it still, and listening to sound. **No effect** takes the effect off, and while you try several, **Cancel** goes back to the one you had.
 
 - **From Home Assistant**: add the strip like any lamp. Multicam finds out where its controller is and talks to it directly.
-- **Without it**: Room, **Add a device**, **LED strip**, **Add an LED strip (WLED)**, and type in the controller's address.
+- **Without it**: Room, **Add a device**, **LED strip**, and type in the controller's address.
 - **Set up** also has the first and last LED of each strip, for a strip that begins or ends in the wrong place.
 
 A controller that can't be reached is still a lamp through Home Assistant, without effects.
@@ -186,7 +193,7 @@ over and gives each computer an address of its own ([carry.md](carry.md)).
 
 | | |
 |---|---|
-| `GET /api/lights` | `{lights, looks, doing, pretend}`, also in the `/ws` snapshot and sent as `{type: "lights"}` when it changes |
+| `GET /api/lights` | `{lights, looks, doing, progress, pretend}`, also in the `/ws` snapshot and sent as `{type: "lights"}` when it changes. While it looks for lights or adds one, `progress` is `{what, name, step, of, words, lasts}`: which step of how many, in words, and about how many seconds that step takes |
 | `POST /api/lights/find` | `{found: [{key, name, signal, free}]}`. A free Aputure light also has `uid`, the BT UID in its own menu, and `kind`, what to suggest |
 | `POST /api/lights` | `{key, name, kind: "white" or "colour"}` |
 | `POST /api/lights/{id}/state` | any of `{on, mode, brightness, kelvin, hue, saturation}` |
