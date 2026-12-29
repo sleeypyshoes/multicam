@@ -87,6 +87,9 @@ class RelayCamera(Camera):
         self._remote_id: str | None = None
         self.base = ""
         self.no_answer = "Relay box not connected"       # what a command is told while there is no link
+        self.box = "Relay box"              # what is at the other end, to begin a sentence with
+        self.lost = "Lost connection to the relay box"
+        self.headers: dict[str, str] = {}   # sent along with all that is asked there
         # The box's app version: "" for a box from before v0.7.2 (which doesn't say), None until reached
         self.box_version: str | None = None
         self._remote_battery_time: dict[str, Any] | None = None
@@ -119,9 +122,9 @@ class RelayCamera(Camera):
             async with self._session.post(url, json=body, timeout=aiohttp.ClientTimeout(total=25)) as r:
                 data = await r.json(content_type=None)
         except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
-            raise CameraError(f"Relay box didn't answer ({exc.__class__.__name__})") from exc
+            raise CameraError(f"{self.box} didn't answer ({exc.__class__.__name__})") from exc
         if not data.get("ok", False):
-            raise CameraError(data.get("error", "Relay box refused the command"))
+            raise CameraError(data.get("error", f"{self.box} refused the command"))
         return data
 
     def _mirror(self, cam: dict[str, Any]) -> None:
@@ -197,7 +200,7 @@ class RelayCamera(Camera):
         self.base = relay_base_url(host, self.options.get("port"))
         self.state.note = self._opening()
         self.notify()
-        async with aiohttp.ClientSession() as session:
+        async with aiohttp.ClientSession(headers=self.headers) as session:
             self._session = session
             try:
                 try:
@@ -212,7 +215,7 @@ class RelayCamera(Camera):
                 wanted = self.options.get("camera_id")
                 cam = next((c for c in cams if c["id"] == wanted), cams[0] if cams else None)
                 if not cam:
-                    raise CameraError("The relay box has no camera set up")
+                    raise CameraError(snap.get("error") or "The relay box has no camera set up")
                 self._remote_id = cam["id"]
                 self._mirror(cam)
                 await self._meet()
@@ -238,7 +241,7 @@ class RelayCamera(Camera):
                     for c in data.get("cameras", []):
                         if c["id"] == self._remote_id:
                             self._mirror(c)
-        raise CameraError("Lost connection to the relay box")
+        raise CameraError(self.lost)
 
     async def _watch_stream(self) -> None:
         """Keep the live view flowing; reopen it if the camera on the box reconnects."""
