@@ -3,7 +3,7 @@
 "use strict";
 
 const room = { rooms: [], now: "", groups: [], things: [], areas: [], at: "", back: 0,        // as the computer says
-  az: 0, el: 90, zoom: 1, open: "", look: "", area: "", shut: { cams: true, people: true }, size: false, held: null, turning: 0, names: (() => { try { return localStorage.getItem("roomNames") === "1"; } catch { return false; } })() };
+  az: 0, el: 90, zoom: 1, open: "", look: "", area: "", shut: { cams: true, people: true }, size: false, held: null, turning: 0, find: "", names: (() => { try { return localStorage.getItem("roomNames") === "1"; } catch { return false; } })() };
 const ROOM_W = 1000, ROOM_H = 800, ROOM_EDGE = 56, RAD = Math.PI / 180;
 const within = (v, low, high) => Math.max(low, Math.min(high, v));
 const roomHere = () => room.rooms.find((r) => r.id === room.now) || { id: "", name: "", w: 4, d: 4, h: 2.4 };
@@ -372,14 +372,16 @@ function openCard(t) {
   return card;
 }
 function groupParts() {
-  return room.groups.map((g) => {
-    const its = room.things.filter((t) => t.group === g.id && t.room === room.now), lights = its.map((t) => lightOf(t.id)).filter(Boolean), on = lights.filter((l) => l.state.on).length, shut = !!room.shut[g.id];
+  const find = room.find.trim().toLowerCase();      // by a thing's name or its group's; a group that was shut opens to show what was found
+  const found = room.groups.map((g) => {
+    const its = room.things.filter((t) => t.group === g.id && t.room === room.now && (!find || t.name.toLowerCase().includes(find) || g.name.toLowerCase().includes(find))), lights = its.map((t) => lightOf(t.id)).filter(Boolean), on = lights.filter((l) => l.state.on).length, shut = !find && !!room.shut[g.id];
     if (!its.length) return null;
     return el("section", { class: "room-group", "data-group": g.id }, el("div", { class: "room-group-head" },
       el("button", { class: "btn quiet", "aria-expanded": String(!shut), onclick: () => { room.shut[g.id] = !shut; renderLights(); } }, el("b", {}, g.name), el("span", { class: "hint" }, lights.length ? `${on} of ${lights.length} on` : String(its.length))),
       lights.length ? el("button", { class: "btn quiet", "aria-label": `${g.name}: all ${on ? "off" : "on"}`, onclick: () => lights.forEach((l) => sendLight(l.id, { on: !on })) }, on ? "All off" : "All on") : null),
     shut ? null : el("div", { class: "room-cards" }, its.map((t) => (t.id === room.open ? openCard(t) : smallCard(t)))));
   });
+  return find && !found.some(Boolean) ? [el("p", { class: "hint" }, `Nothing in this room is called “${room.find.trim()}”.`)] : found;
 }
 // ---- Areas: the desk, the table. Going to one takes the presenter, the lights and the live camera there
 async function goArea(a) {
@@ -443,14 +445,18 @@ function lookPart() {
       el("button", { class: "btn quiet", onclick: () => show("") }, "Stop showing it")))];
 }
 /** What the cards show, so that they are only drawn again when that changes. */
-const roomShows = () => [room.things, room.groups, room.now, room.open, room.shut, room.names, room.size, room.rooms, room.back, room.areas, room.at, room.area, (scenes.all || []).map((s) => [s.id, s.name]), room.look, studio.looks, studio.air, studio.lights.map((l) => [l.id, l.state, l.kind])];
+const roomShows = () => [room.find, room.things, room.groups, room.now, room.open, room.shut, room.names, room.size, room.rooms, room.back, room.areas, room.at, room.area, (scenes.all || []).map((s) => [s.id, s.name]), room.look, studio.looks, studio.air, studio.lights.map((l) => [l.id, l.state, l.kind])];
 function renderRoom() {
   const there = !studio.setup && room.things.some((t) => t.kind !== "person");
   $("#roomMap").classList.toggle("hidden", !there);
   $("#lightCards").classList.toggle("room-side", there);
   if (there) fill($("#roomMap"), roomShows(), mapPart); else fill($("#roomMap"), [], () => []);
   drawRoom();
+  const many = there && room.things.filter((t) => t.room === room.now).length > 4;      // few enough to see at once need no search
+  if (!many && room.find) room.find = $("#roomFind").value = "";
+  $("#roomFind").classList.toggle("hidden", !many);
   return there;
 }
+document.getElementById("roomFind").addEventListener("input", (e) => { room.find = e.target.value; studio.form = null; renderLights(); });      // the page isn't rebuilt under somebody typing, and this field is outside what is rebuilt
 new ResizeObserver(() => { if (document.getElementById("roomCanvas")) paintRoom(); }).observe(document.documentElement);
 new MutationObserver(() => { if (document.getElementById("roomCanvas")) paintRoom(); }).observe(document.documentElement, { attributeFilter: ["data-gg-theme"] });

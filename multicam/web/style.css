@@ -1190,6 +1190,7 @@ html:not(.clean) .badge.held { display: none; }   /* the strip shows it */
 .room-photos:empty { display: none; }
 .room-form textarea { width: 100%; padding: 10px 12px; font: inherit; font-size: 16px; color: var(--text); background: var(--raised-2); border: 1px solid var(--line); border-radius: var(--radius); }
 .room-list { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.room-find { min-height: 40px; padding: 4px 10px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; }
 .battery-open > .room-side { display: none; }      /* a battery's panel is in the place of the whole list */
 .room-area { position: absolute; min-height: 32px; padding: 2px 8px; border: 0; background: transparent; color: var(--accent-text); font: inherit; font-size: 14px; font-weight: 600; cursor: grab; touch-action: none; white-space: nowrap; }
 .room-map:not([data-view=top]) .room-area { transform: translate(-50%, -50%); }

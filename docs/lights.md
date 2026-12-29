@@ -19,6 +19,7 @@ The map shows your room from above, in metres, with the lights, strips, cameras 
 - The small cards show each light and how bright it is. Press one for its controls, and **Where it is** for height, turn, tilt, spread and group.
   It says in words what the light does there, such as "Lights the presenter from the front".
 - A camera can be **put on** a person, and then goes where they go.
+- With more than four things in a room, a box above the cards **finds** one by its name or its group's.
 - **Areas** are places you work in, such as the desk or the table. **Add an area**, drag it by its name and press the name to change it. Press it beside
   **We're at** when you move there: the lights that light it come on, the ones that were only for the last place go off, and with live switching on, a
   camera that sees it goes live. Which lights and cameras those are comes from the map. An area can have a look or a scene of its own instead.
