@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from . import animate, cues, homeassistant, wled
+from .air import Air, read_states
 from .batteries import PI, Batteries
 from .gone import CHANGED, DELETED, LOOK, Gone, free_name
 from .homeassistant import Home, HomeError
@@ -70,7 +71,8 @@ def text(value: Any, what: str, most: int = 40, empty: bool = False) -> str:
 def read_look(e: dict[str, Any]) -> dict[str, Any]:
     """A look from a file. KeyError, TypeError, AttributeError or LightError for one that isn't right."""
     return {"id": str(e["id"]), "name": text(e["name"], "A name"), "project": text(e["project"], "A project", empty=True),
-            "lights": {str(k): checked({}, v, "colour") for k, v in e["lights"].items()}, "animation": read_animation(e.get("animation"))}
+            "lights": {str(k): checked({}, v, "colour") for k, v in e["lights"].items()}, "animation": read_animation(e.get("animation")),
+            **({"air": air} if (air := read_states(e.get("air"))) else {})}
 
 
 def known_kind(kind: Any) -> str:
@@ -446,7 +448,8 @@ class Lights:
         self.file = folder / "lights.json" if folder else None
         self.lights: list[dict[str, Any]] = []
         # Not in a demo: that must never switch anything in a real house
-        self.home = Home(folder, lambda: {x["address"].removeprefix(HOME) for x in self.lights if x["address"].startswith(HOME)}, self._home_says) if folder else None
+        self.air = Air(self)        # blinds, fans and air conditioning
+        self.home = Home(folder, lambda: {x["address"].removeprefix(HOME) for x in self.lights if x["address"].startswith(HOME)} | self.air.entities(), self._home_says) if folder else None
         self._home_lights = HomeLights(self.home, self) if self.home else None
         self.looks: list[dict[str, Any]] = []
         self.animations: list[dict[str, Any]] = []
@@ -507,6 +510,7 @@ class Lights:
             animation = read_animation({k: v for k, v in entry.items() if k != "id"}) if isinstance(entry, dict) and entry.get("id") else None
             if animation:
                 self.animations.append({"id": str(entry["id"]), **animation})
+        self.air.read(data.get("air"))
         self._goes_on = read_animation(data.get("playing"))
 
     def _put_aside(self, why: Exception) -> None:
@@ -524,7 +528,7 @@ class Lights:
         from .vendor.meshlight.state_file import atomic_write
 
         async with self._saving:
-            data = json.dumps({"lights": self.lights, "looks": self.looks, "animations": self.animations, "playing": self.show.now or self._goes_on}, indent=2)
+            data = json.dumps({"lights": self.lights, "looks": self.looks, "animations": self.animations, "air": self.air.all, "playing": self.show.now or self._goes_on}, indent=2)
             try:
                 await asyncio.to_thread(atomic_write, self.file, data)
             except OSError as exc:
@@ -539,6 +543,7 @@ class Lights:
         self.show.halt()
         self._goes_on = None
         self._back.clear()
+        await self.air.close()
         await self._close_strips()
         if self.home:
             await self.home.close()
@@ -558,7 +563,7 @@ class Lights:
 
     def read_again(self) -> None:
         """The files were changed (carry.py). Nothing is connected now."""
-        self.lights, self.looks, self.animations = [], [], []
+        self.lights, self.looks, self.animations, self.air.all = [], [], [], []
         self._load()
         self.batteries.read_again()
 
@@ -570,7 +575,7 @@ class Lights:
             low, high = light.get("kelvin") or KELVIN.get(light["kind"], KELVIN["white"])
             out.append({**{k: light[k] for k in ("id", "name", "kind", "state")}, "status": how, "problem": words, "kelvin_range": [low, high],
                         "kit": self._kit_part(light), "home": light["address"].startswith(HOME), "strip": self._strip_part(light)})
-        return {"lights": out, "looks": self.looks, "animations": self.animations, "animation": self.show.now, "pictures": self.show.rate, "places": self.places(), "back": len(self._back), "batteries": self.batteries.to_list(), "doing": self.doing,
+        return {"lights": out, "looks": self.looks, "animations": self.animations, "animation": self.show.now, "pictures": self.show.rate, "places": self.places(), "back": len(self._back), "batteries": self.batteries.to_list(), "air": self.air.to_list(), "doing": self.doing,
                 "pretend": self.file is None, "home": self.home.shown() if self.home else None, "plugins": [p.shown() for p in self.kit.on.values() if p.device == "light"] if self.kit else []}
 
     def changed(self) -> None:
@@ -894,6 +899,7 @@ class Lights:
                     log.info("putting a strip back: %s", exc)
         if was["animation"]:
             self._play(was["animation"])
+        self.air.use(was.get("air"))
         self._save_soon()
         self.changed()
 
@@ -1029,6 +1035,8 @@ class Lights:
         home = self._home()
         for light in [x for x in self.lights if x["address"].startswith(HOME)]:
             await self.remove(light["id"])
+        for one in list(self.air.all):
+            await self.air.remove(one["id"])
         try:
             await home.forget()
         except HomeError as exc:
@@ -1036,12 +1044,12 @@ class Lights:
         self.changed()
 
     async def find_home(self) -> list[dict[str, Any]]:
-        """[{entity, name, area, kind, plug, away, added}]"""
+        """[{entity, name, area, kind, plug, air, away, added}]"""
         try:
             found = await self._home().find()
         except HomeError as exc:
             raise LightError(str(exc)) from exc
-        here = {x["address"] for x in self.lights}
+        here = {x["address"] for x in self.lights} | {HOME + e for e in self.air.entities()}
         return [{**{k: v for k, v in f.items() if k != "kelvin"}, "added": HOME + f["entity"] in here} for f in found]
 
     async def add_home(self, entity: Any) -> dict[str, Any]:
@@ -1053,6 +1061,8 @@ class Lights:
             raise LightError(str(exc)) from exc
         if not found:
             raise LightError("Home Assistant doesn't have that any more. Look again")
+        if found["air"]:
+            return await self.air.add(found)
         if any(x["address"] == HOME + found["entity"] for x in self.lights):
             raise LightError("That is here already")
         if len(self.lights) >= MOST_LIGHTS:
@@ -1186,12 +1196,13 @@ class Lights:
         if light_id not in self._work or self._work[light_id].done():
             self._work[light_id] = asyncio.get_running_loop().create_task(self._follow(light), name=f"light-{light_id}")
 
-    async def fade(self, to: dict[str, dict[str, Any]], seconds: float, animation: dict[str, Any] | None = None) -> None:
+    async def fade(self, to: dict[str, dict[str, Any]], seconds: float, animation: dict[str, Any] | None = None, air: dict[str, Any] | None = None) -> None:
         """All of these to how they should be, together, and then the animation. Cancelled, they stay as they are. One that a person changes
         meanwhile is theirs, and one that isn't here any more is left out."""
         if not to:
             return
         self._remember("")
+        self._back[-1]["air"] = air or {}      # how the blinds and fans were that move with it
         self._halt()
         await self._fade(to, seconds)
         if animation:
@@ -1223,6 +1234,27 @@ class Lights:
         for light in self.lights:
             if not self.show.has(light["id"]):
                 self._set(light, {"on": on})
+        self.changed()
+
+    def switch(self, on: list[str], off: list[str]) -> None:
+        """Some on, as they were last, and some off, as one change."""
+        self._no_more_coming()
+        self._remember("")
+        for light in self.lights:
+            if light["id"] in on or light["id"] in off:
+                self._set(light, {"on": light["id"] in on})
+        self.changed()
+
+    def set_only(self, ids: Any) -> None:
+        """These on, as they were last, and every other light off."""
+        here = {x["id"] for x in self.lights}
+        if not isinstance(ids, list) or not ids or not all(isinstance(i, str) and i in here for i in ids):
+            raise LightError("only is a list of the ids of lights")
+        self._no_more_coming()
+        self._remember("")
+        for light in self.lights:
+            if light["state"]["on"] != (light["id"] in ids):
+                self._set(light, {"on": light["id"] in ids})
         self.changed()
 
     def _say(self, light: dict[str, Any], how: str, words: str = "") -> None:
@@ -1359,8 +1391,9 @@ class Lights:
                 return look
         raise LightError("That look isn't here any more")
 
-    async def save_look(self, name: Any, project: Any = "", replace: bool = False, over: dict[str, Any] | None = None) -> dict[str, Any]:
-        """``over``: the look it takes the place of."""
+    async def save_look(self, name: Any, project: Any = "", replace: bool = False, over: dict[str, Any] | None = None,
+                        air: Any = None) -> dict[str, Any]:
+        """``over``: the look it takes the place of. ``air``: the ids of the blinds, fans and air conditioners it has too. None: those it had."""
         name, project = text(name, "The name"), text(project or "", "The project", empty=True)
         if not self.lights:
             raise LightError("Add a light first")
@@ -1368,36 +1401,49 @@ class Lights:
         same = over or next((x for x in self.looks if (x["name"].casefold(), x["project"].casefold()) == (name.casefold(), project.casefold())), None)
         if same and not replace:
             raise LookThere(f"There is a look called {same['name']} already")
+        here = {x["id"] for x in self.air.all}
+        its = self.air.now([i for i in (same or {}).get("air", {}) if i in here] if air is None else air)
         if same:
             await self.gone.keep(LOOK, CHANGED, same)
             same.update(lights=now, animation=animation)
+            same.pop("air", None)
         elif len(self.looks) >= MOST_LOOKS:
             raise LightError(f"Up to {MOST_LOOKS} looks")
         else:
             same = {"id": uuid.uuid4().hex[:8], "name": name, "project": project, "lights": now, "animation": animation}
             self.looks.append(same)
+        if its:
+            same["air"] = its
         await self.save()
         self.changed()
         return same
 
-    def use_look(self, look_id: str, seconds: Any = 0) -> None:
-        """Lights added since the look was saved stay as they are. ``seconds``: how slowly it comes."""
+    def use_look(self, look_id: str, seconds: Any = 0, only: Any = False, air: bool = True, filming: bool = False) -> list[str]:
+        """Lights that aren't in the look stay as they are, or with ``only`` go off. ``seconds``: how slowly it comes. ``air``: its blinds and
+        fans too, which a script never moves. ``filming``: for a part. Returns what to say about those."""
         look, here = self.look(look_id), {x["id"]: x for x in self.lights}
+        if not isinstance(only, bool):
+            raise LightError("only is true or false")
+        states = {**({i: {"on": False} for i in here} if only else {}), **look["lights"]}
         if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or not 0 <= seconds <= SLOWEST:
             raise LightError(f"A look can take from 0 to {SLOWEST} seconds")
         if seconds:
             self._no_more_coming()
-            to = {i: copy.deepcopy(state) for i, state in look["lights"].items() if i in here}
-            self._coming = asyncio.get_running_loop().create_task(self.fade(to, seconds, copy.deepcopy(look.get("animation"))), name="look")
-            return
+            to = {i: copy.deepcopy(state) for i, state in states.items() if i in here}
+            was, notes = self.air.use(look.get("air") if air else None, filming)
+            self._coming = asyncio.get_running_loop().create_task(self.fade(to, seconds, copy.deepcopy(look.get("animation")), was), name="look")
+            return notes
         self._remember("")
         self._halt()
-        for light_id, state in look["lights"].items():
+        for light_id, state in states.items():
             if light_id in here:
                 self._set(here[light_id], state)
         if look.get("animation"):
             self._play(look["animation"])
+        was, notes = self.air.use(look.get("air") if air else None, filming)
+        self._back[-1]["air"] = was
         self.changed()
+        return notes
 
     def _no_more_coming(self) -> None:
         task, now = self._coming, asyncio.current_task()
@@ -1481,7 +1527,7 @@ class Lights:
 
     def _do_cue(self, cue: cues.Cue, seconds: float) -> None:
         if cue.look:
-            self.use_look(cue.look["id"], seconds)
+            self.use_look(cue.look["id"], seconds, air=False)
             return
         lights = [x for x in self.lights if x["id"] in cue.lights] if cue.lights else list(self.lights)
         if cue.animation or cue.motion:
@@ -1711,6 +1757,7 @@ class Lights:
     async def close(self) -> None:
         """The lights stay as they are. A strip goes on with its own effect, and an animation goes on when Multicam is back."""
         await self._end_cues()
+        await self.air.close()
         playing = copy.deepcopy(self.show.now)
         for light_id in self.show.halt():
             light = next((x for x in self.lights if x["id"] == light_id), None)

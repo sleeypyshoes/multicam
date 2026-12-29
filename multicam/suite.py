@@ -93,6 +93,23 @@ async def asks_at() -> dict[str, Any]:
     return {"port": port, "path": path} if isinstance(path, str) and re.fullmatch(r"/[a-z-]{1,40}", path) else {}
 
 
+async def pi_battery() -> dict[str, Any] | None:
+    """{percent, plugged, low, minutes_left} of the battery that is built into this Pi, as the PiPrompter on it says. None: it has none."""
+    port = _read(shared_folder() / "running" / "piprompter.json").get("port")
+    if not isinstance(port, int) or not 0 < port < 65536:
+        return None
+    try:
+        async with (aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=2)) as http,
+                    http.get(f"http://127.0.0.1:{port}/ups", allow_redirects=False) as r):
+            said = await r.json(content_type=None)
+    except (aiohttp.ClientError, asyncio.TimeoutError, OSError, ValueError):
+        return None
+    if not isinstance(said, dict) or said.get("available") is not True or not isinstance(said.get("battery"), (int, float)):
+        return None
+    left = said.get("minutes_left")
+    return {"percent": round(said["battery"]), "plugged": said.get("plugged") is True, "low": said.get("low") is True, "minutes_left": left if isinstance(left, (int, float)) else None}
+
+
 async def studio(show: bool = False) -> dict[str, Any]:
     """{port, open} of GORILLAGEAR Studio if it is running on this computer, or {}. ``open``: other devices may use it too.
     ``show``: also ask it to bring its own window forward, and say in ``shown`` whether it did."""

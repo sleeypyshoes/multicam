@@ -25,6 +25,7 @@ from . import suite
 from .gone import CHANGED, DELETED, SCENE, free_name
 from .kit import Kit, KitError, LiveThere
 from .kit.moves import HAND, LATE, SETTLE, STEP, eased
+from .air import read_states
 from .kit.worker import number
 from .lights import LightError, Lights, checked, read_animation, text
 
@@ -62,7 +63,8 @@ def read_scene(e: dict[str, Any]) -> dict[str, Any]:
             "animation": read_animation(e.get("animation")) if lights else None,
             "places": None if places is None else {str(d): {str(k): float(v) for k, v in at.items() if number(v)} for d, at in places.items()},
             "live": str(e["live"] or ""), "seconds": fade(e["seconds"]), "plays": str(e.get("plays") or ""),
-            "pictures": [str(c) for c in e.get("pictures") or [] if ID.fullmatch(str(c))], "room": e.get("room") is True, "saved": int(e["saved"])}
+            "pictures": [str(c) for c in e.get("pictures") or [] if ID.fullmatch(str(c))], "room": e.get("room") is True, "saved": int(e["saved"]),
+            **({"air": air} if (air := read_states(e.get("air"))) else {})}
 
 
 def fade(value: Any) -> float:
@@ -176,7 +178,8 @@ class Scenes:
                 if d.ready and d.worker and "move" in d.worker.can and d.worker.at}
 
     async def keep(self, data: dict[str, Any]) -> dict[str, Any]:
-        """How everything is now. {name, project?, lights, kit, live: whether each is part of it, seconds, id?: the scene it replaces, replace?}"""
+        """How everything is now. {name, project?, lights, kit, live: whether each is part of it, seconds, id?: the scene it replaces, replace?,
+        air?: the ids of the blinds, fans and air conditioners in it. Without: those it had}"""
         name, project = text(data.get("name"), "The name"), text(data.get("project") or "", "The project", empty=True, most=80)
         seconds = fade(data.get("seconds", 2))
         old = self.get(data["id"]) if data.get("id") else None
@@ -194,7 +197,11 @@ class Scenes:
                  "animation": copy.deepcopy(self._lights.show.now) if lights else None,
                  "live": live.id if data.get("live") is True and switcher.on and live else "", "seconds": seconds,
                  "plays": old["plays"] if old else "", "pictures": [], "room": old["room"] if old else False, "saved": int(time.time() * 1000)}
-        if not scene["lights"] and not scene["places"] and not scene["live"]:
+        here = {x["id"] for x in self._lights.air.all}
+        air = self._lights.air.now(data["air"] if "air" in data else [i for i in (old or {}).get("air", {}) if i in here])
+        if air:
+            scene["air"] = air
+        if not scene["lights"] and not scene["places"] and not scene["live"] and not air:
             raise LightError("There is nothing in it. Add a light, a slider or a gimbal, or turn on live switching")
         if not old and len(self.scenes) >= MOST:
             raise LightError(f"Up to {MOST} scenes")
@@ -390,8 +397,8 @@ class Scenes:
     def _camera_on(self, device_id: str) -> str:
         return self._kit.get(device_id).camera
 
-    async def go(self, scene_id: Any) -> None:
-        """Sets off, and answers at once. LiveThere: the live camera has to move and stay live, and the person is asked first."""
+    async def go(self, scene_id: Any, filming: bool = False) -> None:
+        """Sets off, and answers at once. ``filming``: for a part, so its blinds go back when filming is over. LiveThere: the live camera has to move and stay live, and the person is asked first."""
         scene, s, moves = self.get(scene_id), self._m.switcher, self._kit.moves
         notes: list[str] = []
         to = self._way(scene, notes)
@@ -433,14 +440,16 @@ class Scenes:
         last = {d for d in to if was and target and target is not was and self._camera_on(d) == was.id}
         self.going, self.notes, self.stopped = {"id": scene["id"], "phase": "first"}, notes, False
         orders = {d: self._kit.get(d).order for d in to}
-        self._task = asyncio.create_task(self._go(scene, to, last, was, target, orders), name=f"scene-{scene['id']}")
+        self._task = asyncio.create_task(self._go(scene, to, last, was, target, orders, filming), name=f"scene-{scene['id']}")
         self.changed()
 
-    async def _go(self, scene: dict[str, Any], to: Places, last: set[str], was: Any, target: Any, orders: dict[str, int]) -> None:
+    async def _go(self, scene: dict[str, Any], to: Places, last: set[str], was: Any, target: Any, orders: dict[str, int], filming: bool) -> None:
         s = self._m.switcher
+        was_air, said = self._lights.air.use(scene.get("air"), filming)
+        self.notes += said
         try:
             async with asyncio.TaskGroup() as together:
-                together.create_task(self._lights.fade(scene["lights"] or {}, scene["seconds"], scene.get("animation")))
+                together.create_task(self._lights.fade(scene["lights"] or {}, scene["seconds"], scene.get("animation"), was_air))
                 moved = together.create_task(self._move({d: at for d, at in to.items() if d not in last}, scene["seconds"], orders))
             astray = moved.result()
             if target:
@@ -588,6 +597,8 @@ class Scenes:
     # ----- a running order, from Studio -------------------------------------------
     async def set_order(self, data: Any) -> None:
         self.order = read_order(data)
+        if not self.order or not self.order["part"]:      # filming is over
+            self._lights.air.filming(False)
         await self.save()
         self.changed()
 
@@ -602,7 +613,7 @@ class Scenes:
             if not any(s["id"] == part["scene"] for s in self.scenes):
                 raise LightError(f"The scene {part['scene_name'] or 'for this part'} isn't on this computer")
             try:
-                await self.go(part["scene"])
+                await self.go(part["scene"], filming=True)
             except LiveThere as exc:
                 if tell:
                     raise
@@ -610,8 +621,10 @@ class Scenes:
         elif part["look"]:
             if not any(x["id"] == part["look"] for x in self._lights.looks):
                 raise LightError(f"The look {part['look_name'] or 'for this part'} isn't on this computer")
-            self._lights.use_look(part["look"])
+            if notes := self._lights.use_look(part["look"], filming=True):
+                out["notes"] = notes
         self.order["part"] = part["id"]
+        self._lights.air.filming(True)
         self.changed()
         await self.save()
-        return {"told": await suite.film(self.order["project"], part["id"])} if tell else out
+        return {**out, "told": await suite.film(self.order["project"], part["id"])} if tell else out

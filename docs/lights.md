@@ -1,17 +1,55 @@
 # Studio lights
 
-**Lights** in the top bar turns SmallRig lights on and off, and sets their brightness, warmth and (on colour lights) colour. **Save this look**
+**Room** in the top bar turns SmallRig lights on and off, and sets their brightness, warmth and (on colour lights) colour. **Save this look**
 keeps how every light is set, for one project or for any, and brings it back with one tap. Every screen shows the same.
 
 It is for SmallRig lights that work with the SmallGoGo app over Bluetooth. The computer that runs Multicam needs Bluetooth and must be near them.
 
+## The room
+
+The map shows your room from above, in metres, with the lights, strips, cameras and people in it. Each light faces where it points, in its own colour.
+
+- **Drag** anything to where it really is. Until then it has a dashed ring. The round handle turns it. The arrow keys move what's chosen.
+- **Drag an empty part** to spin the room round in 3D, and use the scroll wheel to zoom. **From the side**, dragging sets heights.
+- **Names** shows what everything is called. The button beside it sets the room's name and size, and adds people, cameras and other rooms.
+- **Setting it up**: press the button with the room's name for its size. There you can also say in your own words where things are, and add up to 6 photos
+  of the room. Then ask the AI you connected to "set up my room": it reads them and places everything, and you drag what isn't right. An AI you connect can
+  see these photos. They stay on this computer, and removing one deletes it.
+- **Undo on the map** takes back the last change to the map, up to 30 times. It never changes a light.
+- The small cards show each light and how bright it is. Press one for its controls, and **Where it is** for height, turn, tilt, spread and group.
+  It says in words what the light does there, such as "Lights the presenter from the front".
+- A camera can be **put on** a person, and then goes where they go.
+- With more than four things in a room, a box above the cards **finds** one by its name or its group's.
+- **Areas** are places you work in, such as the desk or the table. **Add an area**, drag it by its name and press the name to change it. Press it beside
+  **We're at** when you move there: the lights that light it come on, the ones that were only for the last place go off, and with live switching on, a
+  camera that sees it goes live. Which lights and cameras those are comes from the map. An area can have a look or a scene of its own instead.
+- **Show a look on the map** shows how a look would be, and what it would change, before anything in the room does. Then **Go to this look**, or
+  **All off except this** if lights that aren't in it are on. A light's own card has **All off except this** too.
+- **On the map** hides what you don't want to see there. It is still on its card.
+
+The map is only a picture: moving a light on it doesn't move or switch the real one.
+
+### As a list
+
+**Map** and **List**, at the top, show the same room two ways. The list has one line for each light and device: its name, what it is doing, where
+it comes from, a slider and its switch. It stays the way you left it.
+
+- The arrow at the start of a line opens its controls under it, and points down while they are open. A group's arrow folds the whole group away.
+- **Drag a line** by its name to change the order, or onto another group's heading to move it there. Under a finger, the three dots have **Move up**,
+  **Move down** and **Move to** for the same.
+- **A right-click**, or the three dots, has the rest: on and off, **All off except this**, taking it off the map, and removing it.
+- **New group** makes a group of your own, such as "Desk". Removing a group puts what was in it back where it came with.
+- **Order** sorts by name, or with what is on first, without changing your own order.
+
+**Add a device**, beside it, is the one place to add anything: from Home Assistant, a light nearby, or an LED strip.
+
 ## Adding a light
 
 1. A light works with one app at a time. Close SmallGoGo, then hold RESET on the light for 5 seconds. (Removing it in the app may not free it.)
-2. In Multicam: Lights, **Add a light**. Pick the light, name it and say whether it can do colour.
+2. In Multicam: Room, **Add a device**, **Nearby**, **Add a light**. Pick the light, name it and say whether it can do colour.
 3. Two lights that look the same in the list: switch one off at the plug, add the other, then switch it back on.
 
-To go back to SmallGoGo: Lights, **Set up**, **Remove**, then add it in SmallGoGo.
+To go back to SmallGoGo: Room, **Set up**, **Remove**, then add it in SmallGoGo.
 
 `python tools/ask_lights.py FOLDER` shows what your lights answer, for a kind that shows "the light didn't answer" though it obeys.
 `python tools/find_lights.py` only listens, and says which lights this computer hears.
@@ -20,9 +58,10 @@ To go back to SmallGoGo: Lights, **Set up**, **Remove**, then add it in SmallGoG
 
 If you have [Home Assistant](https://www.home-assistant.io), the lights in it can sit beside your studio lights, in looks and scenes too.
 
-1. Lights, **Set up**, **Add from Home Assistant**. Type in the address you open it with at home.
+1. Room, **Add a device**. Type in the address you open Home Assistant with at home.
 2. In Home Assistant, press your name, then Security, then **Create token** at the bottom. Paste that key in Multicam. This is once per computer.
-3. Press **Add** beside each light you want, by room. A lamp on a smart plug is under Plugs and switches.
+3. Press **Add** beside each light you want, by room. The box finds one by its name or its room, and **Lights**, **Blinds**, **Fans and air** and
+   **Plugs** show one kind. A lamp on a smart plug is under Plugs and switches. **Undo** beside what you just added takes it out again.
 
 **Only what you add is used.** Home Assistant can't limit a key to some lights, so Multicam does: it doesn't listen to anything you didn't
 add, or switch it. Locks, heating and the like are never offered. The key is in `home-assistant.json` beside `config.json`. No page, log or
@@ -33,13 +72,27 @@ linked computer gets it, and it is only sent to an address on your home network.
 A light changed in Home Assistant, or at the wall, changes here too. Fades go in steps of half a second, which a Zigbee network can keep
 up with, and lights that can glide between the steps. More than one computer can use the same Home Assistant.
 
+### Blinds, fans and air conditioning
+
+The same list offers your blinds, curtains and shutters, fans, and air conditioners. Each you add
+gets a card on the Room page: a blind opens, closes, stops or goes to a height, a fan goes on and off and to a speed, and air conditioning
+on and off, to a mode and a temperature. A blind is a line on its wall on the map; a fan and air conditioning aren't drawn unless you ask.
+
+- **In a look or a scene** only when you tick it there. Nothing is ticked for you.
+- **Nothing moves by itself during a recording.** A look that comes on from a script, or while a camera records, leaves blinds, fans and air
+  conditioning as they are and says so. Pressing a card yourself always works.
+- **Filming a part** sets them as its scene says, and when you stop filming and no camera records, the blinds go back as they were.
+- A blind that never got there says so on its card.
+
+Garage doors, gates, doors, locks and heating are never offered.
+
 ## LED strips
 
 A strip on a [WLED](https://kno.wled.ge) controller (such as the QuinLED Dig-Quad) has more than a lamp: its effect, speed, intensity, palette, a
 second and third colour, and under **More** what else the effect has, turning it round, mirroring it, holding it still, and listening to sound. **No effect** takes the effect off, and while you try several, **Cancel** goes back to the one you had.
 
 - **From Home Assistant**: add the strip like any lamp. Multicam finds out where its controller is and talks to it directly.
-- **Without it**: Lights, **Set up**, **Add an LED strip (WLED)**, and type in the controller's address.
+- **Without it**: Room, **Add a device**, **LED strip**, **Add an LED strip (WLED)**, and type in the controller's address.
 - **Set up** also has the first and last LED of each strip, for a strip that begins or ends in the wrong place.
 
 A controller that can't be reached is still a lamp through Home Assistant, without effects.
@@ -50,8 +103,8 @@ A controller that can't be reached is still a lamp through Home Assistant, witho
 Take turns or Breathe. The lights that are on take part. Say how slow, how strong and which colours, and give it a name to bring it back.
 A travelling glow can be **Two, in opposite directions**, each in its own colour. **None**, or pressing the one that is on again, stops it. Looks and scenes keep the animation that is on. A lamp in it can still be turned up or down; a new effect, or off, takes it out.
 
-**Where they are** is a plan of the room as you see it from the front. Drag each light to its place, and a strip by its two ends. A glow then
-goes from one light to the next as they really stand. An AI that is connected can also make an animation of its own, step by step.
+Where the lights are on the map of the room is what an animation goes by: a glow runs from one light to the next as they really stand. An AI
+that is connected can also make an animation of its own, step by step.
 
 Multicam plays it, so it goes on only while Multicam runs. A strip gets a colour for each LED up to 30 times a second, and fewer if its
 controller answers slowly: each picture waits until the ones before it were taken in, so none pile up. A lamp in Home Assistant gets
@@ -80,9 +133,10 @@ A look, or an animation, that is called the same as one of these comes first.
 
 ## Batteries
 
-**Add a battery**, on the Lights page, looks for SmallRig V-lock batteries with Bluetooth that are on and close by. Only the ones you pick are kept.
+**Add a battery**, on the Room page, looks for SmallRig V-lock batteries with Bluetooth that are on and close by. Only the ones you pick are kept.
 Give each a name, and say what it powers: a light, a camera, something a plug-in controls, the Pi and prompter, or nothing, for a spare. Tap one to
-change that or to remove it, with Undo. One battery is on one thing, so when you put another on it, the first becomes a spare.
+change that or to remove it, with Undo. On a Pi with a battery of its own, that one is
+there too, only to see. One battery is on one thing, so when you put another on it, the first becomes a spare.
 
 Each is read again every 5 minutes, and every page says so once when one falls to 15% or less, with its name and what it is on. A level from before, of
 one that isn't heard now, warns of nothing. A light shows the charge of its battery on its card. It only reads, and holds a battery for a second or so each
@@ -95,6 +149,7 @@ time, so SmallRig's app can still use it.
 | RC 100C, RC 100B | Real ones, from a Windows laptop: on and off, brightness, warmth, and colour on the 100C. Each says its own model, so Multicam knows which can do colour |
 | RC 120B | Another project, [Lumen](https://github.com/moorew/lumen), controls a real one the same way. Not tried with Multicam |
 | Home Assistant 2026.12.3 | The real program with its own demo lights: finding, on and off, brightness, white, colour and fades. Not with lamps in a real home yet |
+| Blinds, fans, air conditioning | Only a made-up Home Assistant (`tests/fake_home.py`). Not a real blind, fan or air conditioner yet |
 | WLED 16.0.1 | Only a made-up controller (`tests/fake_wled.py`), written from WLED's own source. Not a real strip yet |
 | A made-up light | The whole protocol, in `tests/test_lights.py` |
 
@@ -118,18 +173,21 @@ over and gives each computer an address of its own ([carry.md](carry.md)).
 | `POST /api/lights/find` | `{found: [{key, name, signal, free}]}` |
 | `POST /api/lights` | `{key, name, kind: "white" or "colour"}` |
 | `POST /api/lights/{id}/state` | any of `{on, mode, brightness, kelvin, hue, saturation}` |
-| `POST /api/lights/all` | `{on}` |
+| `POST /api/lights/all` | `{on}`, or `{only: [ids]}`: these on, as they were last, and every other light off |
 | `POST /api/lights/check` | asks each light how it is set |
 | `PATCH`, `DELETE /api/lights/{id}` | `{name, kind}`, the kind only to put it right; `?force=1` forgets a light that can't be reached |
 | `GET /api/lights/home` | what Home Assistant has: `{found: [{entity, name, area, kind, plug, away, added}]}` |
 | `POST`, `DELETE /api/lights/home` | `{url, token}`: connects. Both are needed every time, so nobody can have a kept key sent elsewhere. Delete: forgets it, and its lights |
 | `POST /api/lights/home/add` | `{entity}`: one that was found |
+| `POST /api/air/{id}/state` | a blind `{open: 0 to 100}` or `{stop: true}`, a fan `{on, speed}`, air conditioning `{on, mode, temp}`. They are `air` in `GET /api/lights` |
+| `PATCH`, `DELETE /api/air/{id}` | `{name}`; delete takes it off the page and leaves it in Home Assistant as it is |
 | `POST /api/batteries/find` | the batteries nearby: `{found: [{key, model, percent, id}]}`, with the id of one that is ours already. Adds none |
 | `POST /api/batteries` | `{key, name, powers}`: adds one that was found. `powers` is the id of a light, a camera or a plug-in's device, `pi`, or empty for a spare |
+| `GET /api/batteries/pi` | the battery built into this Pi, from the PiPrompter on it: `{battery: {percent, plugged, low, minutes_left}}`, or null |
 | `POST /api/batteries/check` | reads the ones it has. They are in `batteries` of `GET /api/lights`: `{id, name, powers, model, percent, celsius, at, low, missed}`. `powers` is null for one from an older version |
 | `PATCH`, `DELETE /api/batteries/{id}` | `{name, powers}`, either or both. `POST /api/batteries/{id}/restore` undoes a removal |
 | `POST /api/looks` | `{name, project, replace}`; 409 if there is one of that name. `{scene, name}`: the lights of a scene |
-| `POST /api/looks/{id}/use` | `{seconds}`: how slowly it comes, up to 60. Without it, at once |
+| `POST /api/looks/{id}/use` | `{seconds, only}`: how slowly it comes, up to 60. Without it, at once. `only: true` switches off the lights that aren't in it |
 | `POST /api/lights/cue` | what a mark in a script asks for: `{look: its name, or a colour or an animation as above, seconds}` or `{flash: true}`. 400 if it is none of these, or no light is on. `before`: the marks before it, when the reader didn't come past them, so that a colour on one light stands on the look it belongs with |
 | `POST /api/lights/cue/check` | `{names}`: `{unknown: {name: why}, looks, colours, animations, lights}`, which marks can't be done, and what to offer |
 | `POST /api/looks/{id}/copy` | `{project}`: another of it, there or in its own project. Answers with its `id` and `name` |
@@ -142,6 +200,11 @@ over and gives each computer an address of its own ([carry.md](carry.md)).
 | `POST /api/lights/still` | stops it. Each light goes back to its own colour or effect |
 | `POST /api/lights/back` | as it was before the last change |
 | `PUT /api/lights/places` | `{light id: [x, y]}`, or for a strip `[x, y, x, y]` from its first LED to its last. From 0 to 1, from the top left |
+| `GET /api/room` | `{rooms: [{id, name, w, d, h}], now, groups, things, areas: [{id, room, name, x, y, w, d, look, scene, lights, cameras}], at, back}`, also in the `/ws` snapshot and sent as `{type: "room"}`. In metres: `x` from the left, `y` from the back wall, `z` up. `yaw` 0 faces the back wall, 90 the right, 180 the front; `tilt` is up from level. A thing's `says` is what a light does there, in words |
+| `POST /api/room` | any of `{things: {id: {x, y, z, yaw, tilt, spread, len, point_at, room, worn, shown, pic, group, name}}, room, now, add: {room, area, person, camera or group}, area: {id, name, x, y, w, d, look, scene}, remove, group, order}`: all of it or none. `point_at` is the id of a thing, `worn` that of a person. Answers with `made`, the ids of what was added |
+| `POST /api/room/{id}/photos` | a JPEG of that room, up to 6 MB. `{photo: its id}`. `GET` and `DELETE /api/room/photos/{photo}` (`.jpg` for the picture). A room's `photos` are the ids, and its `about` is what the person said in words |
+| `POST /api/room/areas/{id}/go` | "We're at the table now". Answers with `{name, look, scene, on, off, live, notes}`: the names of the lights that came on and went off, and the camera that is live |
+| `POST /api/room/back` | the map as it was before the last change |
 | `POST /api/animations` | `{name, replace}` saves the one that is on, or `animation` if it is given; 409 if there is one of that name |
 | `POST /api/animations/{id}/use`, `DELETE /api/animations/{id}` | |
 

@@ -2,7 +2,7 @@
 // The computer that runs Multicam talks to the lights (lights.py); this only shows and asks.
 "use strict";
 
-const studio = { lights: [], looks: [], batteries: [], low: null, doing: "", pretend: false, plugins: [], found: null, adding: null, withPlugin: "", naming: false, setup: false, dragging: "",
+const studio = { lights: [], looks: [], batteries: [], air: [], low: null, doing: "", pretend: false, plugins: [], found: null, adding: null, withPlugin: "", naming: false, setup: false, dragging: "",
   animations: [], animation: null, places: {}, back: 0,      // what shows.js draws
   home: null, homeOpen: false, homeKey: false, homeFound: null, homeBusy: "" };      // Home Assistant: {linked, url, problem}, and what is open of its part
 const lightsOpen = () => !$("#lightSheet").classList.contains("hidden");
@@ -11,6 +11,7 @@ function openLights() {
   $("#lightSheet").classList.remove("hidden");
   renderLights();
   if (studio.lights.length) api("POST", "/api/lights/check").catch((e) => toast(e.message, "error"));
+  askPiBattery();
   if (studio.batteries.length) api("POST", "/api/batteries/check").catch((e) => toast(e.message, "error"));
 }
 function closeLights() {
@@ -21,7 +22,7 @@ function closeLights() {
 }
 function takeLights(msg) {
   const known = studio.batteries.map((b) => b.id);      // one that is added while it is low says so on its card
-  Object.assign(studio, { lights: msg.lights, looks: msg.looks, batteries: msg.batteries, doing: msg.doing, pretend: msg.pretend, plugins: msg.plugins || [], home: msg.home || null,
+  Object.assign(studio, { lights: msg.lights, looks: msg.looks, batteries: msg.batteries, air: msg.air || [], doing: msg.doing, pretend: msg.pretend, plugins: msg.plugins || [], home: msg.home || null,
     animations: msg.animations || [], animation: msg.animation || null, places: msg.places || {}, back: msg.back || 0 });
   // Said once when a battery gets low, on every page, and which battery that is: it may be on a shelf, far from any screen.
   // Those already low when the page opens only show here. One that isn't heard for a while and comes back as low was said already
@@ -102,7 +103,7 @@ function lookRows() {
   const projects = [...new Set(studio.looks.map((l) => l.project))].sort((a, b) => a.localeCompare(b));
   return projects.map((project) => el("div", { class: "look-group" }, el("span", { class: "hint" }, project || (projects.length > 1 ? "For any project" : "")),
     el("div", { class: changingLooks() ? "light-cards" : "choices" }, studio.looks.filter((l) => l.project === project).map((look) => changingLooks() ? lookCard(look)
-      : el("button", { class: "btn", onclick: () => lightsApi("POST", `/api/looks/${look.id}/use`, { seconds: lookSeconds() }) }, look.name)))));
+      : el("button", { class: "btn", onclick: async () => airNotes(await lightsApi("POST", `/api/looks/${look.id}/use`, { seconds: lookSeconds() })) }, look.name)))));
 }
 // How slowly a look comes when it is pressed here: this screen's own choice
 const LOOK_TIMES = [["0", "At once"], ["1", "Over 1 second"], ["3", "Over 3 seconds"], ["5", "Over 5 seconds"], ["10", "Over 10 seconds"], ["30", "Over 30 seconds"]];
@@ -131,7 +132,7 @@ async function lookAgain(look) {
 async function saveLook(form, replace = false) {
   const name = form.elements.look.value, project = form.elements.project.value;
   try {
-    await api("POST", "/api/looks", { name, project, replace });
+    await api("POST", "/api/looks", { name, project, replace, air: airTicked(form) });
   } catch (e) {
     if (e.data?.exists && await ask(`${e.message}. Replace it with how the lights are now?`, "Replace")) return saveLook(form, true);
     if (!e.data?.exists) toast(e.message, "error");
@@ -153,6 +154,7 @@ function lookForm() {
     el("label", {}, "Name of this look", el("input", { name: "look", maxlength: 40, required: "", placeholder: "e.g. Interview, Product" })),
     el("label", {}, "Project, if it is for one", el("input", { name: "project", maxlength: 40, list: "lookProjects" })),
     el("datalist", { id: "lookProjects" }, [...new Set(studio.looks.map((l) => l.project))].filter(Boolean).map((p) => el("option", { value: p }))),
+    studio.air.length ? el("fieldset", { class: "scene-keeps" }, el("legend", {}, "What this look sets, beside the lights"), airTicks()) : null,
     el("div", { class: "form-actions" }, el("button", { class: "btn quiet", type: "button", onclick: () => { studio.naming = false; renderLights(); } }, "Cancel"),
       el("button", { class: "btn primary", type: "submit" }, "Save look")));
 }
@@ -200,7 +202,7 @@ async function removeLight(light) {
 
 // ----- Home Assistant: connected once, then only what is picked here is ever used -----
 const HOME_ADDRESS = "http://homeassistant.local:8123";
-const HOME_CAN = { colour: "White and colour", white: "White, warm to cool", dim: "Brightness only", switch: "On and off only" };
+const HOME_CAN = { colour: "White and colour", white: "White, warm to cool", dim: "Brightness only", switch: "On and off only", blind: "Blind or curtain", fan: "Fan", air: "Air conditioning" };
 async function homeDo(busy, method, path, body) {
   Object.assign(studio, { homeBusy: busy });
   renderLights();
@@ -232,8 +234,8 @@ async function addFromHome(f) {
   renderLights();
 }
 async function unlinkHome() {
-  const its = studio.lights.filter((l) => l.home).length;
-  if (!await ask(`Disconnect Home Assistant? Its access key is deleted from this computer${its ? `, and its ${its === 1 ? "light leaves" : `${its} lights leave`} this page, your looks and your scenes` : ""}. Nothing changes in Home Assistant.`, "Disconnect")) return;
+  const its = studio.lights.filter((l) => l.home).length + studio.air.length;
+  if (!await ask(`Disconnect Home Assistant? Its access key is deleted from this computer${its ? `, and ${its === 1 ? "what you added from it leaves" : `the ${its} things you added from it leave`} this page, your looks and your scenes` : ""}. Nothing changes in Home Assistant.`, "Disconnect")) return;
   if (await homeDo("leaving", "DELETE", "")) Object.assign(studio, { homeOpen: false, homeFound: null });
   renderLights();
 }
@@ -262,11 +264,13 @@ function homePart() {
   f.added ? el("span", { class: "hint home-added" }, "Added") : el("button", { class: "btn", ...(studio.homeBusy ? { disabled: "" } : {}), "aria-label": `Add ${f.name}`, onclick: () => addFromHome(f) }, "Add"));
   const found = studio.homeFound || [];
   const rooms = (list) => [...new Set(list.map((f) => f.area))].flatMap((area) => [el("h4", {}, area || "No room"), ...list.filter((f) => f.area === area).map(row)]);
-  const lamps = found.filter((f) => !f.plug), plugs = found.filter((f) => f.plug);
+  const lamps = found.filter((f) => !f.plug && !f.air), air = found.filter((f) => f.air), plugs = found.filter((f) => f.plug);
   return [el("section", { class: "home-pick" }, el("h3", {}, "From Home Assistant"),
     el("p", { class: "hint" }, studio.homeBusy === "finding" ? "Looking…" : "Only what you add can be used here, in your scenes, or by an AI you've connected. The rest of your home is left alone."),
-    studio.homeFound && !found.length ? el("p", { class: "empty-note" }, "Home Assistant has no lights or plugs") : null,
+    studio.homeFound && !found.length ? el("p", { class: "empty-note" }, "Home Assistant has no lights, plugs, blinds or fans") : null,
     ...rooms(lamps),
+    air.length ? el("details", { ...(studio.homeAir ? { open: "" } : {}), ontoggle: (e) => { studio.homeAir = e.target.open; } }, el("summary", {}, "Blinds, fans and air conditioning"),
+      el("p", { class: "hint" }, "Garage doors, gates and doors are never listed. If a blind is missing, open it in Home Assistant and set Show as to Blind."), ...rooms(air)) : null,
     plugs.length ? el("details", { ...(studio.homePlugs ? { open: "" } : {}), ontoggle: (e) => { studio.homePlugs = e.target.open; } }, el("summary", {}, "Plugs and switches"),
       el("p", { class: "hint" }, "For a lamp on a smart plug. All off, and your scenes, switch it off too, so never add one that a computer or a drive is on."), ...rooms(plugs)) : null,
     el("div", { class: "choices" }, el("button", { class: "btn", onclick: () => { Object.assign(studio, { homeOpen: false, homeFound: null }); renderLights(); } }, "Done"),
@@ -274,7 +278,7 @@ function homePart() {
       el("button", { class: "btn quiet", onclick: unlinkHome }, "Disconnect")))];
 }
 
-function addPart() {
+function nearPart(alone = false) {
   const plugin = studio.plugins.find((p) => p.id === studio.withPlugin);
   if (plugin) return kitForm(plugin, { title: `Add with ${plugin.name}`, yes: "Add light", done: () => { studio.withPlugin = ""; renderLights(); },
     save: (name, options) => kitApi("POST", "", { plugin: plugin.id, name, options }) });
@@ -291,34 +295,37 @@ function addPart() {
     el("button", { class: "btn wide", ...(studio.doing ? { disabled: "" } : {}), onclick: findLights }, icon("plus"), studio.doing === "finding" ? "Looking…" : "Add a light"),
     studio.found && !rows.length ? el("p", { class: "empty-note" }, "No lights found. Switch the light on, bring it close, and close SmallGoGo on your phone") : null,
     el("div", { class: "found" }, rows),
-    studio.plugins.map((p) => el("button", { class: "btn wide", onclick: () => { studio.withPlugin = p.id; renderLights(); $("#lightAdd input")?.focus(); } }, icon("plus"), `Add with ${p.name}`)),
-    homePart(),
-    stripAddPart(),
+    studio.plugins.map((p) => el("button", { class: "btn wide", onclick: () => { studio.withPlugin = p.id; renderLights(); $("#roomAdd:not(.hidden) input, #lightAdd input")?.focus(); } }, icon("plus"), `Add with ${p.name}`)),
+    alone ? null : homePart(),
+    alone ? null : stripAddPart(),
     studio.lights.length && !studio.found ? null : el("p", { class: "hint" },
       "Add a light is for SmallRig lights that work with the SmallGoGo app. A light works with one app at a time, so remove it from SmallGoGo before you add it here. "
       + "You can go back at any time: remove it here first."));
 }
 
+const addPart = () => nearPart();
+
 function renderLights() {
   // Nothing is rebuilt under a finger or while someone types; the next message after it catches up
-  const focus = document.activeElement, typing = focus?.closest?.("#lightSheet, #settingsPage") && /^(INPUT|SELECT)$/.test(focus.tagName) && focus.type !== "range";
-  if (studio.dragging || kit.using) return;
-  const form = [studio.naming, studio.adding?.key, studio.withPlugin, studio.renaming, studio.doing, studio.setup, studio.looksOpen, studio.homeOpen, studio.homeKey, studio.home?.linked, studio.homeBusy, shows.address === null, !!shows.found, shows.naming, batteries.open, batteries.draft.powers, batteries.looking, batteries.found?.map((f) => f.id)].join();
+  const focus = document.activeElement, typing = focus?.closest?.("#lightSheet, #settingsPage") && /^(INPUT|SELECT|TEXTAREA)$/.test(focus.tagName) && focus.type !== "range";
+  if (studio.dragging || kit.using || room.held) return;
+  const form = [room.naming, room.sort, room.tab, room.add?.tab, studio.naming, studio.adding?.key, studio.withPlugin, studio.renaming, studio.doing, studio.setup, studio.looksOpen, studio.homeOpen, studio.homeKey, studio.home?.linked, studio.homeBusy, shows.address === null, !!shows.found, shows.naming, batteries.open, batteries.draft.powers, batteries.looking, batteries.found?.map((f) => f.id)].join();
   if (typing && form === studio.form) return;
   studio.form = form;
   const key = focus?.closest?.("[data-light]") && [focus.closest("[data-light]").dataset.light, focus.dataset.key || focus.textContent];
   const any = studio.lights.length > 0;
-  const some = any || studio.batteries.length > 0;
-  fill($("#lightTop"), [any, some, studio.setup, studio.pretend, studio.naming, studio.back > 0], () => some ? [
-    el("div", { class: "choices" }, any ? el("button", { class: "btn", onclick: () => lightsApi("POST", "/api/lights/all", { on: true }) }, "All on") : null,
+  const some = any || studio.batteries.length > 0 || roomThere();      // blinds and fans alone still get the row at the top
+  fill($("#lightTop"), [any, some, studio.setup, studio.pretend, studio.naming, studio.back > 0, roomThere(), room.tab], () => some ? [
+    el("div", { class: "choices" }, roomThere() ? roomTabs() : null, any ? el("button", { class: "btn", onclick: () => lightsApi("POST", "/api/lights/all", { on: true }) }, "All on") : null,
       any ? el("button", { class: "btn", onclick: () => lightsApi("POST", "/api/lights/all", { on: false }) }, "All off") : null,
       any ? el("button", { class: "btn", ...(studio.back ? {} : { disabled: "" }), title: "The lights as they were before the last change", onclick: () => lightsApi("POST", "/api/lights/back") }, "Put it back") : null,
       el("button", { class: `btn toggle${studio.setup ? " on" : ""}`, "aria-pressed": String(studio.setup),
         onclick: () => { if (!studio.setup && window.toStudioSettings?.("cameras", "Lights")) return; studio.setup = !studio.setup; studio.naming = false; studio.renaming = ""; renderLights(); } }, "Set up"),
-      studio.pretend ? el("span", { class: "hint" }, "Pretend lights, to try it") : null)] : []);
-  fill($("#lightCards"), [studio.lights, studio.setup, studio.renaming, studio.animation?.lights, Object.keys(shows.can), studio.batteries.filter((b) => b.powers).map((b) => [b.powers, b.name, b.percent, b.low, b.missed])], () => studio.lights.map((l) => studio.setup && studio.renaming === l.id ? renameForm(l) : lightCard(l)));
+      el("button", { class: "btn", "aria-haspopup": "dialog", onclick: () => openRoomAdd() }, icon("plus"), "Add a device"))] : []);
+  $("#lightPretend").classList.toggle("hidden", !studio.pretend);
+  const inRoom = renderRoom();
+  fill($("#lightCards"), [inRoom && roomShows(), studio.lights, studio.setup, studio.renaming, studio.animation?.lights, Object.keys(shows.can), studio.batteries.filter((b) => b.powers).map((b) => [b.powers, b.name, b.percent, b.low, b.missed])], () => inRoom ? groupParts() : studio.lights.map((l) => studio.setup && studio.renaming === l.id ? renameForm(l) : lightCard(l)));
   fill($("#lightShow"), [studio.lights.map((l) => [l.id, l.name, l.kind, l.state.on]), studio.animation, studio.animations, studio.setup, shows.naming], showPart);
-  fill($("#lightPlan"), [studio.lights.map((l) => [l.id, l.name, l.kind]), studio.places, shows.placing], planPart);
   fill($("#lightLooks"), [any, studio.looks, studio.naming, studio.setup, studio.looksOpen], () => any || studio.looks.length ? [el("h3", {}, "Looks"),
     studio.looks.length || studio.naming ? null : el("p", { class: "hint" }, "Set the lights how you like them, then save that as a look to bring back with one tap. Effects and animations are part of it."),
     ...lookRows(), studio.naming ? lookForm()
@@ -327,8 +334,9 @@ function renderLights() {
           studio.looksOpen ? "Done" : "Change or delete") : null,
         any ? el("button", { class: "btn", title: "One burst of white, then back to how they are. [flash] in a script does this at a word", onclick: () => lightsApi("POST", "/api/lights/cue", { flash: true }) }, "Flash once") : null),
     studio.looks.length && !changingLooks() ? lookTime() : null] : []);
-  fill($("#lightAdd"), [any, studio.setup, studio.found, studio.adding, studio.withPlugin, studio.plugins, studio.doing, studio.home, studio.homeOpen, studio.homeKey, studio.homeFound, studio.homeBusy, shows.address, shows.found], () => studio.homeOpen ? [el("div", { class: "light-add" }, homePart())]
-    : !any || studio.setup ? [addPart()] : []);
+  fill($("#lightAdd"), [any, studio.setup, studio.found, studio.adding, studio.withPlugin, studio.plugins, studio.doing, studio.home, studio.homeOpen, studio.homeKey, studio.homeFound, studio.homeBusy, shows.address, shows.found, !!room.add], () => room.add ? [] : studio.homeOpen ? [el("div", { class: "light-add" }, homePart())]
+    : (!any && !roomThere()) || studio.setup ? [addPart()] : []);      // with something in the room, Add a device at the top is the way in
+  renderRoomAdd();
   renderBatteries();
   if (key && !focus.isConnected) {
     [...document.querySelectorAll(`[data-light="${key[0]}"] :is(input, button)`)].find((x) => (x.dataset.key || x.textContent) === key[1])?.focus({ preventScroll: true });

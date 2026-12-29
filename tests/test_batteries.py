@@ -2,8 +2,10 @@
 import json
 
 import pytest
+from aiohttp import web
 
 from multicam import batteries as B
+from multicam import suite
 from multicam.lights import LightError, Lights
 from multicam.manager import CameraManager
 from multicam.server import make_app
@@ -235,3 +237,26 @@ async def test_the_pages_api(aiohttp_client):
     assert (await client.post(f"{one}/restore")).status == 400
     for path in ("/find", "", f"/{first['id']}/restore"):
         assert (await client.post(f"/practice/api/batteries{path}")).status == 403
+
+
+async def test_the_pis_own_battery(aiohttp_server, monkeypatch):
+    """The PiPrompter on this Pi says it. Anything else than a good answer is no battery."""
+    said = {"available": True, "battery": 87.6, "plugged": False, "low": True, "minutes_left": 40}
+
+    async def ups(_request):
+        return web.json_response(said)
+    app = web.Application()
+    app.router.add_get("/ups", ups)
+    port = (await aiohttp_server(app)).port
+    monkeypatch.setattr(suite, "_read", lambda path: {"port": port} if path.name == "piprompter.json" else {})
+    assert await suite.pi_battery() == {"percent": 88, "plugged": False, "low": True, "minutes_left": 40}
+    for wrong in ({"available": False}, {"battery": None}):
+        said.update({"available": True, "battery": 50, **wrong})
+        assert await suite.pi_battery() is None
+    monkeypatch.setattr(suite, "_read", lambda path: {})
+    assert await suite.pi_battery() is None
+
+
+async def test_a_demo_has_no_pi_battery(aiohttp_client):
+    client = await aiohttp_client(make_app(CameraManager(None)))
+    assert await (await client.get("/api/batteries/pi")).json() == {"battery": None}

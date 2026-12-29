@@ -1,8 +1,8 @@
-// The Lights sheet, for what moves: the effects of an LED strip (wled.py), animations that lights share, and the plan of where each
-// light is (animate.py). lights.js puts these parts in its page.
+// The Room page, for what moves: the effects of an LED strip (wled.py) and animations that lights share (animate.py). lights.js puts
+// these parts in its page, and room.js has where each light is.
 "use strict";
 
-const shows = { can: {}, asked: {}, naming: false, more: {}, address: null, found: null, busy: false, placing: "", before: {} };
+const shows = { can: {}, asked: {}, naming: false, more: {}, address: null, found: null, busy: false, before: {} };
 const MOTIONS = [["flicker", "Flicker", "Like candles, all from the same draught"], ["glow", "Travelling glow", "A glow that passes from one light to the next"],
   ["wave", "Flowing colours", "Colours that drift along all of them"], ["swap", "Swap colours", "The lights slowly pass their colours on"],
   ["seesaw", "Take turns", "One dims as another brightens"], ["breathe", "Breathe", "All of them, slowly up and down"]];
@@ -154,68 +154,4 @@ function showPart() {
     studio.animations.length ? el("div", { class: "look-group" }, el("span", { class: "hint" }, "Your animations"), el("div", { class: "choices" }, studio.animations.map((s) => studio.setup
       ? el("button", { class: "btn", "aria-label": `Delete the animation ${s.name}`, onclick: async () => { if (await ask(`Delete the animation ${s.name}? Looks and scenes that have it keep it.`, "Delete")) lightsApi("DELETE", `/api/animations/${s.id}`); } }, s.name, icon("close"))
       : el("button", { class: "btn", onclick: () => lightsApi("POST", `/api/animations/${s.id}/use`) }, s.name)))) : null];
-}
-
-// ----- where they are -----
-const inside = (v) => Math.min(1, Math.max(0, Math.round(v * 1000) / 1000));
-function planPart() {
-  const lights = studio.lights.filter((l) => l.kind !== "switch");
-  if (lights.length < 2) return [];
-  const NS = "http://www.w3.org/2000/svg", W = 1000, H = 500;
-  const svg = document.createElementNS(NS, "svg"), board = el("div", { class: "plan" });
-  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
-  svg.setAttribute("preserveAspectRatio", "none");
-  svg.setAttribute("aria-hidden", "true");
-  board.append(svg);
-  const save = (light, at) => { studio.places = { ...studio.places, [light.id]: at }; lightsApi("PUT", "/api/lights/places", { [light.id]: at }); };
-  const chosen = lights.find((l) => l.id === shows.placing);
-  for (const light of lights) {
-    const at = [...studio.places[light.id]], strip = at.length === 4;
-    const parts = [];
-    const draw = () => {
-      if (strip) for (const line of lines) for (const [k, v] of [["x1", at[0] * W], ["y1", at[1] * H], ["x2", at[2] * W], ["y2", at[3] * H]]) line.setAttribute(k, v);
-      parts.forEach(({ node, x, y }) => { node.style.left = `${x() * 100}%`; node.style.top = `${y() * 100}%`; });
-    };
-    const lines = strip ? ["plan-line", "plan-grip"].map((c) => { const line = document.createElementNS(NS, "line"); line.setAttribute("class", `${c}${light === chosen ? " on" : ""}`); svg.append(line); return line; }) : [];
-    const by = (which, dx, dy) => {
-      const all = which === null, xs = strip && all ? [0, 2] : [which ?? 0];
-      for (const i of xs) { if (at[i] + dx < 0) dx = -at[i]; if (at[i] + dx > 1) dx = 1 - at[i]; if (at[i + 1] + dy < 0) dy = -at[i + 1]; if (at[i + 1] + dy > 1) dy = 1 - at[i + 1]; }
-      for (const i of xs) { at[i] = inside(at[i] + dx); at[i + 1] = inside(at[i + 1] + dy); }
-      draw();
-    };
-    const drags = (node, which) => {
-      node.addEventListener("pointerdown", (e) => {
-        e.preventDefault();
-        node.setPointerCapture(e.pointerId);
-        studio.dragging = light.id;
-        let x = e.clientX, y = e.clientY;
-        const box = board.getBoundingClientRect(), began = String(at);
-        const move = (m) => { by(which, (m.clientX - x) / box.width, (m.clientY - y) / box.height); x = m.clientX; y = m.clientY; };
-        const end = () => { node.removeEventListener("pointermove", move); studio.dragging = ""; shows.placing = light.id; if (String(at) !== began) save(light, at); renderLights(); };
-        node.addEventListener("pointermove", move);
-        node.addEventListener("pointerup", end, { once: true });
-        node.addEventListener("pointercancel", end, { once: true });
-      });
-      node.addEventListener("keydown", (e) => {
-        const way = { ArrowLeft: [-0.02, 0], ArrowRight: [0.02, 0], ArrowUp: [0, -0.02], ArrowDown: [0, 0.02] }[e.key];
-        if (!way) return;
-        e.preventDefault();
-        by(which, ...way);
-        clearTimeout(node.saves);
-        node.saves = setTimeout(() => save(light, at), 400);
-      });
-    };
-    const handle = (cls, label, which, x, y) => { const node = el("button", { class: `plan-handle ${cls}${light === chosen ? " on" : ""}`, "data-key": label, "aria-label": `${label}. Move it with the arrow keys` }); drags(node, which); parts.push({ node, x, y }); board.append(node); };
-    if (strip) {
-      drags(lines[1], null);
-      handle("first", `${light.name}: first LED`, 0, () => at[0], () => at[1]);
-      handle("last", `${light.name}: last LED`, 2, () => at[2], () => at[3]);
-    } else handle("", light.name, null, () => at[0], () => at[1]);
-    const word = el("span", { class: "plan-name" }, light.name);
-    parts.push({ node: word, x: () => (strip ? (at[0] + at[2]) / 2 : at[0]), y: () => (strip ? (at[1] + at[3]) / 2 : at[1]) });
-    board.append(word);
-    draw();
-  }
-  return [el("h3", {}, "Where they are"), el("p", { class: "hint" }, "Drag each light to where it is, as you see them from the front. Animations move along this plan. The filled end of a strip is its first LED."), board,
-    chosen && studio.places[chosen.id].length === 4 ? el("div", { class: "choices" }, el("button", { class: "btn", onclick: () => { const [a, b, c, d] = studio.places[chosen.id]; save(chosen, [c, d, a, b]); renderLights(); } }, `Swap the ends of ${chosen.name}`)) : null];
 }
