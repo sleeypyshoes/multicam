@@ -290,7 +290,7 @@ function nearPart(alone = false) {
     el("div", { class: "form-actions" }, el("button", { class: "btn quiet", type: "button", onclick: () => { studio.adding = null; renderLights(); } }, "Cancel"),
       el("button", { class: "btn primary", type: "submit", ...(studio.doing ? { disabled: "" } : {}) }, studio.doing === "adding" ? "Adding, up to a minute…" : "Add light")));
   const rows = (studio.found || []).map((f) => el("div", { class: "cam-row" }, el("div", { class: "info" }, el("b", {}, f.name),
-    el("span", {}, f.free ? f.uid ? `BT UID ${f.uid}, as in the light's own menu. Ready to add` : "Ready to add" : "Belongs to its own app. To free it, close the app and reset the light's Bluetooth: SmallRig, hold RESET for 5 seconds. Aputure, MENU, BT Setting, BT Reset")),
+    el("span", {}, f.joined ? `${f.uid ? `BT UID ${f.uid}. ` : ""}Adding it stopped part way. Press Add to finish` : f.free ? f.uid ? `BT UID ${f.uid}, as in the light's own menu. Ready to add` : "Ready to add" : "Belongs to its own app. To free it, close the app and reset the light's Bluetooth: SmallRig, hold RESET for 5 seconds. Aputure, MENU, BT Setting, BT Reset")),
   f.free ? el("button", { class: "btn", onclick: () => { studio.adding = f; renderLights(); } }, "Add") : null));
   return el("div", { class: "light-add" },
     el("button", { class: "btn wide", ...(studio.doing ? { disabled: "" } : {}), onclick: findLights }, icon("plus"), studio.doing === "finding" ? "Looking…" : "Add a light"),

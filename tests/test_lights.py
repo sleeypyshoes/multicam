@@ -150,6 +150,58 @@ async def test_a_light_that_could_not_be_set_up_leaves_nothing_behind(tmp_path, 
     await lights.close()
 
 
+async def test_a_light_that_joined_but_stopped_answering_can_be_finished(tmp_path, monkeypatch):
+    """Suhail's second MT Pro, 29 December 2026: it had our keys, and wasn't in the list nor to be found."""
+    monkeypatch.setattr(mesh_client, "CONFIG_RESPONSE_TIMEOUT_S", 0.05)
+    one, lamp = FakeLamp(), FakeLamp(MT_PRO, fail_composition=True)
+    lights = real(tmp_path, one, lamp)
+    await lights.add(one.address, "Key", "white")
+
+    async def lost(node):
+        raise RuntimeError("no answer")
+    monkeypatch.setattr(lights.driver().client, "_send_node_reset", lost)
+    with pytest.raises(LightError, match="joined but stopped answering"):
+        await lights.add(lamp.address, "Tube", "colour")
+    assert lamp.provisioned and len(lights.lights) == 1
+    lamp.fail_composition, lamp.sidus = False, bytes([0x26, 0])
+    one.away = True      # the only one near is the one to finish
+    half = [f for f in await lights.find() if f.get("joined")]
+    assert [(f["name"], f["free"]) for f in half] == [("Aputure MT Pro", True)]
+    await lights.add(half[0]["key"], "Tube", "colour")
+    assert [x["name"] for x in lights.lights] == ["Key", "Tube"] and lights.lights[1]["address"] == lamp.device_uuid.hex()
+    assert not lights.driver().keys["pendingNodeReset"] and not [f for f in await lights.find() if f.get("joined")]
+    await lights.close()
+
+
+async def test_a_light_that_joined_but_was_not_saved_can_be_finished(tmp_path, monkeypatch):
+    """Broken off between joining and the list, such as by closing Multicam."""
+    lamp = FakeLamp()
+    lights = real(tmp_path, lamp)
+
+    async def closed(address):
+        raise RuntimeError("closed")
+    with monkeypatch.context() as m:
+        m.setattr(lights.driver(), "kind", closed)
+        with pytest.raises(RuntimeError):
+            await lights.add(lamp.address, "Key", "white")
+    assert not lights.lights
+    found = await lights.find()
+    assert [f.get("joined") for f in found] == [True]
+    await lights.add(found[0]["key"], "Key", "white")
+    assert len(lights.lights) == 1
+    await lights.close()
+
+
+async def test_a_light_that_was_reset_is_found_again_and_keeps_its_place(tmp_path):
+    lights, a, _, colour, _ = await two(tmp_path)
+    a.provisioned = False
+    found = await lights.find()
+    assert [(f["key"], f["free"], f.get("joined")) for f in found] == [(a.address, True, None)]
+    assert (await lights.add(a.address, "Key", "colour"))["id"] == colour and a.provisioned
+    assert len(lights.lights) == 2 and len(lights.driver().keys["nodes"]) == 2
+    await lights.close()
+
+
 async def test_a_light_of_another_app_is_left_alone(tmp_path):
     lamp = FakeLamp()
     lights = real(tmp_path, lamp)

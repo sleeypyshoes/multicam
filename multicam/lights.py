@@ -143,7 +143,7 @@ class Pretend:
         self.lights: dict[str, dict[str, Any]] = {}
         self.away: set[str] = set()
 
-    async def find(self) -> list[dict[str, Any]]:
+    async def find(self, listed: set[str]) -> list[dict[str, Any]]:
         await asyncio.sleep(0.3)
         return [{"key": k, "name": n, "signal": -50, "free": True} for k, n in self.around.items() if k not in self.lights]
 
@@ -220,14 +220,18 @@ class MeshLights:
     def _known(self, address: str) -> bool:
         return any(n["uuid"] == address for n in self.client.list_nodes())
 
-    async def find(self) -> list[dict[str, Any]]:
-        """Only listens: nothing is sent to a light, so another app keeps the ones it has."""
+    async def find(self, listed: set[str]) -> list[dict[str, Any]]:
+        """Only listens: nothing is sent to a light, so another app keeps the ones it has. ``listed``: the addresses Lights has. One that
+        took our keys but never got that far (adding it broke off) is offered to be finished, by its address, while any of ours is heard."""
         try:
             found = await self.client.discover()
         except Exception as exc:
             log.warning("looking for lights: %s", exc)
             raise LightError(NO_BLUETOOTH) from exc
-        return [{"key": f["ble_device_id"], "name": f["name"] or "Light", "signal": f["rssi"], "free": f["kind"] == "unprovisioned",
+        free = {str(f.get("device_uuid") or "").lower() for f in found}
+        half = [n for n in self.client.list_nodes() if n["uuid"] not in listed | free] if any(f.get("ours") for f in found) else []
+        return [{"key": n["uuid"], "name": n["name"] or "Light", "signal": None, "free": True, "joined": True, **self._says(n["uuid"])} for n in half] + [
+                {"key": f["ble_device_id"], "name": f["name"] or "Light", "signal": f["rssi"], "free": f["kind"] == "unprovisioned",
                  **self._says(f.get("device_uuid"))}
                 for f in sorted(found, key=lambda f: -(f["rssi"] or -999)) if not f.get("ours")]
 
@@ -237,8 +241,9 @@ class MeshLights:
         return {"name": f"Aputure {tubes.model(device) or 'light'}", "uid": uid, "kind": "colour"} if uid else {}
 
     async def join(self, key: str, name: str) -> str:
-        before = {n["uuid"] for n in self.client.list_nodes()}
-        why = None
+        if self._known(key):      # offered by find() as half way
+            return await self._finish(key)
+        before = {n["uuid"]: n["unicast_address"] for n in self.client.list_nodes()}
         try:
             done = await self.client.provision(ble_device_id=key, name=name)
             if done["configured"]:
@@ -246,16 +251,29 @@ class MeshLights:
         except Exception as exc:
             log.warning("adding a light: %s", exc)
             why = exc
-        # Half way: the light may have our keys already. Finish it if it answers, or leave nothing of it here
-        for node in [n for n in self.client.list_nodes() if n["uuid"] not in before]:
-            try:
-                await self.client.configure_node(next(n for n in self.keys["nodes"] if n["uuid"] == node["uuid"]))
-                return node["uuid"]
-            except Exception as exc:
-                log.warning("finishing a light: %s", exc)
-                await self.client.forget(node["uuid"], force_local=True)
+        else:
+            why = None
+        for node in self.client.list_nodes():
+            if before.get(node["uuid"]) != node["unicast_address"]:      # half way: the light may have our keys already
+                return await self._finish(node["uuid"])
         raise LightError("Couldn't add the light. Bring it close, remove it from its own app (SmallGoGo or Sidus Link) and close that app, "
                          "reset the light's Bluetooth, then look again") from why
+
+    async def _finish(self, address: str) -> str:
+        """Sets up a light that has our keys. If it doesn't answer its keys are kept: without them only a reset would free it."""
+        node = self._node(address)
+        if node.get("configurationStatus") == "configured":
+            return address
+        waiting = self.keys.get("pendingNodeReset")
+        if waiting and waiting["uuid"] == address:      # freeing it was tried and failed, and would stand in the way
+            self.keys["pendingNodeReset"] = None
+        try:
+            await self.client.configure_node(node)
+        except Exception as exc:
+            log.warning("finishing a light: %s", exc)
+            raise LightError("The light joined but stopped answering. Keep it on and close, then look again and add it once more. "
+                             "If that doesn't work, reset its Bluetooth first") from exc
+        return address
 
     async def leave(self, address: str, force: bool) -> None:
         if not self._known(address):
@@ -1176,7 +1194,7 @@ class Lights:
         driver = self.driver()
         self._begin("finding")
         try:
-            return await driver.find()
+            return await driver.find({x["address"] for x in self.lights})
         finally:
             self._end()
 

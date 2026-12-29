@@ -583,15 +583,13 @@ class MeshClient:
     async def _discover(self, timeout_ms=6000):
         state = self._get_state()
         our_network_id = self._net_keys(state)["network_id"] if state["netKey"] else None
-        paired = {node["uuid"] for node in state["nodes"]}
         found = await self._scan_for_display(timeout_ms=timeout_ms)
         lamps = []
         for lamp in found:
             if lamp.kind == "unprovisioned":
                 device_uuid = lamp.device_uuid.hex() if lamp.device_uuid else None
-                # Une lampe déjà appairée localement ne doit jamais réapparaître comme « nouvelle ».
-                if device_uuid and device_uuid.lower() in paired:
-                    continue
+                # Changed for Multicam: one we have keys for is told too. It says it is free, so it was reset, and
+                # _provision puts its old node away. Hidden, it could never be added again.
                 lamps.append({"ble_device_id": lamp.ble_device_id, "kind": "unprovisioned",
                               "device_uuid": device_uuid, "rssi": lamp.rssi, "name": lamp.name, "candidate": lamp})
             else:
