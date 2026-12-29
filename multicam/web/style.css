@@ -1106,7 +1106,8 @@ html:not(.clean) .badge.held { display: none; }   /* the strip shows it */
 #batteryPanel:empty { display: none; }
 #batteryPanel { background: var(--raised); border-radius: var(--radius); padding: 18px; gap: 16px; }
 .battery-top { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
-.battery-top .btn { margin-left: auto; }
+.battery-top .btn + .btn { margin-left: auto; }
+.battery-back { display: none; margin-left: -8px; }
 .battery-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(250px, 100%), 1fr)); gap: 12px; }
 .battery-card { display: flex; flex-direction: column; gap: 10px; min-width: 0; padding: 14px 16px; border: 0; border-radius: var(--radius); background: var(--raised); text-align: left; cursor: pointer; }
 .battery-card:hover { background: var(--raised-2); }
@@ -1136,6 +1137,7 @@ html:not(.clean) .badge.held { display: none; }   /* the strip shows it */
 .battery-found { padding: 14px; border-radius: var(--radius); background: var(--raised-2); }
 @container (max-width: 719px) {
   .with-panel > #batteryList { display: none; }
+  .battery-back { display: inline-flex; }
   #batteryPanel { flex: 1; }
 }
 .light-form { max-width: 480px; }
@@ -1181,6 +1183,8 @@ html:not(.clean) .badge.held { display: none; }   /* the strip shows it */
 .light-head .room-shut { min-width: 48px; }
 .room-form { max-width: none; }
 .light-cards.room-side { display: flex; flex-direction: column; min-width: 0; container-type: inline-size; }
+.room-list { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.battery-open > .room-side { display: none; }      /* a battery's panel is in the place of the whole list */
 .room-group { display: flex; flex-direction: column; gap: 8px; }
 .room-group-head { display: flex; justify-content: space-between; gap: 8px; }
 .room-group-head .btn { padding: 0 10px; }

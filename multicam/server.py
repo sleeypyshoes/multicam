@@ -1216,6 +1216,11 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
             data = await fields(request)
             return {"id": (await lights.add_battery(data.get("key"), data.get("name"), data.get("powers", "")))["id"]}
 
+        @routes.get("/api/batteries/pi")
+        async def batteries_pi(_request):
+            """{battery: {percent, plugged, low, minutes_left}}: the one built into this Pi. Null if there is none, and in a demo."""
+            return web.json_response({"battery": await suite.pi_battery() if manager.config_path else None})
+
         @routes.post("/api/batteries/check")
         @light_errors
         async def batteries_check(_request):
