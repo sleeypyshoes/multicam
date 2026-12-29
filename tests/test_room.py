@@ -132,3 +132,65 @@ async def test_kept_and_damage_starts_again(tmp_path):
         assert broken.room.to_dict()["rooms"][0]["name"] == "My room"
     with pytest.raises(LightError):
         await again.room.change({"room": {"id": "gone", "w": 3}})
+
+
+async def test_going_to_an_area_takes_the_lights_with_it(there):
+    """The lights that light it come on, the ones that were only for the last place go off, and the presenter is there on the map."""
+    mgr, client, send, key = there
+    side = (await a_room(client, "Side"))[0]
+    desk, table = [(await send({"add": {"area": {"name": n, "x": x, "y": 1, "w": 1, "d": 1}}}))["made"][0] for n, x in (("Desk", 0.2), ("Table", 3))]
+    await send({"things": {key: {"x": 0.7, "y": 3.3, "z": 1.8, "yaw": 0, "tilt": -10, "spread": 30}, side: {"x": 3.5, "y": 3.3, "z": 1.8, "yaw": 0, "tilt": -10, "spread": 30}}})
+    room = mgr.room.to_dict()
+    assert [(a["name"], a["lights"], a["cameras"]) for a in room["areas"]] == [("Desk", [key], []), ("Table", [side], [])] and room["at"] == ""
+    on = lambda: {x["id"] for x in mgr.lights.lights if x["state"]["on"]}
+    await client.post("/api/lights/all", json={"on": False})
+
+    async def go(area):
+        r = await client.post(f"/api/room/areas/{area}/go")
+        return r.status, await r.json()
+    status, said = await go(desk)
+    assert status == 200 and said["on"] == ["Key"] and said["notes"] == ["No camera on the map sees it"] and on() == {key}
+    assert mgr.room.to_dict()["at"] == desk and (thing(mgr, "me")["x"], thing(mgr, "me")["y"]) == (0.7, 1.5)
+    _, said = await go(table)
+    assert (said["on"], said["off"]) == (["Side"], ["Key"]) and on() == {side} and mgr.room.to_dict()["at"] == table
+    _, said = await go(table)
+    assert (said["on"], said["off"]) == ([], []) and on() == {side}
+    await client.post("/api/lights/back")
+    assert on() == {key}
+    assert (await go("none"))[0] == 400
+
+
+async def test_an_area_with_a_look_of_its_own(there):
+    mgr, client, send, key = there
+    await client.post(f"/api/lights/{key}/state", json={"on": True, "brightness": 35})
+    look = (await (await client.post("/api/looks", json={"name": "Dim"})).json())["id"]
+    await client.post(f"/api/lights/{key}/state", json={"brightness": 90})
+    bench = (await send({"add": {"area": "Bench"}}))["made"][0]
+    await send({"area": {"id": bench, "look": look}})
+    said = await (await client.post(f"/api/room/areas/{bench}/go")).json()
+    assert said["look"] == "Dim" and mgr.lights.lights[0]["state"]["brightness"] == 35
+    await send({"room": {"w": 1, "d": 1}})
+    a = mgr.room.to_dict()["areas"][0]
+    assert a["x"] + a["w"] <= 1 and a["y"] + a["d"] <= 1
+    for wrong in ({"id": bench, "look": "none"}, {"id": "none"}, {"id": bench, "w": 0}, {"id": bench, "what": 1}, "x"):
+        await send({"area": wrong}, 400)
+    await send({"remove": bench})
+    assert mgr.room.to_dict()["areas"] == []
+
+
+async def test_the_live_camera_goes_there_too(there):
+    from types import SimpleNamespace
+    mgr, client, send, key = there
+    cams = [SimpleNamespace(id=i, name=n, enabled=True, state=SimpleNamespace(connected=ok)) for i, n, ok in (("c1", "Wide", True), ("c2", "Table cam", False), ("c3", "Table cam 2", True))]
+    cut = []
+    real = mgr.cameras, mgr.switcher
+    mgr.cameras = cams
+    mgr.switcher = SimpleNamespace(on=True, pending=None, live=lambda: cams[0], cut=lambda camera_id, source: cut.append((camera_id, source)))
+    mgr.save = lambda: None
+    table = (await send({"add": {"area": {"name": "Table", "x": 3, "y": 1, "w": 1, "d": 1}}}))["made"][0]
+    await send({"things": {"c1": {"x": 0.5, "y": 3.3, "yaw": 0, "spread": 30}, "c2": {"x": 3.5, "y": 3.3, "yaw": 0}, "c3": {"x": 3.6, "y": 3.3, "yaw": 0}}})
+    said = await mgr.room.go(table)
+    assert cut == [("c3", "area")] and said["live"] == "Table cam 2"      # not the one that isn't answering
+    mgr.switcher.on = False
+    assert (await mgr.room.go(table))["live"] == "" and len(cut) == 1
+    mgr.cameras, mgr.switcher = real

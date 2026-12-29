@@ -135,6 +135,31 @@ with sync_playwright() as p:
     pc.click("text=Save room")
     soon("the room has a size", lambda: call("GET", "/api/room")["rooms"][0]["w"] == 5)
     pc.wait_for_selector(".room-form", state="detached")
+    # areas: the desk, the table
+    for old in call("GET", "/api/room")["areas"]:
+        call("POST", "/api/room", {"remove": old["id"]})
+    pc.click("text=Add an area")
+    pc.fill(".room-look [name=name]", "Table")
+    pc.click(".room-look >> text=Rename")
+    label = pc.locator(".room-area", has_text="Table")
+    label.wait_for()
+    label.scroll_into_view_if_needed()
+    was, box = call("GET", "/api/room")["areas"][0], label.bounding_box()
+    pc.mouse.move(box["x"] + 10, box["y"] + 10)
+    pc.mouse.down()
+    pc.mouse.move(box["x"] + 70, box["y"] - 30, steps=5)
+    shot(pc, "room-area")
+    pc.mouse.up()
+    pc.wait_for_function("(x) => room.areas[0].x > x + 0.1 && !room.held", arg=was["x"])
+    moved = call("GET", "/api/room")["areas"][0]
+    check("an area is dragged on the map", moved["x"] > was["x"] and moved["y"] < was["y"], (was, moved))
+    pc.locator(".room-areas .btn", has_text="Table").click()
+    pc.wait_for_selector(".room-areas .btn.on >> text=Table")
+    me = next(t for t in call("GET", "/api/room")["things"] if t["id"] == "me")
+    check("going there takes the presenter along", abs(me["x"] - moved["x"] - moved["w"] / 2) < .02, (me, moved))
+    pc.click(".room-look >> text=Remove this area")
+    pc.locator(".room-area").wait_for(state="detached")
+    check("an area can be removed", True)
     # a look on the map before going to it
     lights = call("GET", "/api/lights")["lights"]
     for one in lights:

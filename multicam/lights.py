@@ -1225,6 +1225,15 @@ class Lights:
                 self._set(light, {"on": on})
         self.changed()
 
+    def switch(self, on: list[str], off: list[str]) -> None:
+        """Some on, as they were last, and some off, as one change."""
+        self._no_more_coming()
+        self._remember("")
+        for light in self.lights:
+            if light["id"] in on or light["id"] in off:
+                self._set(light, {"on": light["id"] in on})
+        self.changed()
+
     def set_only(self, ids: Any) -> None:
         """These on, as they were last, and every other light off."""
         here = {x["id"] for x in self.lights}

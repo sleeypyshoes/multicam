@@ -16,6 +16,9 @@ The map shows your room from above, in metres, with the lights, strips, cameras 
 - The small cards show each light and how bright it is. Press one for its controls, and **Where it is** for height, turn, tilt, spread and group.
   It says in words what the light does there, such as "Lights the presenter from the front".
 - A camera can be **put on** a person, and then goes where they go.
+- **Areas** are places you work in, such as the desk or the table. **Add an area**, drag it by its name and press the name to change it. Press it beside
+  **We're at** when you move there: the lights that light it come on, the ones that were only for the last place go off, and with live switching on, a
+  camera that sees it goes live. Which lights and cameras those are comes from the map. An area can have a look or a scene of its own instead.
 - **Show a look on the map** shows how a look would be, and what it would change, before anything in the room does. Then **Go to this look**, or
   **All off except this** if lights that aren't in it are on. A light's own card has **All off except this** too.
 - **On the map** hides what you don't want to see there. It is still on its card.
@@ -159,8 +162,9 @@ over and gives each computer an address of its own ([carry.md](carry.md)).
 | `POST /api/lights/still` | stops it. Each light goes back to its own colour or effect |
 | `POST /api/lights/back` | as it was before the last change |
 | `PUT /api/lights/places` | `{light id: [x, y]}`, or for a strip `[x, y, x, y]` from its first LED to its last. From 0 to 1, from the top left |
-| `GET /api/room` | `{rooms: [{id, name, w, d, h}], now, groups, things, back}`, also in the `/ws` snapshot and sent as `{type: "room"}`. In metres: `x` from the left, `y` from the back wall, `z` up. `yaw` 0 faces the back wall, 90 the right, 180 the front; `tilt` is up from level. A thing's `says` is what a light does there, in words |
-| `POST /api/room` | any of `{things: {id: {x, y, z, yaw, tilt, spread, len, point_at, room, worn, shown, pic, group, name}}, room, now, add: {room, person, camera or group}, remove, group, order}`: all of it or none. `point_at` is the id of a thing, `worn` that of a person. Answers with `made`, the ids of what was added |
+| `GET /api/room` | `{rooms: [{id, name, w, d, h}], now, groups, things, areas: [{id, room, name, x, y, w, d, look, scene, lights, cameras}], at, back}`, also in the `/ws` snapshot and sent as `{type: "room"}`. In metres: `x` from the left, `y` from the back wall, `z` up. `yaw` 0 faces the back wall, 90 the right, 180 the front; `tilt` is up from level. A thing's `says` is what a light does there, in words |
+| `POST /api/room` | any of `{things: {id: {x, y, z, yaw, tilt, spread, len, point_at, room, worn, shown, pic, group, name}}, room, now, add: {room, area, person, camera or group}, area: {id, name, x, y, w, d, look, scene}, remove, group, order}`: all of it or none. `point_at` is the id of a thing, `worn` that of a person. Answers with `made`, the ids of what was added |
+| `POST /api/room/areas/{id}/go` | "We're at the table now". Answers with `{name, look, scene, on, off, live, notes}`: the names of the lights that came on and went off, and the camera that is live |
 | `POST /api/room/back` | the map as it was before the last change |
 | `POST /api/animations` | `{name, replace}` saves the one that is on, or `animation` if it is given; 409 if there is one of that name |
 | `POST /api/animations/{id}/use`, `DELETE /api/animations/{id}` | |

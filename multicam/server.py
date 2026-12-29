@@ -1170,6 +1170,12 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
             """{things?, room?, now?, add?, remove?, group?, order?}: docs/lights.md. It says where things are; nothing real moves or is switched."""
             return await manager.room.change(await fields(request))
 
+        @routes.post("/api/room/areas/{area}/go")
+        @light_errors
+        async def room_go(request: web.Request):
+            """The presenter, the lights and the live camera go there. {name, look, scene, on, off, live, notes}. 409 with live: ask, as for a scene."""
+            return await manager.room.go(request.match_info["area"])
+
         @routes.post("/api/room/back")
         @light_errors
         async def room_back(_request):

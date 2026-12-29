@@ -1181,6 +1181,10 @@ html:not(.clean) .badge.held { display: none; }   /* the strip shows it */
 .light-head .room-shut { min-width: 48px; }
 .room-form { max-width: none; }
 .light-cards.room-side { display: flex; flex-direction: column; min-width: 0; container-type: inline-size; }
+.room-area { position: absolute; min-height: 32px; padding: 2px 8px; border: 0; background: transparent; color: var(--accent-text); font: inherit; font-size: 14px; font-weight: 600; cursor: grab; touch-action: none; white-space: nowrap; }
+.room-map:not([data-view=top]) .room-area { transform: translate(-50%, -50%); }
+.room-area:is([aria-expanded=true], :hover) { text-decoration: underline; }
+.room-areas { align-items: center; }
 .room-look ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .room-look li { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; gap: 10px; align-items: center; }
 .room-look i { width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--line); }
