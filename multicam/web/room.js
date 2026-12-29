@@ -2,8 +2,8 @@
 // cards beside it that open for the rest. The computer keeps where things are (room.py), so every screen and an AI see the same room.
 "use strict";
 
-const room = { rooms: [], now: "", groups: [], things: [], back: 0,        // as the computer says
-  az: 0, el: 90, zoom: 1, open: "", shut: { cams: true, people: true }, size: false, held: null, turning: 0, names: (() => { try { return localStorage.getItem("roomNames") === "1"; } catch { return false; } })() };
+const room = { rooms: [], now: "", groups: [], things: [], areas: [], at: "", back: 0,        // as the computer says
+  az: 0, el: 90, zoom: 1, open: "", look: "", area: "", shut: { cams: true, people: true }, size: false, held: null, turning: 0, names: (() => { try { return localStorage.getItem("roomNames") === "1"; } catch { return false; } })() };
 const ROOM_W = 1000, ROOM_H = 800, ROOM_EDGE = 56, RAD = Math.PI / 180;
 const within = (v, low, high) => Math.max(low, Math.min(high, v));
 const roomHere = () => room.rooms.find((r) => r.id === room.now) || { id: "", name: "", w: 4, d: 4, h: 2.4 };
@@ -15,7 +15,7 @@ const heading = (t) => pointing(t.yaw, t.kind === "person" || t.kind === "strip"
 
 function takeRoom(msg) {
   if (!msg || room.held) return;      // nothing jumps under a finger; what it does is sent when it lets go
-  Object.assign(room, { rooms: msg.rooms, now: msg.now, groups: msg.groups, things: msg.things, back: msg.back });
+  Object.assign(room, { rooms: msg.rooms, now: msg.now, groups: msg.groups, things: msg.things, areas: msg.areas || [], at: msg.at || "", back: msg.back });
   if (lightsOpen()) renderLights();
 }
 /** Asks for a change. Meanwhile what was dragged stays where it was put. */
@@ -34,19 +34,21 @@ const putThing = (id, at, said) => roomChange({ things: { [id]: at } }, said);
 // ---- Colours of light, as they leave the light
 const hex2 = (v) => Math.round(within(v, 0, 255)).toString(16).padStart(2, "0");
 function hslHex(h, s, l) { const a = s * Math.min(l, 1 - l), f = (n) => { const k = (n + h / 30) % 12; return hex2(255 * (l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)))); }; return `#${f(0)}${f(8)}${f(4)}`; }
-function lightHex(light) {
-  const s = light.state;
+function lightHex(light, s = light.state) {
   if (light.kind === "switch" || light.kind === "dim") return warmHex(2900);
   return s.mode === "colour" ? hslHex(s.hue, 1, 1 - s.saturation / 200) : warmHex(s.kelvin);
 }
 const warmHex = (k) => `#${warmth(k).match(/\d+/g).map((v) => hex2(Number(v))).join("")}`;
-function shines(t) {      // the colours it gives now: none when it is off
-  const light = lightOf(t.id);
-  if (!light?.state.on) return [];
-  const effect = light.state.effect;
-  return [lightHex(light), ...(t.kind === "strip" && effect?.name && effect.name !== "Solid" ? effect.colours.filter((c) => c !== "#000000") : [])];
+/** A look that the map shows before anybody goes to it. This screen's own; nothing in the room changes for it. */
+const shownLook = () => studio.looks.find((l) => l.id === room.look);
+const onMapNow = (light) => shownLook()?.lights[light.id] || light.state;
+function shines(t, now = false) {      // the colours it gives on the map, or really: none when it is off
+  const light = lightOf(t.id), s = light && (now ? light.state : onMapNow(light));
+  if (!s?.on) return [];
+  const effect = s.effect;
+  return [lightHex(light, s), ...(t.kind === "strip" && effect?.name && effect.name !== "Solid" ? effect.colours.filter((c) => c !== "#000000") : [])];
 }
-const strength = (light) => (light.kind === "switch" ? 100 : light.state.brightness);
+const strength = (light) => (light.kind === "switch" ? 100 : onMapNow(light).brightness);
 
 // ---- Room and screen. x goes right, y from the back wall to the front, z up, in metres. az turns the room, el is how far up it is seen from
 function roomFrame() {
@@ -123,6 +125,12 @@ function paintRoom() {
   }
   for (let i = 1; i < r.w; i++) line([at(i, 0), at(i, r.d)], "--raised-2", 1.5, [], false);
   for (let i = 1; i < r.d; i++) line([at(0, i), at(r.w, i)], "--raised-2", 1.5, [], false);
+  for (const a of areasHere()) {
+    path([at(a.x, a.y), at(a.x + a.w, a.y), at(a.x + a.w, a.y + a.d), at(a.x, a.y + a.d)]);
+    g.fillStyle = `${colour("--accent-text")}${a.id === room.at ? "3d" : "1a"}`;
+    g.fill();
+    if (a.id === room.area) line([at(a.x, a.y), at(a.x + a.w, a.y), at(a.x + a.w, a.y + a.d), at(a.x, a.y + a.d)], "--accent-text", 2);
+  }
   const things = onMap(), chosen = things.find((t) => t.id === room.open);
   for (const t of things) {
     const lit = shines(t);
@@ -160,6 +168,7 @@ function paintRoom() {
     g.fillText("1 m", x, y - 8);
   }
 }
+const areasHere = () => room.areas.filter((a) => a.room === room.now);
 const canAim = (t) => t.kind !== "strip" && t.kind !== "person" && t.pic !== "ceiling" && !t.worn;
 function aimTip(t, f) {
   const side = roomView() === "side", n = pointing(t.yaw, side ? t.tilt : 0), far = side ? 0.6 / Math.max(0.35, Math.hypot(n[1], n[2])) : 0.72;
@@ -180,6 +189,10 @@ function drawRoom() {
     const n = pointing(t.yaw, 0), a = onScreen(t.x, t.y, t.z, f), b = onScreen(t.x + n[0], t.y + n[1], t.z, f), round = t.pic === "lamp" || t.pic === "ceiling";
     pin.querySelector(".room-pic").style.transform = round ? "" : `rotate(${Math.round(Math.atan2(b[0] - a[0], a[1] - b[1]) / RAD)}deg)`;
   }
+  for (const label of map.querySelectorAll(".room-area")) {
+    const a = room.areas.find((x) => x.id === label.dataset.area);
+    if (a) put(label, view === "top" ? onScreen(a.x, a.y, 0, f) : onScreen(a.x + a.w / 2, a.y + a.d / 2, 0, f));
+  }
   const aim = map.querySelector(".room-aim"), t = thingOf(room.open);
   if (aim && t) put(aim, aimTip(t, f));
 }
@@ -189,7 +202,7 @@ function holdRoom(e, held) {
   if (e.button) return;
   e.stopPropagation();
   cancelAnimationFrame(room.turning);
-  const map = $("#roomMap .room-map"), t = held.id && thingOf(held.id), from = { x: e.clientX, y: e.clientY, az: room.az, el: room.el };
+  const map = $("#roomMap .room-map"), area = held.does === "area" && room.areas.find((a) => a.id === held.id), t = area ? { x: area.x, y: area.y, z: 0 } : held.id && thingOf(held.id), from = { x: e.clientX, y: e.clientY, az: room.az, el: room.el };
   let moved = false;
   const box = map.getBoundingClientRect(), spot = (m) => [((m.clientX - box.left) / box.width) * ROOM_W, ((m.clientY - box.top) / box.height) * ROOM_H];
   const move = (m) => {
@@ -201,7 +214,8 @@ function holdRoom(e, held) {
       Object.assign(room, { az: from.az - (m.clientX - from.x) * 0.45, el: el > 85 ? 90 : el });
     } else {
       const r = roomHere(), q = inRoom(...spot(m), t), side = roomView() === "side";
-      if (held.does === "aim" && side) t.tilt = Math.round(within(Math.atan2(q.z - t.z, Math.max(0.05, Math.hypot(q.x - t.x, q.y - t.y))) / RAD, -90, 60));
+      if (area) { if (!side) { held.grip = held.grip || [q.x - area.x, q.y - area.y]; Object.assign(area, { x: within(q.x - held.grip[0], 0, r.w - area.w), y: within(q.y - held.grip[1], 0, r.d - area.d) }); } }
+      else if (held.does === "aim" && side) t.tilt = Math.round(within(Math.atan2(q.z - t.z, Math.max(0.05, Math.hypot(q.x - t.x, q.y - t.y))) / RAD, -90, 60));
       else if (held.does === "aim") t.yaw = Math.round((Math.atan2(q.x - t.x, t.y - q.y) / RAD + 360) % 360);
       else {
         Object.assign(t, { x: within(q.x, 0.04, r.w - 0.04), y: within(q.y, 0.04, r.d - 0.04), ...(side && t.kind !== "person" ? { z: within(q.z, 0.05, r.h - 0.05) } : {}) });
@@ -218,6 +232,7 @@ function holdRoom(e, held) {
     room.dragged = true;      // the click that comes after a drag is not a press
     setTimeout(() => { room.dragged = false; }, 0);
     if (!t) return;
+    if (area) { roomChange({ area: { id: area.id, x: Math.round(area.x * 100) / 100, y: Math.round(area.y * 100) / 100 } }, `${area.name} is moved on the map`); return; }
     if (held.does === "aim") { putThing(t.id, roomView() === "side" ? { tilt: t.tilt } : { yaw: t.yaw }, `${t.name} is turned on the map`); return; }
     const who = t.kind === "camera" && roomWearer(t), round = (v) => Math.round(v * 100) / 100;
     if (who) { putThing(t.id, { worn: who.id }, `${who.name} wears ${t.name} now. It goes where they go`); return; }
@@ -262,13 +277,17 @@ function mapPart() {
   };
   const chosen = onMap().find((t) => t.id === room.open), waiting = room.things.filter((t) => !t.placed && t.kind !== "person" && t.room === room.now);
   const canvas = el("canvas", { id: "roomCanvas", "aria-hidden": "true" });
-  const map = el("div", { class: `room-map${room.names ? " names" : ""}`, role: "group", "aria-label": "Map of the room. Drag it to spin round", onpointerdown: (e) => holdRoom(e, { does: "turn" }) }, canvas, onMap().map(pin),
+  const map = el("div", { class: `room-map${room.names ? " names" : ""}`, role: "group", "aria-label": "Map of the room. Drag it to spin round", onpointerdown: (e) => holdRoom(e, { does: "turn" }) }, canvas,
+    areasHere().map((a) => el("button", { class: `room-area${a.id === room.at ? " on" : ""}`, "data-area": a.id, "aria-label": `${a.name}, an area. Press to change it`, "aria-expanded": String(a.id === room.area), onpointerdown: (e) => holdRoom(e, { does: "area", id: a.id }),
+      onclick: () => { if (!room.dragged) { room.area = room.area === a.id ? "" : a.id; renderLights(); } } }, a.name)), onMap().map(pin),
     chosen && canAim(chosen) ? el("button", { class: "room-aim", "aria-label": `Turn ${chosen.name}`, onpointerdown: (e) => holdRoom(e, { does: "aim", id: chosen.id }),
       onkeydown: (e) => { const by = { ArrowLeft: -5, ArrowRight: 5 }[e.key]; if (by) { e.preventDefault(); putThing(chosen.id, { yaw: (chosen.yaw + by + 360) % 360 }); } } }) : null);
   map.addEventListener("wheel", (e) => { e.preventDefault(); room.zoom = within(room.zoom * (e.deltaY < 0 ? 1.1 : 1 / 1.1), 0.7, 3); drawRoom(); }, { passive: false });
   const r = roomHere();
   return [el("div", { class: "choices room-views", role: "group", "aria-label": "See it from" }, view("top", "From above", 0, 90), view("turned", "3D", 32, 32), view("side", "From the side", 90, 0)),
     el("div", { class: "room-box" }, map),
+    ...areaPart(),
+    ...lookPart(),
     waiting.length ? el("p", { class: "hint" }, `${waiting.length === 1 ? `${waiting[0].name} isn't` : `${waiting.length} things aren't`} placed yet. Drag ${waiting.length === 1 ? "it" : "them"} to where ${waiting.length === 1 ? "it is" : "they are"} in your room.`) : null,
     el("div", { class: "choices" }, el("button", { class: `btn toggle${room.names ? " on" : ""}`, "aria-pressed": String(room.names), onclick: () => { room.names = !room.names; try { localStorage.setItem("roomNames", room.names ? "1" : "0"); } catch { /* a private window */ } renderLights(); } }, "Names"),
       el("button", { class: `btn toggle${room.size ? " on" : ""}`, "aria-pressed": String(room.size), onclick: () => { room.size = !room.size; renderLights(); } }, `${r.name}, ${r.w} × ${r.d} m`),
@@ -298,7 +317,7 @@ function smallSays(t) {
   return t.worn ? "Worn" : "";
 }
 function smallCard(t) {
-  const light = lightOf(t.id), lit = shines(t), battery = batteryOn(t.id), pic = roomPic(t.pic === "person" ? "stand" : t.pic);
+  const light = lightOf(t.id), lit = shines(t, true), battery = batteryOn(t.id), pic = roomPic(t.pic === "person" ? "stand" : t.pic);
   if (lit.length) pic.style.color = lit[0];
   return el("button", { class: `room-card${light && !light.state.on ? " off" : ""}`, "data-thing": t.id, "aria-expanded": "false", onclick: () => openThing(t.id) }, pic, smallSays(t) ? el("b", {}, smallSays(t)) : null, el("span", {}, t.name),
     battery?.at ? el("small", { class: battery.low ? "light-problem" : "" }, `Battery ${battery.percent}%`) : null, light?.problem ? el("small", { class: "light-problem" }, "Not answering") : null);
@@ -332,7 +351,8 @@ function openCard(t) {
   card.dataset.thing = t.id;
   card.querySelector(".light-head").prepend(el("button", { class: "btn square room-shut", "aria-expanded": "true", "aria-label": `Close ${t.name}`, onclick: () => openThing(t.id) }, roomPic(t.pic === "person" ? "stand" : t.pic)));
   const pic = card.querySelector(".room-shut");
-  if (shines(t).length) pic.style.color = shines(t)[0];
+  if (shines(t, true).length) pic.style.color = shines(t, true)[0];
+  if (light && studio.lights.length > 1) card.append(el("div", { class: "choices" }, el("button", { class: "btn", onclick: () => lightsApi("POST", "/api/lights/all", { only: [light.id] }) }, "All off except this")));
   if (t.says) card.append(el("p", { class: "hint room-says" }, t.says));
   card.append(wherePart(t));
   return card;
@@ -347,8 +367,67 @@ function groupParts() {
     shut ? null : el("div", { class: "room-cards" }, its.map((t) => (t.id === room.open ? openCard(t) : smallCard(t)))));
   });
 }
+// ---- Areas: the desk, the table. Going to one takes the presenter, the lights and the live camera there
+async function goArea(a) {
+  let done;
+  try {
+    done = await api("POST", `/api/room/areas/${a.id}/go`, {});
+  } catch (e) {
+    if (e.data?.live) toast(`${e.data.live.name} is live and would have to move. Go to the scene ${(scenes.all || []).find((s) => s.id === a.scene)?.name || ""} in Scenes, which asks what to do.`, "error"); else toast(e.message, "error");
+    return;
+  }
+  const list = (names) => (names.length > 2 ? `${names.length} lights` : names.join(" and "));
+  toast([`At ${done.name}`, done.look || done.scene, done.on.length && `${list(done.on)} on`, done.off.length && `${list(done.off)} off`, done.live && `${done.live} is live`, ...done.notes].filter(Boolean).join(". "), "ok");
+}
+function areaPart() {
+  const areas = areasHere(), a = areas.find((x) => x.id === room.area), change = (what, said) => roomChange({ area: { id: a.id, ...what } }, said);
+  const add = async () => { const done = await roomChange({ add: { area: "New area" } }); if (done) { room.area = done.made[0]; renderLights(); } };
+  const row = el("div", { class: "choices room-areas" }, el("span", { class: "hint" }, areas.length ? "We're at" : "Work in several places in this room?"),
+    areas.map((x) => el("button", { class: `btn toggle${x.id === room.at ? " on" : ""}`, "aria-pressed": String(x.id === room.at), title: "The lights and the live camera follow", onclick: () => goArea(x) }, x.name)), el("button", { class: "btn quiet", onclick: add }, icon("plus"), "Add an area"));
+  if (!a) return [row];
+  const r = roomHere(), size = (key, words, most) => {
+    const label = sliderOf(a.name, a.id, `area-${key}`, words, a[key], 0.3, most, " m", (v) => { a[key] = v; room.held = room.held || { does: "slide" }; drawRoom(); }, 0.1);
+    label.querySelector("input").addEventListener("change", (e) => { room.held = null; change({ [key]: Number(e.target.value) }); });
+    return label;
+  };
+  const called = (ids, from) => ids.map((i) => from.find((x) => x.id === i)?.name).filter(Boolean).join(", ");
+  return [row, el("section", { class: "light-card room-look", "aria-label": a.name },
+    el("form", { class: "scene-rename", autocomplete: "off", onsubmit: (e) => { e.preventDefault(); change({ name: e.target.elements.name.value }, "Renamed"); } },
+      el("input", { name: "name", maxlength: 40, required: "", value: a.name, "aria-label": "Name of this area" }), el("button", { class: "btn", type: "submit" }, "Rename")),
+    size("w", "Width", r.w), size("d", "Depth", r.d),
+    el("label", { class: "light-choice" }, el("span", {}, "What comes on there"), el("select", { onchange: (e) => { const [kind, id] = e.target.value.split(":"); e.target.blur(); change(kind ? { [kind]: id } : { look: "", scene: "" }); } },
+      el("option", { value: "" }, "The lights that light it"),
+      [["look", "Looks", studio.looks], ["scene", "Scenes", scenes.all || []]].map(([kind, name, all]) => all.length ? el("optgroup", { label: name }, all.map((x) => el("option", { value: `${kind}:${x.id}`, ...(a[kind] === x.id ? { selected: "" } : {}) }, x.name))) : null))),
+    a.look || a.scene ? null : el("p", { class: "hint" }, a.lights.length ? `On the map it is lit by ${called(a.lights, studio.lights)}.` : "Nothing on the map lights it yet. Place your lights and turn them to it."),
+    el("p", { class: "hint" }, a.cameras.length ? `${called(a.cameras, room.things)} ${a.cameras.length === 1 ? "sees" : "see"} it.` : "No camera on the map sees it yet."),
+    el("div", { class: "choices" }, el("button", { class: "btn", onclick: () => { room.area = ""; renderLights(); } }, "Done"), el("button", { class: "btn", onclick: () => { room.area = ""; roomChange({ remove: a.id }, `${a.name} is removed`); } }, "Remove this area")))];
+}
+// ---- A look on the map, before going to it
+function howLit(light, s) {
+  if (!s.on) return "off";
+  if (light.kind === "switch") return "on";
+  const effect = light.strip && s.effect?.name && s.effect.name !== "Solid" ? `, ${s.effect.name}` : "";
+  return `${s.brightness}%${effect || (light.kind === "dim" ? "" : s.mode === "colour" ? ", in colour" : `, ${s.kelvin}K`)}`;
+}
+function lookPart() {
+  if (!studio.looks.length) return [];
+  const look = shownLook(), show = (id) => { room.look = id; renderLights(); };
+  const pick = choiceOf("Show a look on the map", [["", "As the lights are now"], ...studio.looks.map((l) => [l.id, l.project ? `${l.name}, ${l.project}` : l.name])], look ? look.id : "", show);
+  if (!look) return [pick];
+  const inIt = studio.lights.filter((l) => look.lights[l.id]), others = studio.lights.filter((l) => !look.lights[l.id] && l.state.on);
+  const other = inIt.filter((l) => howLit(l, look.lights[l.id]) !== howLit(l, l.state) || (l.state.on && lightHex(l, look.lights[l.id]) !== lightHex(l))), same = inIt.length - other.length;
+  const go = async (only) => { if (await lightsApi("POST", `/api/looks/${look.id}/use`, { seconds: lookSeconds(), ...(only ? { only } : {}) })) { show(""); toast(only ? `${look.name}, and nothing else` : look.name, "ok"); } };
+  return [pick, el("section", { class: "light-card room-look", "aria-label": `What ${look.name} would change` }, el("b", {}, `${look.name}, before you go to it`),
+    el("p", { class: "hint" }, "Only the map shows it. Nothing in the room has changed."),
+    el("ul", {}, other.map((l) => { const to = look.lights[l.id], dot = el("i", { "aria-hidden": "true" }); if (to.on) dot.style.background = lightHex(l, to); return el("li", {}, dot, el("span", {}, el("b", {}, l.name), `: ${howLit(l, to)}`), el("small", { class: "hint" }, `Now ${howLit(l, l.state)}`)); })),
+    same ? el("p", { class: "hint" }, !other.length ? "The lights in it are like this already." : `${same === 1 ? "1 light stays" : `${same} lights stay`} as ${same === 1 ? "it is" : "they are"}.`) : null,
+    look.animation ? el("p", { class: "hint" }, "Its animation starts when you go to it. The map doesn't show that.") : null,
+    others.length ? el("p", { class: "hint" }, `Not in this look, and on now: ${others.map((l) => l.name).join(", ")}.`) : null,
+    el("div", { class: "choices" }, el("button", { class: "btn primary", onclick: () => go(false) }, "Go to this look"), others.length ? el("button", { class: "btn", onclick: () => go(true) }, "All off except this") : null,
+      el("button", { class: "btn quiet", onclick: () => show("") }, "Stop showing it")))];
+}
 /** What the cards show, so that they are only drawn again when that changes. */
-const roomShows = () => [room.things, room.groups, room.now, room.open, room.shut, room.names, room.size, room.rooms, room.back, studio.lights.map((l) => [l.id, l.state, l.kind])];
+const roomShows = () => [room.things, room.groups, room.now, room.open, room.shut, room.names, room.size, room.rooms, room.back, room.areas, room.at, room.area, (scenes.all || []).map((s) => [s.id, s.name]), room.look, studio.looks, studio.lights.map((l) => [l.id, l.state, l.kind])];
 function renderRoom() {
   const there = !studio.setup && room.things.some((t) => t.kind !== "person");
   $("#roomMap").classList.toggle("hidden", !there);

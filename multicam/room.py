@@ -23,6 +23,7 @@ ROOM = {"w": (1.0, 40.0, 4.2), "d": (1.0, 40.0, 3.6), "h": (1.8, 12.0, 2.4)}    
 PLACE = {"x": (0, 40), "y": (0, 40), "z": (0, 12), "yaw": (0, 360), "tilt": (-90, 90), "spread": (5, 170), "len": (0.1, 20)}
 PICTURES = ("light", "softbox", "lamp", "ceiling", "strip")
 GROUPS = [{"id": "lights", "name": "Lights"}, {"id": "strips", "name": "LED strips"}, {"id": "cams", "name": "Cameras"}, {"id": "people", "name": "People"}]
+AREA = {"w": (0.3, 40.0, 1.2), "d": (0.3, 40.0, 0.8)}      # least, most, to begin with
 EYES = 1.45      # how high a light is meant to look at a person
 Vec = tuple[float, float, float]
 
@@ -90,8 +91,9 @@ class Room:
             if "own" in kept else [{"id": "me", "name": "Presenter", "kind": "person"}]
         groups = [{"id": str(g["id"]), "name": str(g["name"])} for g in self._list(kept, "groups") if g.get("id") and g.get("name")]
         groups += [g for g in GROUPS if g["id"] not in {x["id"] for x in groups}]
+        areas = [a for a in (self._read_area(a, rooms) for a in self._list(kept, "areas")) if a]
         things = kept.get("things")
-        return copy.deepcopy({"rooms": rooms, "now": kept.get("now") if kept.get("now") in [r["id"] for r in rooms] else rooms[0]["id"], "own": own, "groups": groups,
+        return copy.deepcopy({"rooms": rooms, "now": kept.get("now") if kept.get("now") in [r["id"] for r in rooms] else rooms[0]["id"], "own": own, "groups": groups, "areas": areas,
                               "things": {str(k): v for k, v in things.items() if isinstance(v, dict)} if isinstance(things, dict) else {},
                               "order": [str(i) for i in kept.get("order") or []] if isinstance(kept.get("order"), list) else []})
 
@@ -105,6 +107,21 @@ class Room:
             return {"id": str(r["id"]), "name": text(r["name"], "A name"), **{k: number(r.get(k, start), low, high, k) for k, (low, high, start) in ROOM.items()}}
         except (LightError, KeyError):
             return None
+
+    @staticmethod
+    def _read_area(a: dict[str, Any], rooms: list[dict[str, Any]]) -> dict[str, Any] | None:
+        room = next((r for r in rooms if r["id"] == a.get("room")), None)
+        try:
+            at = {**{k: number(a.get(k, start), low, high, k) for k, (low, high, start) in AREA.items()}, **{k: number(a.get(k, 0), 0, 40, k) for k in ("x", "y")}}
+            return {"id": str(a["id"]), "room": room["id"], "name": text(a["name"], "A name"), **Room._inside(at, room), **{k: str(a.get(k) or "") for k in ("look", "scene")}} if room else None
+        except (LightError, KeyError):
+            return None
+
+    @staticmethod
+    def _inside(a: dict[str, float], room: dict[str, Any]) -> dict[str, float]:
+        """An area stays in its room, also when that is made smaller."""
+        w, d = min(a["w"], room["w"]), min(a["d"], room["d"])
+        return {"x": round(min(a["x"], room["w"] - w), 2), "y": round(min(a["y"], room["d"] - d), 2), "w": round(w, 2), "d": round(d, 2)}
 
     def _known(self, kept: dict[str, Any]) -> list[dict[str, Any]]:
         """Everything that can be in a room: what it is, before where."""
@@ -184,10 +201,33 @@ class Room:
         wall = "Some of it falls on the back wall" if on_back_wall(one, room) else "It stays off the back wall"
         return (f"Lights {name} {way}. " if on else f"Misses {name}. ") + wall
 
+    @staticmethod
+    def presenter(things: list[dict[str, Any]], room: str) -> dict[str, Any] | None:
+        people = [t for t in things if t["kind"] == "person" and t["room"] == room]
+        return next((p for p in people if p["id"] == "me"), people[0] if people else None)
+
+    @staticmethod
+    def _at(who: dict[str, Any] | None, areas: list[dict[str, Any]]) -> dict[str, Any] | None:
+        """The area somebody is in: the smallest, if one is in another."""
+        its = [a for a in areas if who and a["room"] == who["room"] and a["x"] <= who["x"] <= a["x"] + a["w"] and a["y"] <= who["y"] <= a["y"] + a["d"]]
+        return min(its, key=lambda a: a["w"] * a["d"], default=None)
+
+    @staticmethod
+    def _for(area: dict[str, Any], things: list[dict[str, Any]], kind: str) -> list[str]:
+        """The lights that light somebody there, or the cameras that see them: the one that points at it best first. Only what was placed counts."""
+        x, y, out = area["x"] + area["w"] / 2, area["y"] + area["d"] / 2, []
+        for t in things:
+            if t["kind"] == kind and t["placed"] and t["room"] == area["room"] and not t.get("worn") and t["pic"] != "ceiling":
+                off = off_by(t, x, y, EYES)
+                if off <= t["spread"] / 2 + (4 if kind == "light" else 0):
+                    out.append((off, t["id"]))
+        return [i for _, i in sorted(out)]
+
     def to_dict(self) -> dict[str, Any]:
         kept = self._kept()
         things, rooms = self._all(kept), {r["id"]: r for r in kept["rooms"]}
-        return {"rooms": kept["rooms"], "now": kept["now"], "groups": kept["groups"], "things": [{**t, "says": self.says(t, things, rooms[t["room"]])} for t in things], "back": len(self._back)}
+        areas = [{**a, "lights": self._for(a, things, "light"), "cameras": self._for(a, things, "camera")} for a in kept["areas"]]
+        return {"areas": areas, "at": (self._at(self.presenter(things, kept["now"]), areas) or {}).get("id", ""), "rooms": kept["rooms"], "now": kept["now"], "groups": kept["groups"], "things": [{**t, "says": self.says(t, things, rooms[t["room"]])} for t in things], "back": len(self._back)}
 
     def changed(self) -> None:
         self.m.emit({"type": "room", **self.to_dict()})
@@ -206,7 +246,7 @@ class Room:
     async def change(self, data: dict[str, Any]) -> dict[str, Any]:
         """All of it or, if any part is wrong, none of it. See docs/lights.md for what can be sent. {made: the ids of what is new}"""
         kept, before, made = self._kept(), copy.deepcopy(self.m.config.get("room")), []
-        known = {"things", "room", "now", "add", "remove", "group", "order"}
+        known = {"things", "room", "now", "add", "remove", "group", "order", "area"}
         if not data or set(data) - known:
             raise LightError(f"Send any of {', '.join(sorted(known))}")
         for what, given in (data.get("add") or {}).items():
@@ -215,6 +255,8 @@ class Room:
             self._size(kept, data["room"])
         if "now" in data:
             kept["now"] = self._one(kept["rooms"], data["now"], "room")["id"]
+        if "area" in data:
+            self._area(kept, data["area"])
         if "group" in data:
             group = data["group"] if isinstance(data["group"], dict) else {}
             self._one(kept["groups"], group.get("id"), "group")["name"] = text(group.get("name"), "A name")
@@ -270,9 +312,9 @@ class Room:
 
     def _add(self, kept: dict[str, Any], what: str, given: Any) -> str:
         new = {"id": uuid.uuid4().hex[:8]}
-        some = {"room": kept["rooms"], "person": kept["own"], "camera": kept["own"], "group": kept["groups"]}.get(what)
+        some = {"room": kept["rooms"], "person": kept["own"], "camera": kept["own"], "group": kept["groups"], "area": kept["areas"]}.get(what)
         if some is None:
-            raise LightError("Add a room, a person, a camera or a group")
+            raise LightError("Add a room, an area, a person, a camera or a group")
         if len(some) >= MOST:
             raise LightError("That's as many as there can be")
         if what == "room":
@@ -280,6 +322,11 @@ class Room:
             some.append({**new, "name": text(given.get("name"), "A name"), **{k: v[2] for k, v in ROOM.items()}})
             self._size(kept, {**given, "id": new["id"]})
             kept["now"] = new["id"]
+        elif what == "area":
+            given, room = given if isinstance(given, dict) else {"name": given}, self._one(kept["rooms"], kept["now"], "room")
+            w, d = AREA["w"][2], AREA["d"][2]
+            some.append({**new, "room": room["id"], "name": text(given.get("name"), "A name"), **self._inside({"x": room["w"] * 0.35, "y": room["d"] * 0.55, "w": w, "d": d}, room), "look": "", "scene": ""})
+            self._area(kept, {**given, "id": new["id"]})
         elif what == "group":
             some.insert(0, {**new, "name": text(given, "A name")})
         else:
@@ -296,6 +343,65 @@ class Room:
         for k, (low, high, _) in ROOM.items():
             if k in given:
                 room[k] = number(given[k], low, high, {"w": "How wide", "d": "How deep", "h": "How high"}[k])
+
+    def _area(self, kept: dict[str, Any], given: Any) -> None:
+        if not isinstance(given, dict) or set(given) - {"id", "name", "room", "x", "y", "w", "d", "look", "scene"}:
+            raise LightError("An area has a name, x, y, w, d, and a look or a scene")
+        area = self._one(kept["areas"], given.get("id"), "area")
+        if "name" in given:
+            area["name"] = text(given["name"], "A name")
+        if "room" in given:
+            area["room"] = self._one(kept["rooms"], given["room"], "room")["id"]
+        for k in ("w", "d", "x", "y"):
+            if k in given:
+                area[k] = number(given[k], *(AREA[k][:2] if k in AREA else (0, 40)), {"x": "x", "y": "y", "w": "How wide", "d": "How deep"}[k])
+        area.update(self._inside(area, self._one(kept["rooms"], area["room"], "room")))
+        if given.get("look") and given.get("scene"):
+            raise LightError("An area has a look or a scene, not both")
+        for k, other, there in (("look", "scene", self.m.lights.looks), ("scene", "look", self.m.scenes.scenes)):
+            if k in given:
+                area[k] = self._one(there, given[k], k)["id"] if given[k] else ""
+                if given[k]:
+                    area[other] = ""
+
+    async def go(self, area_id: str) -> dict[str, Any]:
+        """"We're at the table now": the presenter is there on the map, and the lights and the live camera follow. With a look or a scene of its own
+        that is what comes; without, the lights that light it come on, and the ones that were only for the last place go off."""
+        kept = self._kept()
+        area, things, lights = self._one(kept["areas"], area_id, "area"), self._all(kept), self.m.lights
+        who, on, off, notes = self.presenter(things, area["room"]), [], [], []
+        was = self._at(who, kept["areas"])
+        look = next((x for x in lights.looks if x["id"] == area["look"]), None)
+        scene = next((x for x in self.m.scenes.scenes if x["id"] == area["scene"]), None)
+        if scene:
+            await self.m.scenes.go(scene["id"])      # first, as it may have to ask about the live camera
+        elif look:
+            lights.use_look(look["id"])
+        else:
+            its = self._for(area, things, "light")
+            state = {x["id"]: x["state"]["on"] for x in lights.lights}
+            on = [i for i in its if not state[i]]
+            off = [i for i in (self._for(was, things, "light") if was and was["id"] != area["id"] else []) if i not in its and state[i]]
+            if on or off:
+                lights.switch(on, off)
+            if not its:
+                notes.append("No light on the map lights it, so the lights stayed as they were")
+        if who:
+            await self.change({"things": {who["id"]: {"x": round(area["x"] + area["w"] / 2, 2), "y": round(area["y"] + area["d"] / 2, 2)}}, "now": area["room"]})
+        camera, s = None, self.m.switcher
+        if not scene:
+            ready = {c.id: c for c in self.m.cameras if c.enabled and c.state.connected}
+            seen = [i for i in self._for(area, things, "camera") if i in ready]
+            if seen and s.on:
+                live = s.live()
+                camera = live if live and live.id in seen else ready[seen[0]]
+                if camera is not live and not (s.pending and s.pending["camera_id"] == camera.id):
+                    s.cut(camera_id=camera.id, source="area")
+            elif not seen:
+                notes.append("No camera on the map sees it")
+        names = {x["id"]: x["name"] for x in lights.lights}
+        return {"name": area["name"], "look": look["name"] if look else "", "scene": scene["name"] if scene else "", "on": [names[i] for i in on], "off": [names[i] for i in off],
+                "live": camera.name if camera else "", "notes": notes}
 
     def _put(self, kept: dict[str, Any], thing: str, given: Any) -> None:
         known = self._one(self._known(kept), thing, "thing in the room")
@@ -346,9 +452,12 @@ class Room:
             if len(kept["rooms"]) == 1:
                 raise LightError("This is the only room")
             kept["rooms"] = [r for r in kept["rooms"] if r["id"] != which]
+            kept["areas"] = [a for a in kept["areas"] if a["room"] != which]
             for thing in [k for k, v in kept["things"].items() if v.get("room") == which]:
                 del kept["things"][thing]      # it still works, and waits in the first room to be placed
             kept["now"] = kept["rooms"][0]["id"] if kept["now"] == which else kept["now"]
+        elif any(a["id"] == which for a in kept["areas"]):
+            kept["areas"] = [a for a in kept["areas"] if a["id"] != which]
         elif any(o["id"] == which for o in kept["own"]):
             kept["own"] = [o for o in kept["own"] if o["id"] != which]
             for at in kept["things"].values():
@@ -360,7 +469,7 @@ class Room:
                 if at.get("group") == which:
                     del at["group"]
         else:
-            raise LightError("Only a room, a group, or a person or camera that was added here can be removed here")
+            raise LightError("Only a room, an area, a group, or a person or camera that was added here can be removed here")
 
     # ----- animations go by the same places ---------------------------------------------
     async def _tell_lights(self, kept: dict[str, Any], which: list[str] | None) -> None:

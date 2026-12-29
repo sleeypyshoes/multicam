@@ -1081,10 +1081,13 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
         @routes.post("/api/lights/all")
         @light_errors
         async def lights_all(request: web.Request):
-            on = (await fields(request)).get("on")
-            if not isinstance(on, bool):
+            """{on}, or {only: [ids]}: these on and the others off"""
+            data = await fields(request)
+            if "only" in data:
+                return lights.set_only(data["only"])
+            if not isinstance(data.get("on"), bool):
                 raise LightError("on is true or false")
-            lights.set_all(on)
+            lights.set_all(data["on"])
 
         @routes.post("/api/lights/{light_id}/state")
         @light_errors
@@ -1166,6 +1169,12 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
         async def room_change(request: web.Request):
             """{things?, room?, now?, add?, remove?, group?, order?}: docs/lights.md. It says where things are; nothing real moves or is switched."""
             return await manager.room.change(await fields(request))
+
+        @routes.post("/api/room/areas/{area}/go")
+        @light_errors
+        async def room_go(request: web.Request):
+            """The presenter, the lights and the live camera go there. {name, look, scene, on, off, live, notes}. 409 with live: ask, as for a scene."""
+            return await manager.room.go(request.match_info["area"])
 
         @routes.post("/api/room/back")
         @light_errors
@@ -1256,7 +1265,8 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
         @light_errors
         async def looks_use(request: web.Request):
             data = await request.json() if request.can_read_body else {}
-            lights.use_look(request.match_info["look_id"], (data if isinstance(data, dict) else {}).get("seconds") or 0)
+            data = data if isinstance(data, dict) else {}
+            lights.use_look(request.match_info["look_id"], data.get("seconds") or 0, data.get("only", False))
 
         @routes.post("/api/looks/{look_id}/copy")
         @light_errors
