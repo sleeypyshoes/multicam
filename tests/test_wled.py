@@ -431,6 +431,59 @@ async def test_a_colour_cue_that_was_jumped_to_stands_on_its_look(row, tmp_path)
     await lights.close()
 
 
+async def test_the_lights_go_back_when_a_read_with_marks_is_over(row, tmp_path):
+    lights, one, two = await strips(row, tmp_path, 0, 1)
+    await lights.rename(two, "Window")
+    lights.set(one, {"on": True, "mode": "colour", "hue": 100, "saturation": 100, "brightness": 50})
+    lights.set(two, {"on": False})
+    await asyncio.sleep(0)
+    before, undo = {i: dict(lights.get(i)["state"]) for i in (one, two)}, len(lights._back)
+    # Nothing to put back for a read that never had a mark, nor for another read's name
+    assert not await lights.end_read("first") and not await lights.end_read(None)
+    lights.cue({"look": "red", "read": "first"})
+    lights.cue({"look": "blue, 30% on Window", "read": "first"})
+    lights.cue({"look": "breathe, green", "read": "first"})
+    assert lights.show.now and lights.get(two)["state"]["on"]
+    assert not await lights.end_read("another") and lights.show.now
+    assert await lights.end_read("first")
+    assert lights.show.now is None and {i: dict(lights.get(i)["state"]) for i in (one, two)} == before
+    await idle(lights)
+    assert row.state["seg"][0]["col"][0] != [255, 0, 0] and not row.state["seg"][1]["on"]
+    assert not await lights.end_read("first")      # only once
+    # Put it back brings back what the last mark set
+    assert len(lights._back) > undo
+    await lights.put_back()
+    assert lights.show.now and lights.get(two)["state"]["on"]
+    lights.still()
+    # Stopped part way, in the middle of a slow change and of a flash: back to before the first mark all the same
+    await lights.end_read("first")
+    lights.set(one, {"hue": 200})
+    lights.set(two, {"on": False})
+    was = {i: dict(lights.get(i)["state"]) for i in (one, two)}
+    lights.cue({"flash": True, "read": "second"})
+    assert lights._read is None      # a flash goes back by itself
+    lights.cue({"look": "red", "seconds": 5, "read": "second"})
+    await asyncio.sleep(0.1)
+    lights.cue({"flash": True})
+    assert await lights.end_read("second")
+    assert {i: dict(lights.get(i)["state"]) for i in (one, two)} == was
+    await asyncio.sleep(0.3)
+    assert lights.get(one)["state"]["hue"] == 200
+    # A read that changed nothing leaves Put it back alone, and a mark that can't be done keeps nothing
+    undo = len(lights._back)
+    with pytest.raises(LightError):
+        lights.cue({"look": "Bleu", "read": "third"})
+    assert lights._read is None
+    lights.cue({"look": "on", "read": "third"})
+    lights.set(two, {"on": False})
+    undo = len(lights._back)
+    assert not await lights.end_read("third") and len(lights._back) == undo
+    for wrong in (5, "", "x" * 65):
+        with pytest.raises(LightError):
+            lights.cue({"look": "red", "read": wrong})
+    await lights.close()
+
+
 async def test_another_program_that_colours_the_strips_is_named(row, tmp_path):
     lights, one = await strips(row, tmp_path, 0)
     assert not lights.to_dict()["lights"][0]["strip"]["taken_over"]
@@ -581,6 +634,10 @@ async def test_the_web_api(row, tmp_path, aiohttp_client):
     await do("POST", "/api/lights/cue", {"look": "nope"}, 400)
     assert list((await do("POST", "/api/lights/cue/check", {"names": ["storm", "nope"]}))["unknown"]) == ["nope"]
     await do("POST", "/api/lights/cue/check", {"names": "storm"}, 400)
+    assert not (await do("POST", "/api/lights/cue/end", {"read": "a read"}))["back"]
+    await do("POST", "/api/lights/cue", {"look": "off", "read": "a read"})
+    assert (await do("POST", "/api/lights/cue/end", {"read": "a read"}))["back"]
+    await do("POST", "/api/lights/cue", {"look": "off", "read": 7}, 400)
     await do("POST", "/api/lights/cue", {"flash": True})
     await until(lambda: manager.lights.show.now, "the look")
     kept = (await do("POST", "/api/animations", {"name": "Glow"}))["id"]

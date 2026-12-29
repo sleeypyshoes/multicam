@@ -407,6 +407,7 @@ CONNECTS = 10.0      # seconds that a setting waits for a plug-in's light that i
 FADE = 0.1             # seconds between two steps of a fade
 FLASHES = shows.FLASH_AGAIN
 MOST_BEFORE, MOST_CHECKED = 100, 300      # marks of a script
+MOST_READ = 64         # letters in the name of a read
 SLOWEST = 60           # seconds a look can take to come
 
 
@@ -467,6 +468,7 @@ class Lights:
         self._work: dict[str, asyncio.Task] = {}
         self._want: set[str] = set()
         self._late: dict[str, float] = {}       # light id -> until when an "on" can still be the last word of the animation it left
+        self._read: dict[str, Any] | None = None           # how everything was before the first mark of the read that is on
         self._by_hand: dict[str, int] = {}      # light id -> how often anybody set it, so a fade leaves alone what a person took over
         self._sent: dict[str, tuple[bool, float]] = {}      # light id -> (on?, when) of the last command that went out
         self._said: dict[str, tuple[str, str]] = {}         # light id -> (how it is: "" ok away unsure, in words)
@@ -543,6 +545,7 @@ class Lights:
         self.show.halt()
         self._goes_on = None
         self._back.clear()
+        self._read = None
         await self.air.close()
         await self._close_strips()
         if self.home:
@@ -875,16 +878,20 @@ class Lights:
         if last and what and last["what"] == what and now - last["at"] < TOGETHER:
             last["at"] = now
             return
-        cuts = {x["id"]: (part["first"], part["last"]) for x in self.lights if (part := self._strip_part(x))}
-        self._back.append({"what": what, "at": now, "states": {x["id"]: copy.deepcopy(x["state"]) for x in self.lights}, "cuts": cuts,
-                           "animation": copy.deepcopy(self.show.now)})
+        self._back.append({"what": what, "at": now, **self._as_it_is()})
         del self._back[:-MOST_BACK]
+
+    def _as_it_is(self) -> dict[str, Any]:
+        cuts = {x["id"]: (part["first"], part["last"]) for x in self.lights if (part := self._strip_part(x))}
+        return {"states": {x["id"]: copy.deepcopy(x["state"]) for x in self.lights}, "cuts": cuts, "animation": copy.deepcopy(self.show.now)}
 
     async def put_back(self) -> None:
         """As it was before the last change. Again: before the one before that."""
         if not self._back:
             raise LightError("There is no earlier change to go back to")
-        was = self._back.pop()
+        await self._as_it_was(self._back.pop())
+
+    async def _as_it_was(self, was: dict[str, Any]) -> None:
         self._halt()
         for light in self.lights:
             if light["id"] in was["states"]:
@@ -1476,12 +1483,16 @@ class Lights:
         if data.get("flash") is True:
             self.flash()
             return
-        seconds, before = data.get("seconds") or 0, data.get("before") or []
+        seconds, before, read = data.get("seconds") or 0, data.get("before") or [], data.get("read")
+        if read is not None and (not isinstance(read, str) or not 0 < len(read) <= MOST_READ):
+            raise LightError(f"read is a name of up to {MOST_READ} letters")
         if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or not 0 <= seconds <= SLOWEST:
             raise LightError(f"The lights can take from 0 to {SLOWEST} seconds")
         if not isinstance(before, list) or len(before) > MOST_BEFORE:
             raise LightError(f"before is up to {MOST_BEFORE} marks")
         cue = self.read_cue(data["look"])
+        if read and (self._read or {}).get("read") != read:
+            self._read = {"read": read, **self._as_it_is()}      # before its first mark: what end_read() puts back
         known = [] if cue.look else [x for x in map(self._cue_or_none, before) if x]
         start = max((n for n, x in enumerate(known) if x.look), default=0)
         if not known:
@@ -1498,6 +1509,22 @@ class Lights:
             self._do_cue(cue, seconds)
         finally:
             self._back[:] = back      # all of it is one change to put back
+
+    async def end_read(self, read: Any) -> bool:
+        """The read whose marks came with this name is over, or was stopped: the lights are as they were before its first mark. False: it changed nothing.
+
+        Put it back, after that, brings back what the last mark set."""
+        was = self._read
+        if not was or was["read"] != read:
+            return False
+        self._read = None
+        await self._end_cues()      # a flash that is still on would leave them as the last mark had them
+        now = self._as_it_is()
+        if (now["states"], now["animation"]) == (was["states"], was["animation"]):
+            return False
+        self._remember("")
+        await self._as_it_was(was)
+        return True
 
     def read_cue(self, said: Any) -> cues.Cue:
         effects = {e["name"]: None for x in self.lights if (on := self.strip(x)) for e in on.effects}

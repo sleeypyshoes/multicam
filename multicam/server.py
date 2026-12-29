@@ -1142,8 +1142,16 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
         @routes.post("/api/lights/cue")
         @light_errors
         async def lights_cue(request: web.Request):
-            """{look: its name, or a colour or an animation, seconds?, before?} or {flash: true}: what a mark in a script asks for."""
+            """{look: its name, or a colour or an animation, seconds?, before?, read?} or {flash: true}: what a mark in a script asks for.
+
+            ``read``: a name for the read it belongs to, so that /api/lights/cue/end can put the lights back as they were before its first mark."""
             lights.cue(await fields(request))
+
+        @routes.post("/api/lights/cue/end")
+        @light_errors
+        async def lights_cue_end(request: web.Request):
+            """{read}: that read is over. The lights go back to how they were before its first mark. {back: whether anything changed}"""
+            return {"back": await lights.end_read((await fields(request)).get("read"))}
 
         @routes.post("/api/lights/cue/check")
         @light_errors
