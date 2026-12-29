@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from . import animate, cues, homeassistant, wled
-from .batteries import Batteries
+from .batteries import PI, Batteries
 from .gone import CHANGED, DELETED, LOOK, Gone, free_name
 from .homeassistant import Home, HomeError
 from .kit import Kit, KitError
@@ -475,6 +475,7 @@ class Lights:
         self._coming: asyncio.Task | None = None      # a look that comes slowly
         self._part_coming: set[asyncio.Task] = set()  # what a cue for some of the lights brings slowly, meanwhile
         self.batteries = Batteries(folder, self.changed, radio)
+        self.other_kit: Callable[[], set[str]] = set      # the ids of what else a battery can be on: cameras, and what plug-ins control
         self._load()
 
     # ----- the file -------------------------------------------------------------
@@ -1296,7 +1297,7 @@ class Lights:
             self.changed()
 
     # ----- batteries --------------------------------------------------------------
-    async def find_batteries(self) -> int:
+    async def find_batteries(self) -> list[dict[str, Any]]:
         self._begin("batteries")
         try:
             return await self.batteries.find()
@@ -1316,13 +1317,40 @@ class Lights:
         except KeyError as exc:
             raise LightError("That battery isn't here any more") from exc
 
-    async def rename_battery(self, battery_id: str, name: Any) -> None:
-        self._battery(battery_id)["name"] = text(name, "The name")
+    def _powers(self, value: Any) -> str:
+        """What a battery is put on: anything that is here now, the Pi, or "" for a spare."""
+        if value in ("", PI) or isinstance(value, str) and (any(x["id"] == value for x in self.lights) or value in self.other_kit()):
+            return value
+        raise LightError("What it powers isn't here any more. Choose again")
+
+    async def add_battery(self, key: Any, name: Any, powers: Any) -> dict[str, str]:
+        name, powers = text(name, "The name"), self._powers(powers)
+        try:
+            return await self.batteries.add(str(key), name, powers)
+        except KeyError as exc:
+            raise LightError("That battery isn't found any more. Look again") from exc
+        except OverflowError as exc:
+            raise LightError(f"There is room for {exc} batteries. Remove one first") from exc
+
+    async def change_battery(self, battery_id: str, change: dict[str, Any]) -> None:
+        """{name?, powers?}"""
+        b = self._battery(battery_id)
+        name = text(change["name"], "The name") if "name" in change else b["name"]
+        powers = self._powers(change["powers"]) if "powers" in change else None
+        b["name"] = name
+        if powers is not None:
+            self.batteries.match(b, powers)
         await self.batteries.save()
 
     async def remove_battery(self, battery_id: str) -> None:
         self._battery(battery_id)
         await self.batteries.remove(battery_id)
+
+    async def put_back_battery(self, battery_id: str) -> dict[str, str]:
+        try:
+            return await self.batteries.put_back(battery_id)
+        except KeyError as exc:
+            raise LightError("That battery can't be put back. Add it again") from exc
 
     # ----- looks ----------------------------------------------------------------
     def look(self, look_id: str) -> dict[str, Any]:

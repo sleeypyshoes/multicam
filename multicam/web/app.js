@@ -206,11 +206,12 @@ function toast(text, kind = "info", ms = TOAST_MS[kind]) {
   card.timer = ms ? setTimeout(() => closeToast(card), ms) : null;
 }
 /** What was done, with a button that undoes it. In a prompter that shows the messages itself there is no button. */
-function undoToast(text, undo) {
-  toast(text, "ok", 10000);
-  const card = toasts.cards.find((c) => c.kind === "ok" && c.text === text);
+const undoToast = (text, undo) => actionToast(text, "ok", 10000, "Undo", undo);
+function actionToast(text, kind, ms, word, does) {
+  toast(text, kind, ms);
+  const card = toasts.cards.find((c) => c.kind === kind && c.text === text);
   card?.node.querySelector(".undo")?.remove();
-  card?.node.querySelector(".t").after(el("button", { class: "undo", onclick: (e) => { e.stopPropagation(); closeToast(card); undo(); } }, "Undo"));
+  card?.node.querySelector(".t").after(el("button", { class: "undo", onclick: (e) => { e.stopPropagation(); closeToast(card); does(); } }, word));
 }
 function closeToast(card) {
   clearTimeout(card.timer);

@@ -346,7 +346,7 @@ class Carry:
                         notes.append(f"Find {e['name']} once on this computer: a Mac, iPhone or iPad knows Bluetooth devices by another address")
         near = {k: b for k, b in both["batteries"].items() if heard_here(b["address"])}
         if len(near) < len(both["batteries"]):
-            notes.append("Press Find batteries once on this computer")
+            notes.append("Add the batteries once on this computer, under Lights: a Mac knows them by another address")
 
         def reached(light: dict[str, Any]) -> bool:
             return not light["address"].startswith((KIT, HOME, STRIP))
