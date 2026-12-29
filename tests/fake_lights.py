@@ -2,7 +2,7 @@
 
 From klixa-lan-devices (devices/mesh-light-python/tests/fake_mesh.py), Copyright 2026 Klixa, Apache License 2.0: see
 multicam/vendor/meshlight/LICENSE and NOTICE.md. Changed here: the imports, lights that pass messages on to each other (mates), one that
-can be switched off (away), and no replies from one that is told to be silent.
+can be switched off (away), no replies from one that is told to be silent, and an Aputure light (sidus).
 """
 import asyncio
 import os
@@ -69,6 +69,8 @@ class FakeLamp:
         self.capacity = b"08500611"
         self.version = None    # what it says it is
         self.fail_composition = fail_composition
+        self.sidus = None      # an Aputure light: what it last answered with, and what it was told, below
+        self.told = []
         self.mates, self.away, self.silent = [], False, False
         self._segments = {}
         self._provisioning_queue = AsyncQueue()
@@ -193,7 +195,22 @@ class FakeLamp:
         else:
             self._handle_config(conn, src, payload)
 
+    def _handle_sidus(self, conn, src, payload):
+        """As a real MT Pro did, 29 December 2026: it answers only when asked, with the last setting it took."""
+        if payload[0] != 0x26:
+            self._reply(conn, src, "app", bytes([0x31, payload[0], payload[-1] if len(payload) > 2 else payload[1]]))
+            return
+        self.told.append(payload)
+        if payload[-1] in (0x81, 0x82):
+            rest = bytes([1]) + payload[3:-1] + bytes([payload[-1] & 0x7F])
+            self.sidus = bytes([0x26, sum(rest) & 0xFF]) + rest
+        elif payload[-1] == 0x0E and not self.silent:
+            self._reply(conn, src, "app", self.sidus)
+
     def _handle_lq(self, conn, src, payload):
+        if self.sidus:
+            self._handle_sidus(conn, src, payload)
+            return
         assert payload[0] == lq.VENDOR_SUBOPCODE_DATA
         frame = payload[1:]
         self.received_lq.append(frame)

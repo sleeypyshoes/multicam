@@ -19,6 +19,8 @@ datas = [
     (str(ROOT / "multicam" / "vendor" / "camlink" / "NOTICE.md"), "multicam/vendor/camlink"),
     (str(ROOT / "multicam" / "vendor" / "meshlight" / "LICENSE"), "multicam/vendor/meshlight"),
     (str(ROOT / "multicam" / "vendor" / "meshlight" / "NOTICE.md"), "multicam/vendor/meshlight"),
+    (str(ROOT / "multicam" / "vendor" / "sidus" / "LICENSE"), "multicam/vendor/sidus"),
+    (str(ROOT / "multicam" / "vendor" / "sidus" / "NOTICE.md"), "multicam/vendor/sidus"),
     (str(ROOT / "multicam" / "suite-app.json"), "multicam"),
     (str(ROOT / "LICENSE"), "."),
     (RELEASE_ZIP, "release"),

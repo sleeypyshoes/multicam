@@ -1,9 +1,9 @@
 # Studio lights
 
-**Room** in the top bar turns SmallRig lights on and off, and sets their brightness, warmth and (on colour lights) colour. **Save this look**
+**Room** in the top bar turns SmallRig and Aputure lights on and off, and sets their brightness, warmth and (on colour lights) colour. **Save this look**
 keeps how every light is set, for one project or for any, and brings it back with one tap. Every screen shows the same.
 
-It is for SmallRig lights that work with the SmallGoGo app over Bluetooth. The computer that runs Multicam needs Bluetooth and must be near them.
+It is for lights that work over Bluetooth with SmallRig's SmallGoGo app or Aputure's Sidus Link. The computer that runs Multicam needs Bluetooth and must be near them.
 
 ## The room
 
@@ -45,11 +45,12 @@ it comes from, a slider and its switch. It stays the way you left it.
 
 ## Adding a light
 
-1. A light works with one app at a time. Close SmallGoGo, then hold RESET on the light for 5 seconds. (Removing it in the app may not free it.)
+1. A light works with one app at a time. Close that app, then reset the light's Bluetooth. SmallRig: hold RESET for 5 seconds (removing it in the
+   app may not free it). Aputure: MENU, BT Setting, BT Reset.
 2. In Multicam: Room, **Add a device**, **Nearby**, **Add a light**. Pick the light, name it and say whether it can do colour.
 3. Two lights that look the same in the list: switch one off at the plug, add the other, then switch it back on.
 
-To go back to SmallGoGo: Room, **Set up**, **Remove**, then add it in SmallGoGo.
+To go back to the light's own app: Room, **Set up**, **Remove**, then add it there.
 
 `python tools/ask_lights.py FOLDER` shows what your lights answer, for a kind that shows "the light didn't answer" though it obeys.
 `python tools/find_lights.py` only listens, and says which lights this computer hears.
@@ -150,6 +151,8 @@ time, so SmallRig's app can still use it.
 | Light | |
 |---|---|
 | RC 100C, RC 100B | Real ones, from a Windows laptop: on and off, brightness, warmth, and colour on the 100C. Each says its own model, so Multicam knows which can do colour |
+| Aputure MT Pro | A real one, from a Windows laptop: on, blue, 5600 K and off, and it says how it is set. Its effects and pixels, and green or magenta, aren't here |
+| Other Aputure and amaran lights | Not tried. The projects in `multicam/vendor/sidus/NOTICE.md` control amaran ones with the same messages |
 | RC 120B | Another project, [Lumen](https://github.com/moorew/lumen), controls a real one the same way. Not tried with Multicam |
 | Home Assistant 2026.12.3 | The real program with its own demo lights: finding, on and off, brightness, white, colour and fades. Not with lamps in a real home yet |
 | Blinds, fans, air conditioning | Only a made-up Home Assistant (`tests/fake_home.py`). Not a real blind, fan or air conditioner yet |
@@ -159,7 +162,8 @@ time, so SmallRig's app can still use it.
 **Battery level is left out on purpose.** Both lights answer when asked for it, on V-lock batteries, but not with the truth: the RC 100C said
 85% and 2 hours each time while its battery showed 97%, and the RC 100B left it blank at 33%.
 
-SmallRig doesn't document this. The protocol was worked out by others: see `multicam/vendor/meshlight/NOTICE.md`.
+Neither SmallRig nor Aputure documents this. The protocol was worked out by others: see `NOTICE.md` in `multicam/vendor/meshlight` and
+`multicam/vendor/sidus`.
 
 Batteries: two real SmallRig-X99 gave 92% and 3%.
 

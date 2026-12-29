@@ -937,6 +937,10 @@ class MeshClient:
     # --- commandes de contrôle Lq -----------------------------------------------------------
 
     async def _send_lq_to_node(self, node, lq_frame):
+        await self._send_payload_to_node(node, lq.build_vendor_access_payload(lq_frame))
+
+    # Changed for Multicam: apart from the "Lq" commands, so that lights with commands of their own can use the same network
+    async def _send_payload_to_node(self, node, access_payload):
         state = self._get_state()
         session = await self._ensure_proxy_session()
         self._assert_command_fresh()
@@ -944,13 +948,21 @@ class MeshClient:
         await session.send(src=self._provisioner_address(state),
                            dst=node.get("vendorElementAddress") or node["unicastAddress"], key=app_key,
                            key_type="app", aid=derive_app_key_aid(app_key),
-                           access_payload=lq.build_vendor_access_payload(lq_frame))
+                           access_payload=access_payload)
 
     async def _read_lq_from_node(self, node, read_frame, decode_response, timeout_s=COMMAND_RESPONSE_TIMEOUT_S,
                                  close_on_timeout=True):
         """`close_on_timeout` casse la session Proxy après un échec de lecture (le protocole Lq n'a pas d'identifiant
         de transaction : seule une nouvelle session garantit qu'une réponse tardive ne satisfera pas la lecture
         suivante). Un appelant best-effort peut passer False pour ne pas payer un re-scan complet."""
+        def match(decrypted):
+            if decrypted[0] != lq.VENDOR_SUBOPCODE_DATA:
+                return None
+            return decode_response(decrypted[1:])
+
+        return await self._read_payload_from_node(node, lq.build_vendor_access_payload(read_frame), match, timeout_s, close_on_timeout)
+
+    async def _read_payload_from_node(self, node, access_payload, match, timeout_s=COMMAND_RESPONSE_TIMEOUT_S, close_on_timeout=True):
         node_address = node.get("vendorElementAddress") or node["unicastAddress"]
         async with self._node_lock(node_address):
             state = self._get_state()
@@ -962,13 +974,7 @@ class MeshClient:
             session.clear_inbox(node_address)
             try:
                 await session.send(src=src, dst=node_address, key=app_key, key_type="app", aid=aid,
-                                   access_payload=lq.build_vendor_access_payload(read_frame))
-
-                def match(decrypted):
-                    if decrypted[0] != lq.VENDOR_SUBOPCODE_DATA:
-                        return None
-                    return decode_response(decrypted[1:])
-
+                                   access_payload=access_payload)
                 return await self._receive_access_matching(session, source=node_address, destination=src,
                                                            key=app_key, expected_key_type="app", expected_aid=aid,
                                                            timeout_s=timeout_s, match=match)
@@ -1023,6 +1029,13 @@ class MeshClient:
         else:
             frame = lq.encode_lum_on()
         return await self._for_each_node(uuids, lambda node: self._send_lq_to_node(node, frame))
+
+    async def _send_payload(self, uuids, access_payload):
+        return await self._for_each_node(uuids, lambda node: self._send_payload_to_node(node, access_payload))
+
+    async def _read_payload(self, uuid, access_payload, match, **options):
+        (node,) = self._resolve_nodes([uuid])
+        return await self._read_payload_from_node(node, access_payload, match, **options)
 
     async def _read_status(self, uuid, **options):
         (node,) = self._resolve_nodes([uuid])
@@ -1098,6 +1111,12 @@ class MeshClient:
 
     async def set_power(self, uuids, on, level=None):
         return await self._serialized_command(self._set_power, uuids, on, level)
+
+    async def send_payload(self, uuids, access_payload):
+        return await self._serialized_command(self._send_payload, uuids, access_payload)
+
+    async def read_payload(self, uuid, access_payload, match, **options):
+        return await self._serialized_command(self._read_payload, uuid, access_payload, match, **options)
 
     async def read_status(self, uuid, **options):
         return await self._serialized_command(self._read_status, uuid, **options)
