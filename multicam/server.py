@@ -1139,8 +1139,14 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
         @routes.post("/api/lights/cue")
         @light_errors
         async def lights_cue(request: web.Request):
-            """{look: its name, seconds?} or {flash: true}: what a mark in a script asks for."""
+            """{look: its name, or a colour or an animation, seconds?, before?} or {flash: true}: what a mark in a script asks for."""
             lights.cue(await fields(request))
+
+        @routes.post("/api/lights/cue/check")
+        @light_errors
+        async def lights_cue_check(request: web.Request):
+            """{names: what marks say}: which of them can't be done, and what there is to offer."""
+            return lights.check_cues((await fields(request)).get("names", []))
 
         @routes.put("/api/lights/places")
         @light_errors
