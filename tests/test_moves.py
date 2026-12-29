@@ -207,6 +207,25 @@ async def test_two_sliders_arrive_together(rig, tmp_path):
     assert [x["name"] for x in rig.moves.moves] == ["Slide"] and list(m["frames"][0]["at"]) == [one[0]]
 
 
+async def test_a_computer_that_stood_still_listens_before_it_calls_one_late(rig):
+    one, d = await rig.add("One")
+    to = {one: {"slide": 40.0}}
+    await rig.moves._send(to, 0.3)
+    arriving = asyncio.create_task(rig.moves._arrive(to, 0.3, 0, None))
+    await asyncio.sleep(0.05)
+    assert not arriving.done()
+    time.sleep(1.3)      # this computer stands still past the time it had (0.3 s, and LATE): it is there, and that hasn't been heard yet
+    await arriving
+    assert abs(d.worker.at["slide"] - 40) < 2
+    # One that really isn't there in time is still called late
+    await rig.moves._send({one: {"slide": 90.0}}, 3)
+    began = time.monotonic()
+    with pytest.raises(KitError, match="in time"):
+        await rig.moves._arrive({one: {"slide": 90.0}}, 0.1, 0, None)
+    assert time.monotonic() - began < 2
+    await rig.moves.stop([one])
+
+
 async def test_stop_stops_all_of_a_move(rig):
     one, two = await rig.add("One"), await rig.add("Two")
     m = await two_frames(rig, [one, two], {"slide": 0}, {"slide": 50}, seconds=5)

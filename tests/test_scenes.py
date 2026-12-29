@@ -242,7 +242,7 @@ async def test_a_scene_starts_a_move(room):
     room.moves.set_live("ask")
     await room.scenes.go(desk["id"])
     await room.there()
-    assert m["id"] in room.moves.playing and not room.scenes.notes, "nobody is asked again, though its camera is live"
+    assert not room.scenes.notes and m["id"] in room.moves.playing, "nobody is asked again, though its camera is live"      # the notes first: they say why
     await until(lambda: room.moves.next[m["id"]] == 1)
     assert room.live() == 1, "setting off is no turn: it is seen"
     await room.scenes.go(machine["id"])       # the next scene ends it

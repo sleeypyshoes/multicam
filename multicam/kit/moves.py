@@ -1037,7 +1037,7 @@ class Moves:
         devices = self._movers(to)
         end, near = time.monotonic() + seconds, NEAR * (4 if passing else 1)
         turning = self._turning(to, then, {d: device.heading for d, device in devices.items()}) if then else set()
-        there, cut = 0.0, False
+        there, cut, late = 0.0, False, False
         while True:
             now = time.monotonic()
             for d, device in devices.items():
@@ -1049,7 +1049,9 @@ class Moves:
                                  for d, device in devices.items() if device.worker for a in device.worker.axes if a["key"] in to[d]) and now >= end - 0.2:
                 there = max(now, end)
             if not there and now > end + LATE + seconds * 0.2:
-                raise KitError("It didn't get there in time, so the move stopped")
+                if late:
+                    raise KitError("It didn't get there in time, so the move stopped")
+                late = True      # once more first: if this computer stood still for a moment, where they are hasn't been heard yet
             if turning and not cut and now >= (there or max(end, now)) + hold - self._lead():
                 self._cut_away(turning)
                 cut = True
