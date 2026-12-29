@@ -1997,10 +1997,14 @@ function refreshCam(camId) {
 // Each value under a picture is a button: tap it to change it right there, without opening the camera.
 // After the values come the extra quick controls a camera supports: exposure compensation, focus mode,
 // a one-shot autofocus, REC (two taps, so it can't start by accident) and ⋯ for all settings.
-const QUICK_READOUTS = [...SETTING_ORDER, "exposure_comp"];
-const QUICK_SHORT = { ...SETTING_SHORT, exposure_comp: "EV" };
+// Stabilisation and field of view are what gets changed on an action camera; the others don't have them.
+const FORMAT_QUICK = ["stabilisation", "field_of_view"];
+const QUICK_READOUTS = [...SETTING_ORDER, ...FORMAT_QUICK, "exposure_comp"];      // where there is no room, the last ones go
+const QUICK_SHORT = { ...SETTING_SHORT, exposure_comp: "EV", stabilisation: "Stab", field_of_view: "FOV" };
 // 1/50 and f/2.8 say what they are; a bare "Auto" doesn't
 const AUTO_SHORT = { shutter: "Shutter", aperture: "Iris" };
+// RockSteady+ is RS+ here, as DJI writes it too; the whole names are in the list to choose from
+const formatShort = (v) => String(v).replace("RockSteady", "RS").replace("HorizonSteady", "H-Steady").replace("HorizonBalancing", "H-Bal").replace("Ultra Wide", "Ultra");
 const quickName = (key, text) => (/^auto/i.test(text) && AUTO_SHORT[key]) || QUICK_SHORT[key];
 const FOCUS_SHORT = { Manual: "MF", "Manual Focus": "MF", Automatic: "AF-S", "Automatic Continuous": "AF-C",
   "Single AF": "AF-S", "Continuous AF": "AF-C", "Preset Focus": "PF" };
@@ -2032,9 +2036,10 @@ function quickLock(cam, item) {
   if (cam.held) return HELD;
   if (item.extra?.readonly) {
     return item.key === "exposure_comp"
-      ? "The camera won't change exposure compensation in its current mode (for example M with a fixed ISO)"
+      ? item.extra.hint || "The camera won't change exposure compensation in its current mode (for example M with a fixed ISO)"
       : item.extra.hint || `The camera won't change ${item.label.toLowerCase()} right now`;
   }
+  if (FORMAT_QUICK.includes(item.key) && s.recording) return "Stop recording first";
   if (!item.options.length) {
     return item.key === "aperture" ? "Fixed on this camera, or set on the lens" : `${item.label} can't be changed from here on this camera`;
   }
@@ -2069,10 +2074,10 @@ function fillStrip(bottom, cam, pane = false) {
     aimShown() && s.connected && [aimLock(cam)], stickMovers(cam.id).length > 0, stick.on === cam.id];
   fill(bottom, shows, () => {
     const readouts = items.map((it) => {
-      const text = it.key === "exposure_comp" ? evText(it.shown) : String(it.shown);
+      const text = it.key === "exposure_comp" ? evText(it.shown) : FORMAT_QUICK.includes(it.key) ? formatShort(it.shown) : String(it.shown);
       return el("button", { class: `q ${it.key}` + (it.pending ? " pending" : "") + (open === it.key ? " open" : ""),
         "data-key": it.key, title: it.lock || `${it.label}: tap to change`,
-        "aria-label": `${it.label} ${text}${it.lock ? ` (${it.lock})` : ""}`, "aria-haspopup": "dialog",
+        "aria-label": `${it.label} ${FORMAT_QUICK.includes(it.key) ? it.shown : text}${it.lock ? ` (${it.lock})` : ""}`, "aria-haspopup": "dialog",
         ...(it.lock ? { "aria-disabled": "true" } : {}),
         onclick: (e) => { e.stopPropagation(); if (cam.held) heldToast(cam); else if (!it.lock) openQuick(cam.id, it.key, e.currentTarget); } },
       cam.held ? icon("lock") : null, quickName(it.key, text) ? el("small", {}, quickName(it.key, text)) : null, el("span", { class: "v" }, text));
@@ -2517,9 +2522,9 @@ function renderDriverFields(values = {}) {
     if (f.type === "wifi") { box.append(wifiField(f, values)); continue; }
     if (f.type === "lens") { box.append(...lensFields(f, values)); continue; }
     if (f.type === "webcam") { box.append(webcamField(f, values)); continue; }
-    box.append(el("label", {}, f.label,
-      el("input", { name: f.key, placeholder: f.placeholder || "", type: f.secret ? "password" : "text",
-        value: values[f.key] || "" })));
+    const input = el("input", { name: f.key, placeholder: f.placeholder || "", type: f.secret ? "password" : "text", value: values[f.key] || "",
+      ...(f.secret ? { "data-secret": "", autocomplete: "off", autocapitalize: "off", spellcheck: "false" } : {}) });
+    box.append(el("label", {}, f.label, f.secret ? withEye(input) : input));
   }
   $("#discoverBtn").classList.toggle("hidden", !drv?.find && !["sony_remote_api", "dji_osmo"].includes(id));
   $("#discoverBtn").textContent = drv?.find ? "Find" : id === "dji_osmo" ? "Find DJI cameras" : "Find Sony cameras";
@@ -2534,6 +2539,20 @@ function renderDriverFields(values = {}) {
     dji_osmo: "Experimental and unofficial. Turn the camera on, close the DJI Mimo app on your phone, and keep the camera near this device. The first time, approve the prompt on the camera's screen. The camera then joins the Wi-Fi network you choose below (it must allow WPA2, and a VPN must be off). Joining can take a few minutes the first time. The Osmo 360 isn't supported yet.",
   }[id] || drv?.hint || "";
   $("#found").innerHTML = "";
+}
+
+// A password box with an eye beside it, to see what was typed or pasted
+function withEye(input) {
+  const eye = el("button", { type: "button", class: "btn quiet eye", "aria-pressed": "false", "aria-label": "Show the password", title: "Show the password",
+    onclick: () => {
+      const shown = input.type === "password";
+      input.type = shown ? "text" : "password";
+      eye.setAttribute("aria-pressed", String(shown));
+      eye.title = shown ? "Hide the password" : "Show the password";
+      eye.setAttribute("aria-label", eye.title);
+      eye.replaceChildren(icon(shown ? "eye-off" : "eye"));
+    } }, icon("eye"));
+  return el("span", { class: "with-eye" }, input, eye);
 }
 
 // Which of a phone's or tablet's cameras: front or back, then the lens where that side has more than one
@@ -2591,24 +2610,31 @@ function wifiField(field, values) {
   const saved = values[field.key];
   const select = el("select", { name: field.key });
   const hint = el("span", { class: "hint" });
-  let note = "";
+  let note = "", remembered = [];
   const own = () => el("option", { value: OWN }, "None: use the camera's own Wi-Fi");
   const label = el("label", {}, field.label, select, hint);
   const explain = () => {
     const password = $("#driverFields").querySelector('input[name="password"]');
     password?.closest("label").classList.toggle("hidden", select.value === OWN);
+    if (password) password.placeholder = remembered.includes(select.value) ? "Remembered. Leave empty to use it"
+      : state.editingId && select.value === saved ? "Leave empty to keep the saved one" : "";
     hint.textContent = select.value === OWN
       ? "This device will leave your Wi-Fi and lose internet while the camera is connected." : note;
   };
   select.append(el("option", { value: saved || OWN }, saved || "Looking for networks…"));
   select.onchange = () => {
     if (select.value !== OTHER) return explain();
-    const input = el("input", { name: field.key, placeholder: "Network name" });
+    explain();
+    const input = el("input", { name: field.key, placeholder: "Network name", autocapitalize: "off", spellcheck: "false" });
     select.replaceWith(input);
     hint.textContent = "Type it exactly, including capitals.";
     input.focus();
   };
-  const list = (networks, blocked) => {
+  const list = (networks, blocked, known) => {
+    remembered = known;
+    networks = [...networks, ...known.filter((name) => !networks.some((n) => n.name === name)).map((name) => ({ name }))];
+    const here = networks.find((n) => n.current), last = networks.find((n) => n.name === known.at(-1));
+    const likely = (here && known.includes(here.name)) || !(last && (last.nearby || !here)) ? here : last;      // what the last camera joined, where it can be here
     const option = (n) => el("option", { value: n.name },
       n.name + (n.current ? " (this device is on it)" : n.signal ? ` (${n.signal}%)` : ""));
     const group = (name, some) => (some.length ? [el("optgroup", { label: name }, some.map(option))] : []);
@@ -2618,11 +2644,11 @@ function wifiField(field, values) {
       ...group("Saved on this device", networks.filter((n) => !n.current && !n.nearby)),
       el("option", { value: OTHER }, "Another network…"), own());
     if (blocked) note = "Windows hides nearby networks from apps unless Location is on (Settings › Privacy & security › Location). Networks saved on this device are listed.";
-    select.value = saved ?? (state.editingId ? OWN : networks.find((n) => n.current)?.name ?? OWN);
+    select.value = saved ?? (state.editingId ? OWN : likely?.name ?? OWN);
     explain();
   };
-  api("GET", "/api/wifi").then((r) => [r.networks, r.blocked], () => [[], false])
-    .then(([networks, blocked]) => { if (select.isConnected) list(networks, blocked); });
+  api("GET", "/api/wifi").then((r) => [r.networks, r.blocked, r.remembered || []], () => [[], false, []])
+    .then((found) => { if (select.isConnected) list(...found); });
   return label;
 }
 
@@ -2660,9 +2686,9 @@ async function saveCamera(ev) {
   const f = $("#camForm");
   const options = {};
   $("#driverFields").querySelectorAll("input, select").forEach((i) => {
-    const value = i.type === "password" ? i.value : i.value.trim();
+    const secret = "secret" in i.dataset, value = secret ? i.value : i.value.trim();
     // when editing, an emptied box clears the old value (a blank password keeps the saved one)
-    if (value || (state.editingId && i.type !== "password")) options[i.name] = value;
+    if (value || (state.editingId && !secret)) options[i.name] = value;
   });
   try {
     if (state.editingId) {

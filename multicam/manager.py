@@ -16,7 +16,7 @@ from typing import Any, Callable, Iterator
 
 from . import __version__
 from .carry import Carry
-from .cameras import DRIVERS, Camera, CameraError, device
+from .cameras import DRIVER_FIELDS, DRIVERS, Camera, CameraError, device
 from .cameras import preview as pv
 from .guides import saved as saved_guides
 from .kit import Kit, KitError
@@ -332,6 +332,21 @@ class CameraManager:
                 return c
         raise KeyError(cam_id)
 
+    def known_wifi(self, but: Camera | None = None) -> dict[str, str]:
+        """{network: password} from the cameras set up here, the newest last. Never given to a page: it gets the names only."""
+        joined = [c for c in self.cameras if c is not but and c.options.get("network") and c.options.get("password")]
+        found: dict[str, str] = {}
+        for c in sorted(joined, key=lambda c: c.state.connected):      # of two for one network, the one that is known to work
+            found.pop(c.options["network"], None)
+            found[c.options["network"]] = c.options["password"]
+        return found
+
+    def _fill_in_wifi(self, driver: str, options: dict[str, Any], but: Camera | None = None) -> None:
+        """A network another camera has joined needs no password typed again."""
+        if any(f.get("type") == "wifi" for f in DRIVER_FIELDS.get(driver, [])) and options.get("network") and not options.get("password"):
+            if known := self.known_wifi(but).get(options["network"]):
+                options["password"] = known
+
     async def add(self, entry: dict[str, Any]) -> Camera:
         entry = dict(entry)
         entry.pop("id", None)
@@ -347,6 +362,7 @@ class CameraManager:
                 raise CameraError("That plug-in isn't for a camera")
         if entry.get("driver") == "simulated":
             entry["options"]["index"] = len(self.cameras)
+        self._fill_in_wifi(str(entry.get("driver")), entry["options"])
         cam = self._create(entry)
         cam.start()
         self.save()
@@ -373,6 +389,8 @@ class CameraManager:
         if name:
             cam.name = name
         if options is not None:
+            if options.get("network", "") != cam.options.get("network", ""):
+                self._fill_in_wifi(cam.driver, options, but=cam)
             # keep a saved password if the UI sent a blank one
             for secret in cam.secret_options():
                 if not options.get(secret) and cam.options.get(secret):

@@ -1670,7 +1670,7 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
 
     @routes.get("/api/wifi")
     async def wifi(_request):
-        return web.json_response({"ok": True, **await asyncio.to_thread(wifi_networks)})
+        return web.json_response({"ok": True, **await asyncio.to_thread(wifi_networks), "remembered": list(manager.known_wifi())})      # names, never passwords
 
     # ----- show me how (practice.py) -----------------------------------------------
     @routes.get("/api/show_me")

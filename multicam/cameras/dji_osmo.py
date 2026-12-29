@@ -58,6 +58,8 @@ PICTURE_KEY = "picture_path"   # the extra info row saying which path makes the 
 LOSSES_KEY = "picture_losses"
 DJI_JPEG_QUALITY = 80   # the JPEG quality of the "Camera's own" choice: what this app always used
 
+EV_KEY = "exposure_comp"
+EV_CONFIRM = 3.0         # seconds the camera gets to report a new exposure compensation
 FORMAT_KEYS = ("mode", "resolution", "frame_rate", "field_of_view", "stabilisation", "colour")
 MISSING_PARTS = ("DJI cameras need two extra parts (bleak and av), which the Windows installer "
                  "includes. Reinstall the app, or for a copy run with Python: pip install bleak av")
@@ -147,6 +149,11 @@ class Losses:
         return True
 
 
+def ev_text(thirds: int) -> str:
+    """Thirds of a stop as the page has them for every camera: -4 -> "-1.3", 3 -> "+1.0", 0 -> "0"."""
+    return f"{('+' if thirds > 0 else '-')}{abs(thirds) // 3}.{(0, 3, 7)[abs(thirds) % 3]}" if thirds else "0"
+
+
 class DjiOsmoCamera(Camera):
     driver = "dji_osmo"
     driver_label = "DJI Osmo (Nano, Action) - experimental"
@@ -171,6 +178,7 @@ class DjiOsmoCamera(Camera):
         self._caps: dict[str, Any] = {}   # what the current mode offers, as the camera publishes it
         self._image: dict = {}            # colour profile in use
         self._format: tuple[int, int] | None = None   # (resolution code, frame rate code)
+        self._iso_codes: dict = {}        # the ISO list each mode last gave, for when it gives none (auto exposure)
         self._exposure: dict = {}         # exposure mode, ISO, shutter and white balance as last read
         self._last_frame = 0.0
         self._last_jpeg = 0.0
@@ -586,15 +594,20 @@ class DjiOsmoCamera(Camera):
                 log.info("camera %s: white balance reads mode %s, %s K", self.id, *raw_wb)
         capture = (self._status or {}).get("capture_mode")
         iso_codes = self._caps.get("camcap_iso")
-        if iso_codes is None:
-            iso_codes = osmo.MODE_ISO.get(capture, osmo.DEFAULT_ISO)
+        if iso_codes:
+            self._iso_codes[capture] = iso_codes
+        elif iso_codes is None or auto:
+            # in auto exposure an Action 5 Pro lists no ISO at all, though choosing one works (it goes to manual)
+            iso_codes = self._iso_codes.get(capture) or osmo.MODE_ISO.get(capture, osmo.DEFAULT_ISO)
         speeds = self._caps.get("camcap_shutter") or osmo.SHUTTER_SPEEDS
         options = {
             "iso": ["AUTO"] + [str(osmo.ISO_VALUES[c]) for c in iso_codes if c in osmo.ISO_VALUES],
             "shutter": ["AUTO"] + [t for raw in speeds if (t := osmo.shutter_text(raw))],
             "white_balance": self._wb_options(new.get("white_balance")),
         }
+        extra_before = self.state.extra
         self._update_kelvin_extra(parsed)
+        self._update_exposure_extra(auto)
         new_format, format_options = self._read_format(capture)
         new.update(new_format)
         options.update(format_options)
@@ -603,7 +616,7 @@ class DjiOsmoCamera(Camera):
                 self.state.settings.pop(key, None)
                 self.state.options.pop(key, None)
         changed = any(self.state.settings.get(k) != v for k, v in new.items()) \
-            or any(self.state.options.get(k) != v for k, v in options.items())
+            or any(self.state.options.get(k) != v for k, v in options.items()) or self.state.extra != extra_before
         self.state.settings.update(new)
         self.state.options.update(options)
         return changed
@@ -759,6 +772,40 @@ class DjiOsmoCamera(Camera):
                               step=WB_STEP, hint="Setting this switches white balance from Auto")
         self.state.extra = [e for e in self.state.extra if e["key"] != KELVIN_KEY] + [entry]
 
+    # ----- exposure compensation ---------------------------------------------------
+    def _live_ev(self) -> int | None:
+        """The exposure compensation the camera says it has, in thirds of a stop. None: it hasn't said."""
+        return (self._exposure.get("live") or {}).get("ev")
+
+    def _update_exposure_extra(self, auto: bool) -> None:
+        ev = self._live_ev()
+        entries = [
+            extra_setting(EV_KEY, "Exposure comp.", "Exposure", value=None if ev is None else ev_text(ev),
+                          options=[ev_text(t) for t in self._lib.camera.EV_THIRDS], readonly=not auto,
+                          hint=None if auto else "Only in auto exposure: set ISO or shutter to AUTO first"),
+            extra_setting("metering", "Metering", "Exposure", "text", value="Set by the camera",
+                          hint="DJI's connection has no metering choice, so it can't be changed from here"),
+        ]
+        keys = {e["key"] for e in entries}
+        self.state.extra = [e for e in self.state.extra if e["key"] not in keys] + entries
+
+    def _set_ev(self, value: str) -> None:
+        """Brighter or darker than auto exposure would have it, checked against what the camera reports."""
+        osmo = self._lib.camera
+        thirds = next((t for t in osmo.EV_THIRDS if ev_text(t) == value), None)
+        if thirds is None:
+            raise CameraError(f"Exposure compensation {value} isn't available on this camera")
+        if self._exposure.get("mode") == "manual":
+            raise CameraError("Exposure compensation only works in auto exposure: set ISO or shutter to AUTO first")
+        self._command_ok(0x2E, bytes((osmo.EV_ZERO + thirds,)), "Exposure compensation")
+        end = time.monotonic() + EV_CONFIRM
+        while self._live_ev() != thirds:
+            if time.monotonic() > end:
+                now = self._live_ev()
+                raise CameraError("The camera didn't say whether it changed exposure compensation" if now is None else
+                                  f"The camera didn't change exposure compensation (still {ev_text(now)})")
+            time.sleep(0.1)
+
     def _read_wb(self) -> tuple[str | None, int | None]:
         try:
             reply = self._request(0x2D, timeout=1.5)
@@ -818,6 +865,8 @@ class DjiOsmoCamera(Camera):
         if key in FORMAT_KEYS:
             return self._apply_format(key, value)
         self._video_grace = time.monotonic() + 4   # a change can pause the camera's video for a moment
+        if key == EV_KEY:
+            return self._set_ev(value)
         if key in ("white_balance", KELVIN_KEY):
             if key == "white_balance" and value.strip().lower() == "auto":
                 self._set_wb(None)

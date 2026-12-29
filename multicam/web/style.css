@@ -213,6 +213,7 @@ canvas { display: block; }
 .glass .bottom { font-size: clamp(16px, 3.4cqw, 30px); }
 .bottom:empty { display: none; }
 .readouts { display: flex; flex: 1 1 auto; justify-content: space-between; align-items: center; gap: 2px 6px; min-width: 0; }
+.readouts:has(.stabilisation, .field_of_view) { flex-wrap: wrap; }      /* an action camera has more of them: a second row where one is too short */
 .quick-actions { display: flex; align-items: center; gap: 6px; margin-left: auto; flex: none; }
 .bottom button { font: inherit; color: inherit; border: 0; cursor: pointer; touch-action: manipulation; }
 .bottom .q:not(.chip) { background: transparent; padding: 3px 6px; border-radius: 8px; min-height: 40px; white-space: nowrap;
@@ -595,6 +596,11 @@ canvas.can-focus { cursor: crosshair; }
 .cam-form label { display: flex; flex-direction: column; gap: 6px; color: var(--muted); font-size: 15px; font-weight: 600; }
 .pin-form input, .cam-form input, .cam-form select { min-height: 50px; width: 100%; font-size: 17px; padding: 0 14px; border-radius: var(--radius);
   border: 1px solid var(--line); background: var(--bg); color: var(--text); font-weight: 400; }
+/* the page can't be selected, and Safari hands that on to boxes, where it stops a paste */
+input, textarea { -webkit-user-select: text; user-select: text; }
+.with-eye { position: relative; display: block; }
+.cam-form .with-eye input { padding-right: 58px; }
+.with-eye .eye { position: absolute; right: 3px; top: 3px; width: 44px; min-width: 44px; height: 44px; min-height: 44px; padding: 0; display: grid; place-items: center; }
 #driverFields { display: flex; flex-direction: column; gap: 14px; }
 .form-actions { display: flex; gap: 8px; justify-content: flex-end; }
 .hint { color: var(--muted); font-size: 15px; line-height: 1.5; font-weight: 400; }
