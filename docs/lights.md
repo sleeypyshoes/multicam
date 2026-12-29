@@ -129,6 +129,9 @@ A mark needn't name a look. It can say what the lights should do:
 
 A look, or an animation, that is called the same as one of these comes first.
 
+When the read is over, or you stop it part way, the lights go back to how they were before its first mark. **Put it back** then brings back what
+the last mark set. A light you changed by hand during the read goes back too. (This needs PiPrompter 0.45.0 or newer.)
+
 **Put it back** undoes the last change to how the lights are set, up to 20 times. Changes to the same light within 3 seconds are one.
 
 ## Batteries
@@ -188,7 +191,8 @@ over and gives each computer an address of its own ([carry.md](carry.md)).
 | `PATCH`, `DELETE /api/batteries/{id}` | `{name, powers}`, either or both. `POST /api/batteries/{id}/restore` undoes a removal |
 | `POST /api/looks` | `{name, project, replace}`; 409 if there is one of that name. `{scene, name}`: the lights of a scene |
 | `POST /api/looks/{id}/use` | `{seconds, only}`: how slowly it comes, up to 60. Without it, at once. `only: true` switches off the lights that aren't in it |
-| `POST /api/lights/cue` | what a mark in a script asks for: `{look: its name, or a colour or an animation as above, seconds}` or `{flash: true}`. 400 if it is none of these, or no light is on. `before`: the marks before it, when the reader didn't come past them, so that a colour on one light stands on the look it belongs with |
+| `POST /api/lights/cue` | what a mark in a script asks for: `{look: its name, or a colour or an animation as above, seconds}` or `{flash: true}`. 400 if it is none of these, or no light is on. `before`: the marks before it, when the reader didn't come past them, so that a colour on one light stands on the look it belongs with. `read`: a name for the read the mark is in (up to 64 letters); how the lights were before the first mark with that name is kept |
+| `POST /api/lights/cue/end` | `{read}`: that read is over, so the lights go back to how they were before its first mark. `{back: whether anything changed}` |
 | `POST /api/lights/cue/check` | `{names}`: `{unknown: {name: why}, looks, colours, animations, lights}`, which marks can't be done, and what to offer |
 | `POST /api/looks/{id}/copy` | `{project}`: another of it, there or in its own project. Answers with its `id` and `name` |
 | `PATCH /api/looks/{id}` | `{name, project}`, or `{again: true}`: it is how the lights are now, which answers with `undo` |
