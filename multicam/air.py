@@ -4,7 +4,8 @@ Only one that a person added is ever used. How each is now is what Home Assistan
 can have some of them, each only if the person ticked it. They make noise and change the light, so nothing here moves by itself while a camera
 records, and a cue in a script never moves any. A blind that a part's look moved goes back to how it was when filming is over.
 
-Garage doors, gates and doors are blinds to Home Assistant too ("covers"). Those are never offered (homeassistant.air_kind).
+Garage doors, gates and doors are blinds to Home Assistant too ("covers"). Those are never offered (homeassistant.air_kind). A cover
+that doesn't say what it is, is offered, and added once the person has said it is a blind (homeassistant.unsure).
 """
 
 from __future__ import annotations

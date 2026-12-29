@@ -36,6 +36,8 @@ STEP = 0.5                      # ... between two settings of one light, which i
 BIGGEST = 64 << 20              # bytes in one message: a full house, when picking
 TRANSITION = 32                 # in supported_features of a light
 BLINDS = {"blind", "curtain", "shade", "shutter"}      # device_class of a cover
+NOT_A_BLIND = re.compile(r"garage|gate|door", re.I)      # in the name of a cover that doesn't say what it is
+A_BLIND = re.compile(r"blind|curtain|shade|shutter|drape", re.I)
 COLOURS = {"hs", "xy", "rgb", "rgbw", "rgbww"}
 KELVIN = (2700, 6500)           # for a light that mixes its white from colours, which Home Assistant does for us
 CLOSE = {"brightness": 2, "hue": 6, "saturation": 6}      # what a lamp rounds: this near is what it was asked
@@ -96,12 +98,22 @@ def is_ours(entity: Any) -> bool:
     return isinstance(entity, str) and re.fullmatch(r"(light|switch|cover|fan|climate)\.[a-z0-9_]{1,250}", entity) is not None
 
 
+def unsure(entity: str, attributes: dict[str, Any]) -> bool:
+    """A cover that doesn't say what it is: many blinds are set up with no device_class. It is offered, and added only once a person
+    has said that it is a blind (Lights.add_home). One whose name says garage, gate or door isn't offered, unless it says blind too."""
+    if entity.split(".")[0] != "cover" or attributes.get("device_class"):
+        return False
+    said = f"{entity.split('.', 1)[1]} {attributes.get('friendly_name') or ''}"
+    return bool(A_BLIND.search(said)) or not NOT_A_BLIND.search(said)
+
+
 def air_kind(entity: str, attributes: dict[str, Any]) -> str:
-    """blind, fan or air (conditioning), or "" for what is never offered: a garage door, a gate or a door is a cover too, and one that
-    doesn't say what it is could be any of them. Neither is heating: a room gets too warm, or a house too cold, by a look."""
+    """blind, fan or air (conditioning), or "" for what is never offered: a garage door, a gate or a door is a cover too. A cover that
+    doesn't say what it is counts as a blind here, and `unsure` says so. Neither is heating: a room gets too warm, or a house too
+    cold, by a look."""
     domain = entity.split(".")[0]
     if domain == "cover":
-        return "blind" if attributes.get("device_class") in BLINDS else ""
+        return "blind" if attributes.get("device_class") in BLINDS or unsure(entity, attributes) else ""
     if domain == "climate":
         return "air" if {"cool", "fan_only"} & set(attributes.get("hvac_modes") or []) else ""
     return "fan" if domain == "fan" else ""
@@ -546,5 +558,5 @@ class Home:
                 continue
             out.append({"entity": entity, "name": str(state["attributes"].get("friendly_name") or entity.split(".")[1].replace("_", " "))[:80],
                         "area": areas.get(area, ""), "kind": kind, "kelvin": kelvin, "plug": entity.startswith("switch."), "air": air,
-                        "away": state["state"] == "unavailable"})
+                        "away": state["state"] == "unavailable", "unsure": unsure(entity, state["attributes"])})
         return sorted(out, key=lambda x: (x["plug"], x["air"], not x["area"], x["area"].casefold(), x["name"].casefold()))

@@ -1076,8 +1076,10 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
         @routes.post("/api/lights/home/add")
         @light_errors
         async def home_add(request: web.Request):
-            """{entity}: one of those found. It is then a light like the others."""
-            return {"id": (await lights.add_home((await fields(request)).get("entity")))["id"]}
+            """{entity, sure}: one of those found. It is then a light like the others. sure: the person said that one Home Assistant
+            doesn't describe is a blind."""
+            data = await fields(request)
+            return {"id": (await lights.add_home(data.get("entity"), data.get("sure") is True))["id"]}
 
         @routes.post("/api/lights/all")
         @light_errors
