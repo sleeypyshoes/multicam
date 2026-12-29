@@ -177,7 +177,7 @@ over and gives each computer an address of its own ([carry.md](carry.md)).
 | | |
 |---|---|
 | `GET /api/lights` | `{lights, looks, doing, pretend}`, also in the `/ws` snapshot and sent as `{type: "lights"}` when it changes |
-| `POST /api/lights/find` | `{found: [{key, name, signal, free}]}` |
+| `POST /api/lights/find` | `{found: [{key, name, signal, free}]}`. A free Aputure light also has `uid`, the BT UID in its own menu, and `kind`, what to suggest |
 | `POST /api/lights` | `{key, name, kind: "white" or "colour"}` |
 | `POST /api/lights/{id}/state` | any of `{on, mode, brightness, kelvin, hue, saturation}` |
 | `POST /api/lights/all` | `{on}`, or `{only: [ids]}`: these on, as they were last, and every other light off |

@@ -47,12 +47,13 @@ def seen(lights, which):
 
 
 async def test_what_is_offered(house, tmp_path):
-    """No garage door, nothing that doesn't say what it is, no heating and no lock."""
+    """No garage door or gate, no heating and no lock. A cover that doesn't say what it is, is offered as one to ask about."""
     lights, _ = await linked(house, tmp_path, "cover.window")
     found = {f["entity"]: f for f in await lights.find_home()}
-    assert {e: f["kind"] for e, f in found.items() if f["air"]} == {"cover.window": "blind", "cover.curtain": "blind", "fan.studio": "fan", "climate.studio": "air"}
+    assert {e: f["kind"] for e, f in found.items() if f["air"]} == {"cover.window": "blind", "cover.curtain": "blind", "cover.who_knows": "blind", "fan.studio": "fan", "climate.studio": "air"}
+    assert [e for e, f in found.items() if f["unsure"]] == ["cover.who_knows"]
     assert found["cover.window"]["added"] and not found["cover.curtain"]["added"]
-    for never in ("cover.garage", "cover.who_knows", "climate.heating", "lock.front_door"):
+    for never in ("cover.garage", "cover.side", "climate.heating", "lock.front_door"):
         assert never not in found
         with pytest.raises(LightError):
             await lights.add_home(never)
@@ -60,6 +61,40 @@ async def test_what_is_offered(house, tmp_path):
     with pytest.raises(homeassistant.HomeError):
         await lights.home.call("cover.garage", "cover", "open_cover", {})
     await lights.close()
+
+
+async def test_a_blind_that_home_assistant_does_not_describe(house, tmp_path):
+    """Many blinds have no device_class. One is added once the person has said it is a blind, and then works like any other."""
+    lights, _ = await linked(house, tmp_path, "cover.window")
+    with pytest.raises(LightError, match="doesn't say what that is"):
+        await lights.add_home("cover.who_knows")
+    with pytest.raises(LightError, match="doesn't say what that is"):
+        await lights.add_home("cover.who_knows", sure="yes")      # only a real yes
+    assert "cover.who_knows" not in lights.air.entities() and house.calls == []
+    blind = (await lights.add_home("cover.who_knows", sure=True))["id"]
+    assert next(f for f in await lights.find_home() if f["entity"] == "cover.who_knows")["added"]
+    await until(lambda: seen(lights, blind)["state"] is not None, "its state")
+    lights.air.set(blind, {"open": 100})
+    await until(lambda: house.calls and house.calls[-1] == ("open_cover", "cover.who_knows", {}))
+    with pytest.raises(LightError):      # saying sure never lets a garage door or a gate in
+        await lights.add_home("cover.garage", sure=True)
+    with pytest.raises(LightError):
+        await lights.add_home("cover.side", sure=True)
+    await lights.close()
+
+
+def test_which_covers_are_asked_about():
+    """No device_class: asked about, unless the name says garage, gate or door and not blind."""
+    asked = lambda entity, **a: homeassistant.unsure(entity, a)
+    assert asked("cover.blinds", friendly_name="Blinds") and asked("cover.bedroom", friendly_name="Bedroom")
+    assert asked("cover.patio_door_blind", friendly_name="Patio door blind") and asked("cover.x", friendly_name="Gate curtain")
+    for name in ("Garage", "Side gate", "Front Door", "GARAGE DOOR"):
+        assert not asked("cover.x", friendly_name=name) and homeassistant.air_kind("cover.x", {"friendly_name": name}) == ""
+    assert not asked("cover.garage_1", friendly_name="Left")
+    assert not asked("cover.window", friendly_name="Window", device_class="blind") and not asked("cover.g", friendly_name="G", device_class="garage")
+    assert not asked("light.blinds", friendly_name="Blinds") and not asked("fan.studio")
+    assert homeassistant.air_kind("cover.blinds", {"friendly_name": "Blinds"}) == "blind"
+    assert homeassistant.air_kind("cover.g", {"device_class": "garage", "friendly_name": "Blind"}) == ""
 
 
 async def test_a_blind(house, tmp_path):

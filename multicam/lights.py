@@ -227,8 +227,14 @@ class MeshLights:
         except Exception as exc:
             log.warning("looking for lights: %s", exc)
             raise LightError(NO_BLUETOOTH) from exc
-        return [{"key": f["ble_device_id"], "name": f["name"] or "Light", "signal": f["rssi"], "free": f["kind"] == "unprovisioned"}
+        return [{"key": f["ble_device_id"], "name": f["name"] or "Light", "signal": f["rssi"], "free": f["kind"] == "unprovisioned",
+                 **self._says(f.get("device_uuid"))}
                 for f in sorted(found, key=lambda f: -(f["rssi"] or -999)) if not f.get("ours")]
+
+    def _says(self, device: str | None) -> dict[str, str]:
+        """An Aputure light only calls itself "Mesh Device", but tells the number on its own screen while it is free."""
+        uid = self.sidus.uid(bytes.fromhex(device)) if device else None
+        return {"name": "Aputure light", "uid": uid, "kind": "colour"} if uid else {}
 
     async def join(self, key: str, name: str) -> str:
         before = {n["uuid"] for n in self.client.list_nodes()}
@@ -1096,7 +1102,7 @@ class Lights:
         self.changed()
 
     async def find_home(self) -> list[dict[str, Any]]:
-        """[{entity, name, area, kind, plug, air, away, added}]"""
+        """[{entity, name, area, kind, plug, air, away, unsure, added}]. unsure: Home Assistant doesn't say what it is, so ask before adding."""
         try:
             found = await self._home().find()
         except HomeError as exc:
@@ -1104,8 +1110,9 @@ class Lights:
         here = {x["address"] for x in self.lights} | {HOME + e for e in self.air.entities()}
         return [{**{k: v for k, v in f.items() if k != "kelvin"}, "added": HOME + f["entity"] in here} for f in found]
 
-    async def add_home(self, entity: Any) -> dict[str, Any]:
-        """One that a person picked, under the name it has there. Nothing about how it is set changes."""
+    async def add_home(self, entity: Any, sure: bool = False) -> dict[str, Any]:
+        """One that a person picked, under the name it has there. Nothing about how it is set changes. `sure`: the person has said
+        that a cover which doesn't say what it is, is a blind."""
         home = self._home()
         try:
             found = next((f for f in await home.find() if f["entity"] == entity), None)
@@ -1113,6 +1120,8 @@ class Lights:
             raise LightError(str(exc)) from exc
         if not found:
             raise LightError("Home Assistant doesn't have that any more. Look again")
+        if found["unsure"] and sure is not True:
+            raise LightError("Home Assistant doesn't say what that is. Add it only if it is a blind or a curtain")
         if found["air"]:
             return await self.air.add(found)
         if any(x["address"] == HOME + found["entity"] for x in self.lights):

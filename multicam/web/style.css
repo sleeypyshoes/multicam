@@ -1038,7 +1038,7 @@ html:not(.clean) .badge.held { display: none; }   /* the strip shows it */
 
 /* ---------- a question (ask() in app.js) ---------- */
 #ask, #ask .sheet { transition: none; }   /* at once, or Cancel can't take the focus */
-#ask { z-index: 40; }
+#ask { z-index: 70; }      /* over the Add a device sheet and a row's menu, which ask too */
 #ask:not(.hidden) ~ .toasts { top: 12px; bottom: auto; }   /* never over the question */
 .ask-text { margin: 0; padding: 22px 22px 8px; font-size: 20px; line-height: 1.4; }
 .ask-more:not(:empty) { max-height: 50vh; overflow-y: auto; display: flex; flex-wrap: wrap; gap: 10px; padding: 14px 22px 0; }
@@ -1235,7 +1235,8 @@ html:not(.clean) .badge.held { display: none; }   /* the strip shows it */
 .room-gname b { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .room-count { color: var(--muted); font-size: 14px; white-space: nowrap; }
 .room-ghead .btn.quiet { min-height: 40px; padding: 0 10px; font-size: 14px; color: var(--accent-text); }
-.room-rows-box { animation: room-opens .14s ease-out; }
+/* Only what was just opened slides in. The list is built again at every change, and would flash and jump each time. */
+.room-rows-box.opens, .room-row-body.opens, .room-add-panel.opens { animation: room-opens .14s ease-out; }
 .room-rows-box > .hint { margin: 0; padding: 4px 14px 14px; }
 @keyframes room-opens { from { opacity: 0; transform: translateY(-4px); } }
 .room-row { border-top: 1px solid var(--line); }
@@ -1261,7 +1262,7 @@ html:not(.clean) .badge.held { display: none; }   /* the strip shows it */
 .room-switch.none { visibility: hidden; }
 .room-dots { flex: none; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--muted); font: inherit; font-size: 20px; font-weight: 700; letter-spacing: 1px; cursor: pointer; }
 .room-dots:hover { background: var(--raised); color: var(--text); }
-.room-row-body { padding: 4px 14px 16px 38px; max-width: 680px; animation: room-opens .14s ease-out; }
+.room-row-body { padding: 4px 14px 16px 38px; max-width: 680px; }
 .room-row-body .light-card { background: transparent; padding: 0; box-shadow: none; }
 .room-row-body :is(.room-shut, .light-head b, .light-head .btn.toggle) { display: none; }
 .room-row-body .light-head:not(:has(span, small)) { display: none; }
@@ -1283,15 +1284,16 @@ html:not(.clean) .badge.held { display: none; }   /* the strip shows it */
 .room-menu button:disabled { color: var(--muted); opacity: .55; cursor: default; background: transparent; }
 .room-menu button.red { color: var(--rec); }
 .room-menu hr { width: 100%; margin: 4px 0; border: 0; border-top: 1px solid var(--line); }
-.room-add { position: fixed; inset: 0; z-index: 55; display: grid; place-items: center; padding: 12px; background: rgb(0 0 0 / .5); }
+/* One row as tall as the window, and no taller: without it the row grows with the list, the sheet runs off the bottom and nothing scrolls. */
+.room-add { position: fixed; inset: 0; z-index: 55; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; padding: 12px; background: rgb(0 0 0 / .5); }
 .room-add:focus { outline: none; }
-.room-add-panel { width: min(600px, 100%); max-height: 100%; display: flex; flex-direction: column; gap: 12px; padding: 18px; background: var(--panel); border: 1px solid var(--line); border-radius: 18px; box-shadow: 0 16px 48px rgb(0 0 0 / .55); animation: room-opens .14s ease-out; }
+.room-add-panel { width: min(600px, 100%); max-height: 100%; display: flex; flex-direction: column; gap: 12px; padding: 18px; background: var(--panel); border: 1px solid var(--line); border-radius: 18px; box-shadow: 0 16px 48px rgb(0 0 0 / .55); }
 .room-add-panel > * { flex: none; }
 .room-add-head { display: flex; align-items: center; justify-content: space-between; }
 .room-add-head h2 { margin: 0; font-size: 20px; }
 .room-add-head .btn { font-size: 24px; }
 .room-add-panel > .room-tabs { align-self: flex-start; max-width: 100%; overflow: auto; }
-.room-add-body { flex: 1 1 auto; min-height: 120px; overflow: auto; display: flex; flex-direction: column; gap: 12px; padding-right: 4px; scrollbar-width: thin; }
+.room-add-body { flex: 1 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 12px; padding-right: 4px; scrollbar-width: thin; }
 .room-add-body > * { flex: none; }
 .room-add-body p { margin: 0; }
 .room-add-body.tab-home .room-found-list { display: flex; flex-direction: column; gap: 8px; }

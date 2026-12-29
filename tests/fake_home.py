@@ -26,6 +26,7 @@ class FakeHome:
             "cover.curtain": ["open", {"friendly_name": "Curtain", "device_class": "curtain", "supported_features": 3}],
             "cover.garage": ["closed", {"friendly_name": "Garage door", "device_class": "garage", "current_position": 0, "supported_features": 15}],
             "cover.who_knows": ["closed", {"friendly_name": "Something that opens", "supported_features": 3}],
+            "cover.side": ["closed", {"friendly_name": "Side gate", "supported_features": 3}],      # says what it is by its name alone
             "fan.studio": ["off", {"friendly_name": "Studio fan", "percentage": 0, "percentage_step": 33.333333, "supported_features": 49}],
             "climate.studio": ["off", {"friendly_name": "Air conditioning", "hvac_modes": ["off", "cool", "fan_only"], "min_temp": 16, "max_temp": 30, "target_temp_step": 0.5, "temperature": 21,
                                        "current_temperature": 24.5, "supported_features": 385}],

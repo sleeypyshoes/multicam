@@ -167,6 +167,7 @@ function dropRow(t, over) {
 function openRow(id) {
   if (room.dragged) return;
   if (room.rows[id]) delete room.rows[id]; else room.rows[id] = 1;
+  room.opening = room.rows[id] ? id : "";      // only what was just opened slides in: the list is built again at every change
   renderLights();
 }
 function listRow(t) {
@@ -182,7 +183,7 @@ function listRow(t) {
       el("span", { class: "room-from" }, from), rowSlider(t) || el("span", { class: "room-quick none" }),
       el("span", { class: `room-battery${battery?.low ? " light-problem" : ""}` }, battery?.at ? `${battery.percent}%` : ""), rowSwitch(t),
       el("button", { class: "room-dots", "aria-label": `More for ${t.name}`, "aria-haspopup": "menu", "data-key": "row-more", onclick: (e) => openRoomMenu(e, t.name, rowMenu(t)) }, el("span", { "aria-hidden": "true" }, "···"))),
-    open ? el("div", { class: "room-row-body" }, openCard(t)) : null);
+    open ? el("div", { class: `room-row-body${room.opening === t.id ? " opens" : ""}` }, openCard(t)) : null);
 }
 function groupNameForm(g) {
   const done = () => { room.naming = ""; renderLights(); };
@@ -200,15 +201,16 @@ function listParts() {
     if (by) its.sort(by);
     return el("section", { class: `room-group rows${shut ? " shut" : ""}`, "data-group": g.id },
       room.naming === g.id ? groupNameForm(g) : el("div", { class: "room-ghead", "data-group": g.id, oncontextmenu: (e) => openRoomMenu(e, g.name, groupMenu(g)) },
-        el("button", { class: "room-gname", "aria-expanded": String(!shut), onclick: () => { room.shut[g.id] = !shut; renderLights(); } }, roomArrow(), el("b", {}, g.name)),
+        el("button", { class: "room-gname", "aria-expanded": String(!shut), onclick: () => { room.shut[g.id] = !shut; room.opening = shut ? `group ${g.id}` : ""; renderLights(); } }, roomArrow(), el("b", {}, g.name)),
         el("span", { class: "room-count" }, lights.length ? `${on} of ${lights.length} on` : String(its.length)),
         lights.length ? el("button", { class: "btn quiet", "aria-label": `${g.name}: all ${on ? "off" : "on"}`, onclick: () => lights.forEach((l) => sendLight(l.id, { on: !on })) }, on ? "All off" : "All on") : null,
         el("button", { class: "room-dots", "aria-label": `More for ${g.name}`, "aria-haspopup": "menu", onclick: (e) => openRoomMenu(e, g.name, groupMenu(g)) }, "···")),
-      shut ? null : el("div", { class: "room-rows-box" }, its.length ? its.map(listRow) : el("p", { class: "hint" }, "Nothing in this group yet. Drag a row here, or use Move to in its menu.")));
+      shut ? null : el("div", { class: `room-rows-box${room.opening === `group ${g.id}` ? " opens" : ""}` }, its.length ? its.map(listRow) : el("p", { class: "hint" }, "Nothing in this group yet. Drag a row here, or use Move to in its menu.")));
   });
   const bar = el("div", { class: "room-list-bar" },
     el("label", { class: "room-sort" }, el("span", {}, "Order"), el("select", { "aria-label": "Order of the list", onchange: (e) => { room.sort = e.target.value; renderLights(); } }, ROOM_SORTS.map(([v, words]) => el("option", { value: v, ...(room.sort === v ? { selected: "" } : {}) }, words)))),
     el("button", { class: "btn", onclick: () => { room.naming = "new"; renderLights(); $("#lightCards .room-name-form input")?.focus(); } }, icon("plus"), "New group"));
+  room.opening = "";
   return [bar, room.naming === "new" ? groupNameForm(null) : null,
     ...(find && !groups.some(Boolean) ? [el("p", { class: "hint" }, `Nothing in this room is called “${room.find.trim()}”.`)] : groups)];
 }
@@ -217,7 +219,7 @@ function listParts() {
 const ADD_KINDS = [["all", "All"], ["light", "Lights"], ["blind", "Blinds"], ["air", "Fans and air"], ["plug", "Plugs"]];
 const foundKind = (f) => (f.plug ? "plug" : !f.air ? "light" : f.kind === "blind" ? "blind" : "air");
 async function openRoomAdd(tab) {
-  room.add = { tab: tab || room.add?.tab || (studio.home ? "home" : "near"), kind: "all", find: "", made: {} };
+  room.add = { tab: tab || room.add?.tab || (studio.home ? "home" : "near"), kind: "all", find: "", made: {}, opens: true };
   room.addFrom = document.activeElement;
   renderLights();
   $("#roomAdd").focus({ preventScroll: true });
@@ -249,7 +251,9 @@ function siftFound() {
   box.querySelector(".room-found-none")?.classList.toggle("hidden", any || !box.querySelector(".room-found"));
 }
 async function addFound(f) {
-  const made = await homeDo(f.entity, "POST", "/add", { entity: f.entity });
+  // Home Assistant doesn't say what this one is. A garage door or a gate must never end up in a look, so the person says.
+  if (f.unsure && !await ask(`Is ${f.name} a blind or a curtain? Home Assistant doesn't say what it is. Add it only if it is one, never a garage door, a gate or a door.`, "Yes, add it")) return;
+  const made = await homeDo(f.entity, "POST", "/add", { entity: f.entity, ...(f.unsure ? { sure: true } : {}) });
   if (made) { f.added = true; if (made.id) room.add.made[f.entity] = { id: made.id, air: !!f.air }; toast(`${f.name} is added${roomThere() ? `, in ${f.air ? "Blinds and air" : "Lights"}` : ""}`, "ok"); }
   renderLights();
 }
@@ -268,7 +272,7 @@ function homeTab() {
   }
   const found = studio.homeFound || [], busy = studio.homeBusy;
   const row = (f) => el("div", { class: "room-found", "data-entity": f.entity, "data-kind": foundKind(f), "data-name": f.name.toLowerCase() },
-    roomPic(f.air ? f.kind : "lamp"), el("strong", {}, f.name), el("span", { class: "hint" }, `${HOME_CAN[f.kind]}${f.away ? ". Not reached by Home Assistant now" : ""}`),
+    roomPic(f.air ? f.kind : "lamp"), el("strong", {}, f.name), el("span", { class: "hint" }, `${f.unsure ? "Home Assistant doesn't say what this is" : HOME_CAN[f.kind]}${f.away ? ". Not reached by Home Assistant now" : ""}`),
     f.added ? el("span", { class: "room-added" }, "Added", room.add.made[f.entity] ? el("button", { class: "btn quiet", ...(busy ? { disabled: "" } : {}), "aria-label": `Undo adding ${f.name}`, onclick: () => unaddFound(f) }, "Undo") : null)
       : el("button", { class: "btn", ...(busy ? { disabled: "" } : {}), "aria-label": `Add ${f.name}`, onclick: () => addFound(f) }, busy === f.entity ? "Adding…" : "Add"));
   const areas = (list, title, note) => [...new Set(list.map((f) => f.area))].map((area) => el("section", { class: "room-found-area" }, el("h3", {}, title ? `${title}${area ? `, ${area}` : ""}` : area || "No room"),
@@ -284,7 +288,7 @@ function homeTab() {
       ...areas(found.filter((f) => !f.plug)),
       ...areas(found.filter((f) => f.plug), "Plugs and switches", "For a lamp on a smart plug. All off, and your scenes, switch it off too, so never add one that a computer or a drive is on."),
       el("p", { class: "hint room-found-none hidden" }, "Nothing there fits. Try another word, or All.")),
-    el("p", { class: "hint" }, "Garage doors, gates and locks are never listed. If a blind is missing, open it in Home Assistant and set Show as to Blind."),
+    el("p", { class: "hint" }, "Garage doors, gates and locks are never listed. A blind that Home Assistant doesn't describe is listed, and you're asked what it is when you add it."),
     el("div", { class: "choices" }, el("button", { class: "btn quiet", ...(busy ? { disabled: "" } : {}), onclick: lookInHome }, "Look again"),
       el("button", { class: "btn quiet", onclick: () => { studio.homeKey = true; renderLights(); } }, "New access key"), el("button", { class: "btn quiet", onclick: async () => { await unlinkHome(); if (room.add) renderLights(); } }, "Disconnect"))];
 }
@@ -294,14 +298,31 @@ function renderRoomAdd() {
   $("#lightSheet").classList.toggle("adding", !!add);
   if (!add) { fill(box, [], () => []); return; }
   const tabs = [studio.home ? ["home", "Home Assistant"] : null, ["near", "Nearby"], ["strip", "LED strip"]].filter(Boolean);
+  // The sheet is built again when a device is added or found. It stays where it was scrolled to, with the same button under the
+  // finger, and only slides in when it opens.
+  const was = box.querySelector(".room-add-body"), at = was?.classList.contains(`tab-${add.tab}`) ? was.scrollTop : 0, focus = document.activeElement;
+  // While a device is being added its buttons are off, so the place is remembered until one of them can take the keyboard again.
+  const held = box.contains(focus) && focus !== box ? { entity: focus.closest("[data-entity]")?.dataset.entity, tab: focus.dataset.addTab, words: focus.getAttribute("aria-label") || focus.textContent }
+    : focus === box || focus === document.body ? add.held : null;
   fill(box, [add.tab, Object.keys(add.made), studio.home, studio.homeKey, studio.homeFound, studio.homeBusy, studio.found, studio.adding?.key, studio.withPlugin, studio.plugins, studio.doing, shows.address, shows.found, studio.lights.length], () => [
     el("div", { class: "room-add-head" }, el("h2", { id: "roomAddTitle" }, "Add a device"), el("button", { class: "btn quiet square", "aria-label": "Close", onclick: shutRoomAdd }, el("span", { "aria-hidden": "true" }, "×"))),
     el("div", { class: "room-tabs", role: "group", "aria-label": "Add from" }, tabs.map(([id, words]) => el("button", { class: `btn toggle${add.tab === id ? " on" : ""}`, "aria-pressed": String(add.tab === id), "data-add-tab": id,
       onclick: () => { add.tab = id; renderLights(); if (id === "home") lookInHome(); } }, words))),
     el("div", { class: `room-add-body tab-${add.tab}` }, ...(add.tab === "home" ? homeTab() : add.tab === "strip" ? [el("p", { class: "hint" }, "An LED strip on a WLED controller, on your Wi-Fi."), stripAddPart()]
       : [el("p", { class: "hint" }, "A light near this computer, by Bluetooth, or one that a plug-in controls."), nearPart(true)]).flat(3).filter(Boolean)),
-    el("div", { class: "room-add-foot" }, el("button", { class: "btn primary", onclick: shutRoomAdd }, "Done"))].map((part, i, all) => (i ? null : el("div", { class: "room-add-panel" }, all))).filter(Boolean));
+    el("div", { class: "room-add-foot" }, el("button", { class: "btn primary", onclick: shutRoomAdd }, "Done"))].map((part, i, all) => (i ? null : el("div", { class: `room-add-panel${add.opens ? " opens" : ""}` }, all))).filter(Boolean));
+  add.opens = false;
   if (add.tab === "home" && box.querySelector(".room-found")) siftFound();
+  const body = box.querySelector(".room-add-body");
+  if (body && body !== was && at) body.scrollTop = at;
+  add.held = null;
+  if (held && !box.contains(document.activeElement) || held && document.activeElement === box) {
+    const row = held.entity && box.querySelector(`[data-entity="${CSS.escape(held.entity)}"]`);
+    const to = row?.querySelector("button:not([disabled])") || (held.tab && box.querySelector(`[data-add-tab="${CSS.escape(held.tab)}"]`))
+      || [...box.querySelectorAll("button:not([disabled])")].find((b) => (b.getAttribute("aria-label") || b.textContent) === held.words);
+    if (!to) add.held = held;
+    (to || box).focus({ preventScroll: true });
+  }
 }
 document.getElementById("roomAdd").addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !$("#roomMenu")) { e.stopPropagation(); shutRoomAdd(); return; }
