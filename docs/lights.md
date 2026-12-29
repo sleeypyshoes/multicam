@@ -16,6 +16,8 @@ The map shows your room from above, in metres, with the lights, strips, cameras 
 - The small cards show each light and how bright it is. Press one for its controls, and **Where it is** for height, turn, tilt, spread and group.
   It says in words what the light does there, such as "Lights the presenter from the front".
 - A camera can be **put on** a person, and then goes where they go.
+- **Show a look on the map** shows how a look would be, and what it would change, before anything in the room does. Then **Go to this look**, or
+  **All off except this** if lights that aren't in it are on. A light's own card has **All off except this** too.
 - **On the map** hides what you don't want to see there. It is still on its card.
 
 The map is only a picture: moving a light on it doesn't move or switch the real one.
@@ -133,7 +135,7 @@ over and gives each computer an address of its own ([carry.md](carry.md)).
 | `POST /api/lights/find` | `{found: [{key, name, signal, free}]}` |
 | `POST /api/lights` | `{key, name, kind: "white" or "colour"}` |
 | `POST /api/lights/{id}/state` | any of `{on, mode, brightness, kelvin, hue, saturation}` |
-| `POST /api/lights/all` | `{on}` |
+| `POST /api/lights/all` | `{on}`, or `{only: [ids]}`: these on, as they were last, and every other light off |
 | `POST /api/lights/check` | asks each light how it is set |
 | `PATCH`, `DELETE /api/lights/{id}` | `{name, kind}`, the kind only to put it right; `?force=1` forgets a light that can't be reached |
 | `GET /api/lights/home` | what Home Assistant has: `{found: [{entity, name, area, kind, plug, away, added}]}` |
@@ -144,7 +146,7 @@ over and gives each computer an address of its own ([carry.md](carry.md)).
 | `POST /api/batteries/check` | reads the ones it has. They are in `batteries` of `GET /api/lights`: `{id, name, powers, model, percent, celsius, at, low, missed}`. `powers` is null for one from an older version |
 | `PATCH`, `DELETE /api/batteries/{id}` | `{name, powers}`, either or both. `POST /api/batteries/{id}/restore` undoes a removal |
 | `POST /api/looks` | `{name, project, replace}`; 409 if there is one of that name. `{scene, name}`: the lights of a scene |
-| `POST /api/looks/{id}/use` | `{seconds}`: how slowly it comes, up to 60. Without it, at once |
+| `POST /api/looks/{id}/use` | `{seconds, only}`: how slowly it comes, up to 60. Without it, at once. `only: true` switches off the lights that aren't in it |
 | `POST /api/lights/cue` | what a mark in a script asks for: `{look: its name, or a colour or an animation as above, seconds}` or `{flash: true}`. 400 if it is none of these, or no light is on. `before`: the marks before it, when the reader didn't come past them, so that a colour on one light stands on the look it belongs with |
 | `POST /api/lights/cue/check` | `{names}`: `{unknown: {name: why}, looks, colours, animations, lights}`, which marks can't be done, and what to offer |
 | `POST /api/looks/{id}/copy` | `{project}`: another of it, there or in its own project. Answers with its `id` and `name` |

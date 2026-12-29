@@ -276,6 +276,36 @@ async def test_another_of_a_look(aiohttp_client):
     assert (await client.post(f"/api/looks/{look}/copy", json={"project": "x" * 41})).status == 400
 
 
+async def test_a_look_or_some_lights_and_nothing_else(aiohttp_client):
+    mgr = CameraManager(None)
+    client = await aiohttp_client(make_app(mgr))
+    post = lambda path, body: client.post(path, json=body)
+    look = ""
+    for name in ("Key", "Back"):
+        free = [f for f in (await (await post("/api/lights/find", {})).json())["found"] if f["free"]]
+        assert (await post("/api/lights", {"key": free[0]["key"], "name": name, "kind": "colour"})).status == 200
+        if not look:
+            await post(f"/api/lights/{mgr.lights.lights[0]['id']}/state", {"on": True, "brightness": 40})
+            look = (await (await post("/api/looks", {"name": "Quiet"})).json())["id"]
+    ids = [x["id"] for x in mgr.lights.lights]
+    on = lambda: [x["id"] for x in mgr.lights.lights if x["state"]["on"]]
+    await post("/api/lights/all", {"on": True})
+    assert (await post(f"/api/looks/{look}/use", {})).status == 200 and on() == ids      # what isn't in it stays
+    assert (await post(f"/api/looks/{look}/use", {"only": True})).status == 200 and on() == ids[:1]
+    assert mgr.lights.lights[0]["state"]["brightness"] == 40
+    await post("/api/lights/back", {})
+    assert on() == ids
+    assert (await post(f"/api/looks/{look}/use", {"only": True, "seconds": 0.1})).status == 200
+    await asyncio.sleep(0.4)
+    assert on() == ids[:1]
+    assert (await post("/api/lights/all", {"only": ids[1:]})).status == 200 and on() == ids[1:]
+    await post("/api/lights/back", {})
+    assert on() == ids[:1]
+    for wrong in ({"only": []}, {"only": ["nobody"]}, {"only": "x"}, {"only": [[1]]}, {}):
+        assert (await post("/api/lights/all", wrong)).status == 400, wrong
+    assert (await post(f"/api/looks/{look}/use", {"only": "yes"})).status == 400
+
+
 async def test_not_on_a_relay_box(aiohttp_client, tmp_path):
     client = await aiohttp_client(make_app(CameraManager(tmp_path / "config.json"), box={"app_dir": tmp_path}))
     assert (await client.get("/api/lights")).status == 404

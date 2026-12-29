@@ -1081,10 +1081,13 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
         @routes.post("/api/lights/all")
         @light_errors
         async def lights_all(request: web.Request):
-            on = (await fields(request)).get("on")
-            if not isinstance(on, bool):
+            """{on}, or {only: [ids]}: these on and the others off"""
+            data = await fields(request)
+            if "only" in data:
+                return lights.set_only(data["only"])
+            if not isinstance(data.get("on"), bool):
                 raise LightError("on is true or false")
-            lights.set_all(on)
+            lights.set_all(data["on"])
 
         @routes.post("/api/lights/{light_id}/state")
         @light_errors
@@ -1251,7 +1254,8 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
         @light_errors
         async def looks_use(request: web.Request):
             data = await request.json() if request.can_read_body else {}
-            lights.use_look(request.match_info["look_id"], (data if isinstance(data, dict) else {}).get("seconds") or 0)
+            data = data if isinstance(data, dict) else {}
+            lights.use_look(request.match_info["look_id"], data.get("seconds") or 0, data.get("only", False))
 
         @routes.post("/api/looks/{look_id}/copy")
         @light_errors

@@ -1225,6 +1225,18 @@ class Lights:
                 self._set(light, {"on": on})
         self.changed()
 
+    def set_only(self, ids: Any) -> None:
+        """These on, as they were last, and every other light off."""
+        here = {x["id"] for x in self.lights}
+        if not isinstance(ids, list) or not ids or not all(isinstance(i, str) and i in here for i in ids):
+            raise LightError("only is a list of the ids of lights")
+        self._no_more_coming()
+        self._remember("")
+        for light in self.lights:
+            if light["state"]["on"] != (light["id"] in ids):
+                self._set(light, {"on": light["id"] in ids})
+        self.changed()
+
     def _say(self, light: dict[str, Any], how: str, words: str = "") -> None:
         if self._said.get(light["id"]) != (how, words):
             self._said[light["id"]] = (how, words)
@@ -1380,19 +1392,22 @@ class Lights:
         self.changed()
         return same
 
-    def use_look(self, look_id: str, seconds: Any = 0) -> None:
-        """Lights added since the look was saved stay as they are. ``seconds``: how slowly it comes."""
+    def use_look(self, look_id: str, seconds: Any = 0, only: Any = False) -> None:
+        """Lights that aren't in the look stay as they are, or with ``only`` go off. ``seconds``: how slowly it comes."""
         look, here = self.look(look_id), {x["id"]: x for x in self.lights}
+        if not isinstance(only, bool):
+            raise LightError("only is true or false")
+        states = {**({i: {"on": False} for i in here} if only else {}), **look["lights"]}
         if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or not 0 <= seconds <= SLOWEST:
             raise LightError(f"A look can take from 0 to {SLOWEST} seconds")
         if seconds:
             self._no_more_coming()
-            to = {i: copy.deepcopy(state) for i, state in look["lights"].items() if i in here}
+            to = {i: copy.deepcopy(state) for i, state in states.items() if i in here}
             self._coming = asyncio.get_running_loop().create_task(self.fade(to, seconds, copy.deepcopy(look.get("animation"))), name="look")
             return
         self._remember("")
         self._halt()
-        for light_id, state in look["lights"].items():
+        for light_id, state in states.items():
             if light_id in here:
                 self._set(here[light_id], state)
         if look.get("animation"):
