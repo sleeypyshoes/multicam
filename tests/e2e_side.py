@@ -73,11 +73,11 @@ def sound(browser, name, width, height):
     page.goto(BASE)
     page.wait_for_timeout(2000)
     told = []
-    for more in ({}, {"clipping": True}, {"missing": True, "open": False}, {"state": "Too quiet"}):
+    for more in ({}, {"clipping": True}, {"missing": True, "open": False}, {"state": "Too quiet"}, {"state": "Waiting for a mic"}):
         said["now"] = SAYS | more
         page.wait_for_timeout(2300 if told[-1:] == ["No microphone"] else 500)
         told.append(page.inner_text("#soundBar").strip())
-    check(f"{name}: the level", told == ["-12 dB", "Too loud", "No microphone", "Too quiet"], told)
+    check(f"{name}: the level", told == ["-12 dB", "Too loud", "No microphone", "Too quiet", "Waiting for a mic"], told)
     check(f"{name}: over no picture", page.evaluate("document.querySelector('#soundBar').getBoundingClientRect().bottom <= document.querySelector('#grid').getBoundingClientRect().top"))
     said["now"] = None
     page.wait_for_timeout(600)
