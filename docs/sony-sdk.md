@@ -91,10 +91,11 @@ Multicam says when a camera is in log, on its picture and in the Image tab, and 
 null when the camera doesn't say. `sure` is false when only the profile's number is known: then it goes by what that
 profile holds from the factory.
 
-The profile's own gamma and colour mode need a helper built from v0.39 or later to be changed: build it again after
-updating. With an older helper Multicam still reads them, from `dump`, every few seconds. Whether an A7 IV lets them be
-changed over this connection hasn't been tried on a real one yet; the picture profile itself is one of the settings
-it reports.
+What is inside the profile (gamma, colour mode, black level, black gamma, knee, saturation, colour phase and depth, and
+detail) needs a helper built from v0.43 or later to be changed: build it again after
+updating. With an older helper Multicam still reads them, from `dump`, every few seconds. On a real A7 IV
+(29 December 2026) switching the picture profile works, and the older helper reads its gamma and colour mode. Changing
+what is inside a profile hasn't been tried on a real one yet.
 
 ## The focus wheel
 

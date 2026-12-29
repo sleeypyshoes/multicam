@@ -347,17 +347,19 @@ class SonyCrSdkCamera(Camera):
             log.info("[bridge %s] %s", self.id, line.decode(errors="replace").rstrip())
 
     async def _ask_old_helper(self) -> None:
-        """Reads the gamma and colour mode through a helper that is older than them. Ends at once with a newer one,
-        or a camera without them."""
+        """Reads what is in the picture profile through a helper that is older than those settings. Ends at once with a
+        newer one, or a camera without them."""
         seen = False
         while True:
             await asyncio.sleep(OLD_HELPER_POLL if self._dumped else min(1.0, OLD_HELPER_POLL))
             if not self._props or _val(self._props, "picture_profile") == 0:      # off: there is no gamma to read
                 continue
-            if any(name in self._props and name not in self._dumped for name in ss.BY_NUMBER.values()):
+            told = {name for name in ss.BY_NUMBER.values() if name in self._props and name not in self._dumped}
+            if ss.IN_PROFILE[0][0] in told:
                 return
             try:
                 found = ss.from_dump((await self._send({"cmd": "dump"})).get("all") or {})
+                found = {k: v for k, v in found.items() if k not in told}
             except (CameraError, asyncio.TimeoutError, OSError) as exc:
                 log.info("camera %s: the helper can't list every setting: %s", self.id, exc)
                 return

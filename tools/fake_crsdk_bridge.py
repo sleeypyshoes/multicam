@@ -29,11 +29,13 @@ OTHER = {
     "subject_recognition": ([1, 2], False), "recognition_target": ([1, 3, 4], False), "eye_select": ([1, 2, 3], False),
     "movie_format": ([5, 2, 3, 8, 9], False), "picture_profile": (list(range(12)), False),
     "pp_gamma": ([1, 2, 3, 0x101, 0x302, 0x303, 0x403], False), "pp_colour_mode": ([1, 2, 3, 6, 8, 9, 12, 10], False),
-    "gamma_assist": ([1, 2], False),
+    "gamma_assist": ([1, 2], False), "pp_black_level": ([-15, 15, 1], True), "pp_saturation": ([-32, 32, 1], True),
+    "pp_knee_mode": ([1, 2], False), "pp_knee_point": ([7500, 10500, 250], True), "pp_detail_level": ([-7, 7, 1], True),
     "look_contrast": ([-9, 9, 1], True), "wb_shift_ab": ([164, 220, 2], True), "audio_recording": ([1, 0], False),
     "touch_operation": ([1, 2], False), "touch_function": ([1, 3, 4], False),
 }
-props = {"movie_format": 9, "picture_profile": 0, "pp_gamma": 1, "pp_colour_mode": 1, "gamma_assist": 1, "look_contrast": -5, "wb_shift_ab": 192, "audio_recording": 1,
+props = {"movie_format": 9, "picture_profile": 0, "pp_gamma": 1, "pp_colour_mode": 1, "pp_black_level": 0, "pp_saturation": -4, "pp_knee_mode": 1,
+         "pp_knee_point": 9000, "pp_detail_level": -7, "gamma_assist": 1, "look_contrast": -5, "wb_shift_ab": 192, "audio_recording": 1,
          "kelvin": 5600, "exposure_comp": 0, "focus_mode": 3, "focus_area": 1, "subject_recognition": 2,
          "recognition_target": 1, "eye_select": 1, "touch_operation": 2, "touch_function": 4, "s1": 1,
          "follow_focus": 23000, "focus_position": 23000,
@@ -64,10 +66,12 @@ def focus_props():
     out = {k: {"value": props[k], "values": values, "range": is_range,
                "writable": not (mf and k in ("focus_area", "subject_recognition", "recognition_target", "eye_select"))}
            for k, (values, is_range) in OTHER.items()}
-    for k in ("pp_gamma", "pp_colour_mode"):
+    for k in [k for k in OTHER if k.startswith("pp_")]:
         out[k]["writable"] = props["picture_profile"] != 0
         if OLD or props["picture_profile"] == 0:
             del out[k]
+        elif k == "pp_knee_point":
+            out[k]["writable"] = props["pp_knee_mode"] == 2
     out["overheating"] = {"value": 0, "writable": False, "values": [0, 2, 1], "range": True}
     out["movie_setting"] = {"value": 0x39, "writable": False, "values": []}
     out["s1"] = {"value": props["s1"], "writable": True, "values": [1, 2]}
@@ -155,6 +159,8 @@ def main():
             send_json({"req": req, "ok": True, "all": {
                 "428": {"value": props["pp_gamma"], "writable": True, "values": []},
                 "436": {"value": props["pp_colour_mode"], "writable": True, "values": []},
+                "427": {"value": props["pp_black_level"], "writable": True, "values": []},
+                "437": {"value": props["pp_saturation"], "writable": True, "values": []},
                 "785": {"value": 0, "writable": False, "values": []}}})
         elif cmd == "lock":
             locked.add(c["prop"])
