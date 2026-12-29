@@ -92,7 +92,7 @@ A strip on a [WLED](https://kno.wled.ge) controller (such as the QuinLED Dig-Qua
 second and third colour, and under **More** what else the effect has, turning it round, mirroring it, holding it still, and listening to sound. **No effect** takes the effect off, and while you try several, **Cancel** goes back to the one you had.
 
 - **From Home Assistant**: add the strip like any lamp. Multicam finds out where its controller is and talks to it directly.
-- **Without it**: Room, **Set up**, **Add an LED strip (WLED)**, and type in the controller's address.
+- **Without it**: Room, **Add a device**, **LED strip**, **Add an LED strip (WLED)**, and type in the controller's address.
 - **Set up** also has the first and last LED of each strip, for a strip that begins or ends in the wrong place.
 
 A controller that can't be reached is still a lamp through Home Assistant, without effects.
