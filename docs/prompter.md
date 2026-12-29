@@ -510,6 +510,21 @@ choice. Until somebody chose, phones and `?view=remote` start clean, everything 
 All from the parent window only. Y on a controller changes it where the pictures are in a grid; in live switching Y keeps opening
 the settings.
 
+### Beside a script
+
+A page that shows the clean view in a narrow column or strip next to something else posts `{"type": "multicam-host", "side": true}`
+(and `false` when the pictures have the page to themselves). While the clean view is on, Multicam then has a slim row that turns
+live switching on and off, and every picture has a button to that camera's settings, which stay where they always are.
+
+Settings need more room than a row of pictures. Multicam posts `{"type": "multicam-settings", "on": true}` when a camera's settings
+open and `false` when they close, so that page can make the frame larger meanwhile.
+
+## The sound
+
+`GET /api/sound` answers `{"sound": {"now", "peak", "clipping", "open", "missing", "state"}}`: how loud the microphone of the PiPrompter
+on the same computer is, from its `GET /level`, or null where there is none. Multicam's own page draws it under its top row. Inside the
+prompter's frame it doesn't: that page shows it. Asking keeps the microphone open for a few seconds, so pages ask only while looked at.
+
 ## Guides
 
 `guides` of a camera, in the snapshot, `/api/state` and each `camera` message, are the lines every screen draws over its preview:
