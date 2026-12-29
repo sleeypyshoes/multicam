@@ -99,9 +99,10 @@ class Batteries:
     def to_list(self) -> list[dict[str, Any]]:
         out = []
         for b in self.all:
-            said = self._said.get(b["id"])
+            said, missed = self._said.get(b["id"]), b["id"] in self._missed
             out.append({"id": b["id"], "name": b["name"], "percent": None, "celsius": None, "at": None, **(said or {}),
-                        "low": bool(said and said["percent"] <= LOW), "missed": b["id"] in self._missed})
+                        # an old level says nothing about now: it may have been charged since, or put away empty
+                        "low": bool(said and not missed and said["percent"] <= LOW), "missed": missed})
         return out
 
     def get(self, battery_id: str) -> dict[str, str]:

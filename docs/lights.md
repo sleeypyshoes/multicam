@@ -66,7 +66,7 @@ more than one flash a second, as quick flashing can harm people with epilepsy.
 ## Batteries
 
 **Find batteries** (in Lights, **Set up**) keeps every SmallRig V-lock battery with Bluetooth that is on and close by, wherever it is plugged
-in. Each shows its level, read again every 5 minutes, and every page says so once when one falls to 15% or less. Give them names to tell them apart.
+in. Each shows its level, read again every 5 minutes, and every page says so once when one falls to 15% or less, with its name and that it is a V-lock. A level from before, of one that isn't heard now, warns of nothing. Give them names to tell them apart.
 It only reads, and holds a battery for a second or so each time, so SmallRig's app can still use it.
 
 ## What was tried

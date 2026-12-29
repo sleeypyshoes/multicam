@@ -149,9 +149,9 @@ with sync_playwright() as p:
     pc.click("#lightBatteries >> text=Save")
     pc.wait_for_function("studio.batteries[1].name === '<i>Shelf</i>' && !studio.renaming")
     check("a battery's name is text", "<i>Shelf</i>" in pc.inner_text("#lightBatteries"))
-    pc.evaluate("""() => { const real = toast, tell = (percent) => takeLights({ ...studio, batteries: studio.batteries.map((b, i) => i ? b : { ...b, percent, low: percent <= 15 }) });
-      window.said = []; toast = (words) => window.said.push(words); tell(14); tell(13); toast = real; }""")
-    check("one that gets low is said once", pc.evaluate("window.said") == ["Battery 1 is low: 14%"], pc.evaluate("window.said"))
+    pc.evaluate("""() => { const real = toast, tell = (percent, missed = false) => takeLights({ ...studio, batteries: studio.batteries.map((b, i) => i ? b : { ...b, percent, missed, low: percent <= 15 && !missed }) });
+      window.said = []; toast = (words) => window.said.push(words); tell(14); tell(13); tell(13, true); tell(12); toast = real; }""")
+    check("one that gets low is said once, also if it isn't heard for a while", pc.evaluate("window.said") == ["Battery 1, a SmallRig V-lock battery, is low: 14%. This isn't the battery of this device or of a camera"], pc.evaluate("window.said"))
     shot(pc, "lights-batteries-setup")
     pc.click("#lightTop >> text=Set up")
     shot(pc, "lights-batteries")

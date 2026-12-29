@@ -62,6 +62,21 @@ async def test_one_that_is_off_or_drops_keeps_its_last_level(tmp_path):
     await lights.close()
 
 
+async def test_a_low_level_from_before_is_no_warning(tmp_path):
+    """A battery that isn't heard keeps its last level, and isn't called low by it."""
+    radio = FakeRadio(a=1)
+    lights = Lights(tmp_path, lambda msg: None, None, radio)
+    await lights.find_batteries()
+    assert levels(lights) == {"Battery 1": (1, True, False)}
+    radio.fails.add("a")
+    await lights.batteries.check()
+    assert levels(lights) == {"Battery 1": (1, False, True)}
+    radio.fails.clear()
+    await lights.batteries.check()
+    assert levels(lights) == {"Battery 1": (1, True, False)}
+    await lights.close()
+
+
 async def test_a_low_one_is_noticed_with_the_page_closed(tmp_path, monkeypatch):
     monkeypatch.setattr(B, "EVERY", 0.01)
     radio, told = FakeRadio(a=20), []
