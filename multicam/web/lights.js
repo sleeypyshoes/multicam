@@ -230,7 +230,8 @@ async function linkHome(form) {
   openHome();
 }
 async function addFromHome(f) {
-  if (await homeDo(f.entity, "POST", "/add", { entity: f.entity })) f.added = true;
+  if (f.unsure && !await ask(`Is ${f.name} a blind or a curtain? Home Assistant doesn't say what it is. Add it only if it is one, never a garage door, a gate or a door.`, "Yes, add it")) return;
+  if (await homeDo(f.entity, "POST", "/add", { entity: f.entity, ...(f.unsure ? { sure: true } : {}) })) f.added = true;
   renderLights();
 }
 async function unlinkHome() {
@@ -260,7 +261,7 @@ function homePart() {
     studio.home.problem ? el("p", { class: "light-problem" }, studio.home.problem) : null];
   if (!studio.home.linked || studio.homeKey) return [homeForm()];
   const row = (f) => el("div", { class: "cam-row", "data-entity": f.entity }, el("div", { class: "info" }, el("b", {}, f.name),
-    el("span", {}, `${HOME_CAN[f.kind]}${f.away ? ". Not reached by Home Assistant now" : ""}`)),
+    el("span", {}, `${f.unsure ? "Home Assistant doesn't say what this is" : HOME_CAN[f.kind]}${f.away ? ". Not reached by Home Assistant now" : ""}`)),
   f.added ? el("span", { class: "hint home-added" }, "Added") : el("button", { class: "btn", ...(studio.homeBusy ? { disabled: "" } : {}), "aria-label": `Add ${f.name}`, onclick: () => addFromHome(f) }, "Add"));
   const found = studio.homeFound || [];
   const rooms = (list) => [...new Set(list.map((f) => f.area))].flatMap((area) => [el("h4", {}, area || "No room"), ...list.filter((f) => f.area === area).map(row)]);
