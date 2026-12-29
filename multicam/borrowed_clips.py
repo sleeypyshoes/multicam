@@ -191,8 +191,8 @@ class BorrowedClips:
         if part.stat().st_size != c["size"]:
             raise CameraError("It didn't come whole")
         row.update(speed=None)
-        _status, said, _ = await ask(session, "GET", f"{root}/sum/{quote(c['name'], safe='')}", about["machine_name"], wait=600)
-        if said.get("sha256") != await asyncio.to_thread(self._sum, part):
+        _status, said, _ = await self._meanwhile(ask(session, "GET", f"{root}/sum/{quote(c['name'], safe='')}", about["machine_name"], wait=600))
+        if said.get("sha256") != await self._meanwhile(asyncio.to_thread(self._sum, part)):
             part.unlink()
             raise CameraError("It didn't arrive as it was filmed, so it is fetched again")
         written = c["written"] / 1000 - ahead
@@ -201,6 +201,16 @@ class BorrowedClips:
         await asyncio.to_thread(tell_the_suite, next(k for k, v in self.cameras.items() if v is about), about["name"], part.parent)
         part.rename(whole)
         log.info("%s came from %s", whole.name, about["machine_name"])
+
+    async def _meanwhile(self, what: Any) -> Any:
+        """Something long: the note is kept new, as an old one says that nothing is being brought."""
+        doing = asyncio.ensure_future(what)
+        try:
+            while not (await asyncio.wait({doing}, timeout=20))[0]:
+                self._show(True)
+            return doing.result()
+        finally:
+            doing.cancel()
 
     async def _rest(self, session: aiohttp.ClientSession, url: str, part: Path, have: int, row: dict[str, Any]) -> None:
         since, first = time.monotonic(), have
