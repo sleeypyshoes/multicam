@@ -1040,7 +1040,8 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
         @routes.post("/api/lights/find")
         @light_errors
         async def lights_find(_request):
-            """Listens for lights nearby: {found: [{key, name, signal, free}]}. free: false belongs to another app."""
+            """Listens for lights nearby: {found: [{key, name, signal, free}]}. free: false belongs to another app. joined: true, adding it
+            stopped part way and the same call finishes it."""
             return {"found": await lights.find()}
 
         @routes.post("/api/lights/check")

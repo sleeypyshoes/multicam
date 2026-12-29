@@ -7,6 +7,7 @@ from typing import Any
 
 OPCODE = 0x26
 COMPANY = 0x0211      # Telink, whose Bluetooth chip many of these lights have
+EFFECTS = (0x07, 0x21, 0x22)      # one of its own is on: older ones, along the light (effects.py) and of the whole light
 ASK, POWER, HSI, CCT = 0x0E, 0x8C, 0x81, 0x82
 
 
@@ -53,6 +54,8 @@ def read(access: bytes) -> dict[str, Any] | None:
     out = {"on": bool(fields >> 8 & 1), "intensity": min(100, round((fields >> 62 & 0x3FF) / 10))}
     if kind == CCT & 0x7F:
         return {**out, "type": "cct", "kelvin": ((fields >> 52 & 0x3FF) + 1000 * (fields >> 42 & 1)) * 10}
+    if kind in EFFECTS:
+        return {"type": "effect"}      # a real MT Pro repeats one of the messages it was told: its bits aren't as below, and don't say "on"
     if kind == HSI & 0x7F:
         return {**out, "type": "hsi", "hue": min(360, fields >> 53 & 0x1FF), "sat": min(100, fields >> 46 & 0x7F)}
     return None

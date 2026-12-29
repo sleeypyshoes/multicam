@@ -27,7 +27,7 @@ function sliderOf(who, id, key, label, value, low, high, unit, send, step = 1) {
 }
 const colourOf = (label, value, choose) => el("label", { class: "light-colour" }, el("input", { type: "color", value, "aria-label": label, onchange: (e) => { e.target.blur(); choose(e.target.value); } }), el("span", {}, label));
 
-// ----- the effects of one strip -----
+// ----- the effects of one strip, or of a tube (tubes.py) -----
 async function askEffects(light) {
   if (shows.asked[light.id]) return;
   shows.asked[light.id] = true;
@@ -35,17 +35,17 @@ async function askEffects(light) {
   renderLights();
 }
 function effectPart(light) {
-  if (!light.strip) return [];
+  if (!light.effects) return [];
   const can = shows.can[light.id], now = light.state.effect;
   if (!can) { askEffects(light); return []; }
   if (!now) return [];
   const set = (change) => { delete shows.before[light.id]; sendLight(light.id, { effect: change }); };      // one that is adjusted is kept
-  const effect = can.effects.find((e) => e.name === now.name) || { labels: {}, colours: [], palette: false };
-  const quiet = can.effects.filter((e) => !e.sound).map((e) => e.name), loud = can.effects.filter((e) => e.sound).map((e) => e.name);
+  const effect = can.effects.find((e) => e.name === now.name) || { labels: {}, colours: [], palette: false }, turns = effect.switches || ["reverse", "mirror", "freeze"];
+  const quiet = can.effects.filter((e) => !e.sound && !e.flashes).map((e) => e.name), flashing = can.effects.filter((e) => e.flashes).map((e) => e.name), loud = can.effects.filter((e) => e.sound).map((e) => e.name);
   const by = (a, b) => (a === "Solid" ? -1 : b === "Solid" ? 1 : a.localeCompare(b));
   const plain = quiet.includes("Solid") ? [["Solid", "None"]] : [];
-  const names = [...plain, ["Effects", quiet.filter((n) => n !== "Solid").sort(by)], ...(loud.length ? [["Follow the sound", loud.sort(by)]] : [])];
-  if (!quiet.includes(now.name) && !loud.includes(now.name)) names[plain.length][1].push(now.name);
+  const names = [...plain, ["Effects", quiet.filter((n) => n !== "Solid").sort(by)], ...(flashing.length ? [["Flashing", flashing.sort(by)]] : []), ...(loud.length ? [["Follow the sound", loud.sort(by)]] : [])];
+  if (!quiet.includes(now.name) && !flashing.includes(now.name) && !loud.includes(now.name)) names[plain.length][1].push(now.name);
   const slider = (key) => effect.labels[key] && sliderOf(light.name, light.id, key, effect.labels[key], now[key], 0, 100, "%", (value) => set({ [key]: value }));
   const toggle = (key, label, title) => el("button", { class: `btn toggle${now[key] ? " on" : ""}`, "aria-pressed": String(now[key]), title, onclick: () => set({ [key]: !now[key] }) }, label);
   const colours = [1, 2].filter((i) => effect.colours[i]).map((i) => colourOf({ Background: "Second colour", Bg: "Background" }[effect.colours[i]] || (/^\d$/.test(effect.colours[i]) ? `Colour ${effect.colours[i]}` : effect.colours[i]),
@@ -58,10 +58,10 @@ function effectPart(light) {
       before && before.name !== "Solid" && before.name !== now.name ? el("button", { class: "btn quiet", title: `Back to ${before.name}, as it was`, onclick: () => set(before) }, `Cancel, back to ${before.name}`) : null),
     slider("speed"), slider("intensity"), colours.length ? el("div", { class: "light-colours" }, colours) : null,
     effect.palette && now.name !== "Solid" ? choiceOf("Palette", can.palettes.map((p) => [p, p.replace(/^\* /, "")]), now.palette, (palette) => set({ palette })) : null,
-    now.name === "Solid" ? null : el("details", { class: "light-more", ...(shows.more[light.id] ? { open: "" } : {}), ontoggle: (e) => { shows.more[light.id] = e.target.open; } }, el("summary", {}, "More"),
+    now.name === "Solid" || !(turns.length || can.listens || EFFECT_SLIDERS.concat(EFFECT_SWITCHES).slice(2).some((k) => effect.labels[k])) ? null : el("details", { class: "light-more", ...(shows.more[light.id] ? { open: "" } : {}), ontoggle: (e) => { shows.more[light.id] = e.target.open; } }, el("summary", {}, "More"),
       ...EFFECT_SLIDERS.slice(2).map(slider),
       el("div", { class: "choices" }, ...EFFECT_SWITCHES.filter((k) => effect.labels[k]).map((k) => toggle(k, effect.labels[k])),
-        toggle("reverse", "Turn round", "Runs the other way"), toggle("mirror", "Mirror", "The same from both ends"), toggle("freeze", "Hold still", "Stops where it is"),
+        ...[["reverse", "Turn round", "Runs the other way"], ["mirror", "Mirror", "The same from both ends"], ["freeze", "Hold still", "Stops where it is"]].filter(([k]) => turns.includes(k)).map((t) => toggle(...t)),
         can.listens ? toggle("sound", "Listen to sound", "For every strip on this controller. It needs a microphone on the controller") : null))].filter(Boolean);
 }
 

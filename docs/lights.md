@@ -98,6 +98,16 @@ second and third colour, and under **More** what else the effect has, turning it
 
 A controller that can't be reached is still a lamp through Home Assistant, without effects.
 
+## The effects of an Aputure MT Pro
+
+The tube has effects of its own, and **Effect** on its card plays them: Fire, TV, Pulsing, Colour fade, Colour cycle, three chases, Pixel fire and Rainbow, and
+under **Flashing** Paparazzi, Lightning, Faulty bulb, Cop car, Party lights and Fireworks. Brightness, the light's own colour or warmth, **Speed** (or
+**How often**), a second and third colour and **Turn round** change those that have them. **No effect** goes back to its plain colour. Looks, scenes,
+marks in a script (`[lights: Rainbow on Tube]`) and an AI that is connected can use them too.
+
+The tube plays an effect itself, so it goes on when Multicam is closed. Those under **Flashing** can flash more than once a second, which can harm people
+with epilepsy. The light's Picker FX and Music FX aren't here.
+
 ## Moving together
 
 **Move together** plays one slow animation on several lights, strips and lamps alike: Flicker, Travelling glow, Flowing colours, Swap colours,

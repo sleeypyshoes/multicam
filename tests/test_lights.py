@@ -150,6 +150,58 @@ async def test_a_light_that_could_not_be_set_up_leaves_nothing_behind(tmp_path, 
     await lights.close()
 
 
+async def test_a_light_that_joined_but_stopped_answering_can_be_finished(tmp_path, monkeypatch):
+    """Suhail's second MT Pro, 29 December 2026: it had our keys, and wasn't in the list nor to be found."""
+    monkeypatch.setattr(mesh_client, "CONFIG_RESPONSE_TIMEOUT_S", 0.05)
+    one, lamp = FakeLamp(), FakeLamp(MT_PRO, fail_composition=True)
+    lights = real(tmp_path, one, lamp)
+    await lights.add(one.address, "Key", "white")
+
+    async def lost(node):
+        raise RuntimeError("no answer")
+    monkeypatch.setattr(lights.driver().client, "_send_node_reset", lost)
+    with pytest.raises(LightError, match="joined but stopped answering"):
+        await lights.add(lamp.address, "Tube", "colour")
+    assert lamp.provisioned and len(lights.lights) == 1
+    lamp.fail_composition, lamp.sidus = False, bytes([0x26, 0])
+    one.away = True      # the only one near is the one to finish
+    half = [f for f in await lights.find() if f.get("joined")]
+    assert [(f["name"], f["free"]) for f in half] == [("Aputure MT Pro", True)]
+    await lights.add(half[0]["key"], "Tube", "colour")
+    assert [x["name"] for x in lights.lights] == ["Key", "Tube"] and lights.lights[1]["address"] == lamp.device_uuid.hex()
+    assert not lights.driver().keys["pendingNodeReset"] and not [f for f in await lights.find() if f.get("joined")]
+    await lights.close()
+
+
+async def test_a_light_that_joined_but_was_not_saved_can_be_finished(tmp_path, monkeypatch):
+    """Broken off between joining and the list, such as by closing Multicam."""
+    lamp = FakeLamp()
+    lights = real(tmp_path, lamp)
+
+    async def closed(address):
+        raise RuntimeError("closed")
+    with monkeypatch.context() as m:
+        m.setattr(lights.driver(), "kind", closed)
+        with pytest.raises(RuntimeError):
+            await lights.add(lamp.address, "Key", "white")
+    assert not lights.lights
+    found = await lights.find()
+    assert [f.get("joined") for f in found] == [True]
+    await lights.add(found[0]["key"], "Key", "white")
+    assert len(lights.lights) == 1
+    await lights.close()
+
+
+async def test_a_light_that_was_reset_is_found_again_and_keeps_its_place(tmp_path):
+    lights, a, _, colour, _ = await two(tmp_path)
+    a.provisioned = False
+    found = await lights.find()
+    assert [(f["key"], f["free"], f.get("joined")) for f in found] == [(a.address, True, None)]
+    assert (await lights.add(a.address, "Key", "colour"))["id"] == colour and a.provisioned
+    assert len(lights.lights) == 2 and len(lights.driver().keys["nodes"]) == 2
+    await lights.close()
+
+
 async def test_a_light_of_another_app_is_left_alone(tmp_path):
     lamp = FakeLamp()
     lights = real(tmp_path, lamp)
@@ -247,12 +299,12 @@ async def test_an_aputure_light_beside_a_smallrig_one(tmp_path):
 
 async def test_an_aputure_light_is_found_by_the_number_on_its_screen(tmp_path):
     """It only calls itself Mesh Device, so the list gives the BT UID, which tells two of them apart."""
-    one, two_, rc = FakeLamp(b"000F5-F5E8E5" + b"\x0f" * 4), FakeLamp(b"000F5-F5F3AE" + b"\x0f" * 4), FakeLamp()
+    one, two_, rc = FakeLamp(b"000F5-F5E8E5" + b"\x0f" * 4), FakeLamp(b"000D5-F5F3AE" + b"\x0f" * 4), FakeLamp()
     two_.address = "AA:BB:CC:00:00:02"
     lights = real(tmp_path, one, two_, rc)
     found = {f["key"]: f for f in await lights.find()}
     assert [(found[x.address]["name"], found[x.address]["uid"], found[x.address]["kind"]) for x in (one, two_)] == [
-        ("Aputure light", "F5E8E5", "colour"), ("Aputure light", "F5F3AE", "colour")]
+        ("Aputure MT Pro", "F5E8E5", "colour"), ("Aputure light", "F5F3AE", "colour")]
     assert found[rc.address]["name"] == "LAMP" and "uid" not in found[rc.address]
     await lights.close()
 
@@ -432,3 +484,80 @@ async def test_a_look_that_cannot_be_kept_is_not_deleted(tmp_path, monkeypatch):
     with pytest.raises(LightError, match="nothing was changed"):
         await lights.remove_look(look["id"])
     assert lights.looks == [look] and lights.gone.kept == []
+
+
+MT_PRO = b"000F5-F5E8E5" + b"\x0f" * 4
+
+
+def bits(message: bytes, start: int, width: int) -> int:
+    """What a field of a message holds. It also has to be whole: 10 bytes after the first, that add up."""
+    assert len(message) == 11 and message[0] == 0x26 and message[1] == sum(message[2:]) & 0xFF
+    return int.from_bytes(message[1:], "little") >> start & (1 << width) - 1
+
+
+def told(name: str, **state) -> list[bytes]:
+    effect = {**L.wled.EFFECT, **L.tubes.TUBE.known({"name": name, **state.pop("effect", {})}, None)}
+    return L.tubes.messages({**L.START, "effect": effect, **state})
+
+
+def test_every_effect_of_a_tube_makes_whole_messages():
+    for effect in L.tubes.EFFECTS[1:]:
+        for speed in (0, 50, 100):
+            for look in ({"mode": "white", "kelvin": 2000}, {"mode": "white", "kelvin": 10000}, {"mode": "colour", "hue": 360}):
+                messages = told(effect["name"], **look, brightness=100, effect={"speed": speed})
+                assert messages and all(bits(m, 72, 8) in (0xA1, 0xA2) for m in messages)
+                assert bits(messages[-1], 62, 2) in (1, 2)      # the last one starts it
+    assert L.tubes.messages(dict(L.START)) is None and told("Solid") is None
+
+
+def test_what_a_tube_is_told_for_an_effect():
+    colour, control = told("Fire", mode="white", kelvin=3000, brightness=40)[::-1]
+    assert (bits(control, 64, 8), bits(control, 62, 2), bits(control, 51, 10)) == (14, 3, 400)
+    assert (bits(colour, 62, 2), bits(colour, 61, 1), bits(colour, 58, 3), bits(colour, 49, 9), bits(colour, 40, 9)) == (1, 1, 0, 60, 40)
+    chase = told("Two pixel chase", mode="colour", hue=120, saturation=90, effect={"reverse": True})
+    assert [bits(m, 60, 2) for m in chase] == [1, 1, 1, 0] and [bits(m, 56, 4) for m in chase[:3]] == [0, 1, 2]
+    assert [bits(m, 44, 2) for m in chase[:3]] == [2, 1, 1] and [bits(m, 35, 9) for m in chase[1:3]] == [120, 240] and bits(chase[1], 28, 7) == 90
+    assert bits(chase[3], 62, 2) == 2 and bits(chase[3], 56, 2) == 0
+    fade = told("Colour fade", effect={"colours": ["#00ff00", "#ff0000"]})
+    assert len(fade) == 4 and bits(fade[-1], 56, 4) == 3
+    slow, fast = (bits(told("Rainbow", effect={"speed": s})[0], 39, 10) for s in (0, 100))
+    assert (slow, fast) == (1, 640)
+
+
+async def test_a_tube_plays_its_own_effects_and_looks_keep_them(tmp_path):
+    mt = FakeLamp(MT_PRO)
+    mt.sidus = bytes.fromhex("269d010000004081d60302")
+    lights = real(tmp_path, mt)
+    tube = await lights.add(mt.address, "Tube", "white")
+    assert tube["kind"] == "colour" and tube["kelvin"] == [2000, 10000]      # chosen wrongly, but it is known
+    await idle(lights)
+    assert lights.to_dict()["lights"][0]["effects"] and "Rainbow" in [e["name"] for e in lights.effects(tube["id"])["effects"]]
+    plain = await lights.save_look("Plain")
+    lights.set(tube["id"], {"effect": {"name": "two pixel CHASE", "colours": ["#ff0000"]}})
+    mt.told.clear()
+    await idle(lights)
+    assert tube["state"]["effect"]["name"] == "Two pixel chase" and tube["state"]["effect"]["colours"] == ["#ff0000", "#000000"]
+    assert [m for m in mt.told if m != sidus.ask()] == L.tubes.messages(tube["state"])
+    await lights.save_look("Chase")
+    lights.set(tube["id"], {"effect": {"name": "Solid"}})
+    mt.told.clear()
+    await idle(lights)
+    assert sidus.cct(5600, 50) in mt.told
+    for bad in ({"name": "Fire Flicker"}, {"speed": 101}, "Rainbow"):
+        with pytest.raises(LightError):
+            lights.set(tube["id"], {"effect": bad})
+    lights.cue({"look": "Rainbow, 30%"})
+    assert (tube["state"]["effect"]["name"], tube["state"]["brightness"]) == ("Rainbow", 30)
+    lights.cue({"look": "Plain"})
+    assert tube["state"]["effect"]["name"] == "Solid" and plain
+    lights.cue({"look": "Chase"})
+    assert tube["state"]["effect"]["name"] == "Two pixel chase"
+    await idle(lights)
+    await lights.close()
+
+
+async def test_a_tube_added_as_white_only_gets_its_colours(tmp_path):
+    (tmp_path / "lights.json").write_text(json.dumps({"lights": [{"id": "a", "address": MT_PRO.hex(), "name": "TUBE1", "kind": "white",
+                                                                  "state": {**L.START, "brightness": 91, "kelvin": 2700}}], "looks": []}), encoding="utf-8")
+    tube = real(tmp_path).lights[0]
+    assert (tube["kind"], tube["kelvin"], tube["state"]["brightness"], tube["state"]["effect"]["name"]) == ("colour", [2000, 10000], 91, "Solid")
