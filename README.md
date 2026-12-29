@@ -28,7 +28,7 @@ for a slim Raspberry Pi touchscreen monitor (Pi 5 / CM5 with a ~7" screen).
 - **Preview fps** on each picture: how smoothly it reaches this screen (not the recording's frame rate)
 - **Hold** a camera (the padlock): its settings and focus can't be changed from any screen
 - **Lights**: SmallRig Bluetooth lights on and off, brightness, warmth and colour, with looks to bring back. New, and not yet
-  tried on a real light: see [docs/lights.md](docs/lights.md). Lights in your Home Assistant can join them,
+  tried on a real light: see [docs/lights.md](docs/lights.md). Lights in your Home Assistant can join them, with its blinds, fans and air conditioning,
   and LED strips on a WLED controller, with their effects and slow animations that every light shares
 - **Room**: a map of your room, from above, in 3D and from the side, with each light facing where it points, and the cameras
   and people in it: see [docs/lights.md](docs/lights.md)

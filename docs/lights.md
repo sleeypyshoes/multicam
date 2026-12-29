@@ -56,6 +56,20 @@ linked computer gets it, and it is only sent to an address on your home network.
 A light changed in Home Assistant, or at the wall, changes here too. Fades go in steps of half a second, which a Zigbee network can keep
 up with, and lights that can glide between the steps. More than one computer can use the same Home Assistant.
 
+### Blinds, fans and air conditioning
+
+The same list offers your blinds, curtains and shutters, fans, and air conditioners, under **Blinds, fans and air conditioning**. Each you add
+gets a card on the Room page: a blind opens, closes, stops or goes to a height, a fan goes on and off and to a speed, and air conditioning
+on and off, to a mode and a temperature. A blind is a line on its wall on the map; a fan and air conditioning aren't drawn unless you ask.
+
+- **In a look or a scene** only when you tick it there. Nothing is ticked for you.
+- **Nothing moves by itself during a recording.** A look that comes on from a script, or while a camera records, leaves blinds, fans and air
+  conditioning as they are and says so. Pressing a card yourself always works.
+- **Filming a part** sets them as its scene says, and when you stop filming and no camera records, the blinds go back as they were.
+- A blind that never got there says so on its card.
+
+Garage doors, gates, doors, locks and heating are never offered.
+
 ## LED strips
 
 A strip on a [WLED](https://kno.wled.ge) controller (such as the QuinLED Dig-Quad) has more than a lamp: its effect, speed, intensity, palette, a
@@ -119,6 +133,7 @@ time, so SmallRig's app can still use it.
 | RC 100C, RC 100B | Real ones, from a Windows laptop: on and off, brightness, warmth, and colour on the 100C. Each says its own model, so Multicam knows which can do colour |
 | RC 120B | Another project, [Lumen](https://github.com/moorew/lumen), controls a real one the same way. Not tried with Multicam |
 | Home Assistant 2026.12.3 | The real program with its own demo lights: finding, on and off, brightness, white, colour and fades. Not with lamps in a real home yet |
+| Blinds, fans, air conditioning | Only a made-up Home Assistant (`tests/fake_home.py`). Not a real blind, fan or air conditioner yet |
 | WLED 16.0.1 | Only a made-up controller (`tests/fake_wled.py`), written from WLED's own source. Not a real strip yet |
 | A made-up light | The whole protocol, in `tests/test_lights.py` |
 
@@ -148,6 +163,8 @@ over and gives each computer an address of its own ([carry.md](carry.md)).
 | `GET /api/lights/home` | what Home Assistant has: `{found: [{entity, name, area, kind, plug, away, added}]}` |
 | `POST`, `DELETE /api/lights/home` | `{url, token}`: connects. Both are needed every time, so nobody can have a kept key sent elsewhere. Delete: forgets it, and its lights |
 | `POST /api/lights/home/add` | `{entity}`: one that was found |
+| `POST /api/air/{id}/state` | a blind `{open: 0 to 100}` or `{stop: true}`, a fan `{on, speed}`, air conditioning `{on, mode, temp}`. They are `air` in `GET /api/lights` |
+| `PATCH`, `DELETE /api/air/{id}` | `{name}`; delete takes it off the page and leaves it in Home Assistant as it is |
 | `POST /api/batteries/find` | the batteries nearby: `{found: [{key, model, percent, id}]}`, with the id of one that is ours already. Adds none |
 | `POST /api/batteries` | `{key, name, powers}`: adds one that was found. `powers` is the id of a light, a camera or a plug-in's device, `pi`, or empty for a spare |
 | `GET /api/batteries/pi` | the battery built into this Pi, from the PiPrompter on it: `{battery: {percent, plugged, low, minutes_left}}`, or null |
