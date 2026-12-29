@@ -11,6 +11,7 @@ function openLights() {
   $("#lightSheet").classList.remove("hidden");
   renderLights();
   if (studio.lights.length) api("POST", "/api/lights/check").catch((e) => toast(e.message, "error"));
+  askPiBattery();
   if (studio.batteries.length) api("POST", "/api/batteries/check").catch((e) => toast(e.message, "error"));
 }
 function closeLights() {

@@ -105,7 +105,8 @@ A look, or an animation, that is called the same as one of these comes first.
 
 **Add a battery**, on the Room page, looks for SmallRig V-lock batteries with Bluetooth that are on and close by. Only the ones you pick are kept.
 Give each a name, and say what it powers: a light, a camera, something a plug-in controls, the Pi and prompter, or nothing, for a spare. Tap one to
-change that or to remove it, with Undo. One battery is on one thing, so when you put another on it, the first becomes a spare.
+change that or to remove it, with Undo. On a Pi with a battery of its own, that one is
+there too, only to see. One battery is on one thing, so when you put another on it, the first becomes a spare.
 
 Each is read again every 5 minutes, and every page says so once when one falls to 15% or less, with its name and what it is on. A level from before, of
 one that isn't heard now, warns of nothing. A light shows the charge of its battery on its card. It only reads, and holds a battery for a second or so each
@@ -149,6 +150,7 @@ over and gives each computer an address of its own ([carry.md](carry.md)).
 | `POST /api/lights/home/add` | `{entity}`: one that was found |
 | `POST /api/batteries/find` | the batteries nearby: `{found: [{key, model, percent, id}]}`, with the id of one that is ours already. Adds none |
 | `POST /api/batteries` | `{key, name, powers}`: adds one that was found. `powers` is the id of a light, a camera or a plug-in's device, `pi`, or empty for a spare |
+| `GET /api/batteries/pi` | the battery built into this Pi, from the PiPrompter on it: `{battery: {percent, plugged, low, minutes_left}}`, or null |
 | `POST /api/batteries/check` | reads the ones it has. They are in `batteries` of `GET /api/lights`: `{id, name, powers, model, percent, celsius, at, low, missed}`. `powers` is null for one from an older version |
 | `PATCH`, `DELETE /api/batteries/{id}` | `{name, powers}`, either or both. `POST /api/batteries/{id}/restore` undoes a removal |
 | `POST /api/looks` | `{name, project, replace}`; 409 if there is one of that name. `{scene, name}`: the lights of a scene |

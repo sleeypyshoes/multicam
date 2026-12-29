@@ -2,7 +2,7 @@
 // It stands on its own in #batteryList and #batteryPanel, so any page that has those two boxes can show it.
 "use strict";
 
-const batteries = { open: "", draft: {}, found: null, looking: false };      // open: the id of one, or "add"
+const batteries = { open: "", draft: {}, found: null, looking: false, pi: null };      // open: the id of one, or "add". pi: the one built into this Pi
 const SPARE = "Nothing, it's a spare";
 
 /** Everything a battery can be on: [id, name]. */
@@ -57,11 +57,23 @@ function batteryCard(b) {
     b.at ? el("b", { class: "battery-level" }, `${b.percent}%`) : null),
   el("span", { class: "battery-bar" }, bar), el("span", { class: "battery-says" }, b.low ? "Low, charge it" : batteryWhen(b)));
 }
+/** The Pi's own: only to see, as it can't be taken out. PiPrompter reads it, and warns when it runs low. */
+function piCard(b) {
+  const bar = el("i", {}), left = b.minutes_left;
+  bar.style.width = `${b.percent}%`;
+  return el("div", { class: `battery-card${b.low ? " low" : ""}`, id: "piBattery" }, el("span", { class: "battery-head" }, batteryPicture(), el("span", { class: "battery-name" }, el("b", {}, "Pi's own battery"), el("span", {}, "Built into the Pi")),
+    el("b", { class: "battery-level" }, `${b.percent}%`)), el("span", { class: "battery-bar" }, bar),
+  el("span", { class: "battery-says" }, b.plugged ? "On power" : b.low ? "Low, plug it in" : left ? `About ${left < 60 ? `${Math.round(left)} minutes` : `${Math.round(left / 6) / 10} hours`} left` : "Not on power"));
+}
+async function askPiBattery() {
+  try { batteries.pi = (await api("GET", "/api/batteries/pi")).battery; } catch { batteries.pi = null; }
+  if (lightsOpen()) renderBatteries();
+}
 function batteryList() {
-  const all = studio.batteries, low = all.filter((b) => b.low).length;
-  return [el("div", { class: "battery-top" }, el("h3", {}, "Batteries"), el("span", { class: "hint" }, all.length ? `${all.length}${low ? all.length > 1 && low === all.length ? ", all low" : low === 1 && all.length === 1 ? ", low" : `, ${low === 1 ? "one is" : `${low} are`} low` : ""}` : ""),
-    el("button", { class: "btn", onclick: lookForBatteries }, icon("plus"), "Add a battery")),
-  all.length ? el("div", { class: "battery-cards" }, all.map(batteryCard)) : el("p", { class: "hint" }, "See how full your SmallRig V-lock batteries are, and be told when one runs low. They need Bluetooth.")];
+  const all = [...studio.batteries, batteries.pi].filter(Boolean), shut = !!room.shut.batteries, low = all.filter((b) => b.low).length;
+  return [el("div", { class: "battery-top room-group-head" }, el("button", { class: "btn quiet", "aria-expanded": String(!shut), onclick: () => { room.shut.batteries = !shut; renderLights(); } }, el("b", {}, "Batteries"), el("span", { class: "hint" }, all.length ? `${all.length}${low ? all.length > 1 && low === all.length ? ", all low" : low === 1 && all.length === 1 ? ", low" : `, ${low === 1 ? "one is" : `${low} are`} low` : ""}` : "")),
+    el("button", { class: "btn quiet", onclick: lookForBatteries }, icon("plus"), "Add a battery")),
+  shut ? null : all.length ? el("div", { class: "battery-cards" }, studio.batteries.map(batteryCard), batteries.pi ? piCard(batteries.pi) : null) : el("p", { class: "hint" }, "See how full your SmallRig V-lock batteries are, and be told when one runs low. They need Bluetooth.")];
 }
 
 function openBattery(id) {
@@ -82,6 +94,9 @@ function closeBattery() {
 }
 const batteryName = (draft) => el("label", {}, "Name", el("input", { name: "battery", maxlength: 40, required: "", value: draft.name, oninput: (e) => { draft.name = e.target.value; } }));
 
+// Where the panel is in the place of the list
+const batteryBack = () => el("button", { class: "btn quiet square battery-back", type: "button", "aria-label": "Back to the list", onclick: closeBattery }, icon("back"));
+
 function changePart(b) {
   const draft = batteries.draft;
   const row = ([id, name]) => {
@@ -90,7 +105,7 @@ function changePart(b) {
       el("span", {}, name), draft.powers === id ? el("span", { "aria-hidden": "true" }, "✓") : other ? el("small", {}, `has ${other.name}`) : null);
   };
   const swapped = draft.powers && studio.batteries.find((x) => x.id !== b.id && x.powers === draft.powers);
-  return [el("div", { class: "battery-head" }, batteryPicture(), el("span", { class: "battery-name" }, el("h3", {}, b.name),
+  return [el("div", { class: "battery-head" }, batteryBack(), batteryPicture(), el("span", { class: "battery-name" }, el("h3", {}, b.name),
     el("span", { class: b.low ? "light-problem" : "" }, `${b.at ? `${b.percent}%${b.low ? ", low" : ""}. ` : ""}${batteryWhen(b)}`))),
   el("form", { class: "cam-form", autocomplete: "off", onsubmit: async (e) => {
     e.preventDefault();
@@ -150,7 +165,7 @@ function foundPart(f) {
   }))),
   el("button", { class: "btn primary", type: "submit" }, "Add it"));
 }
-const addBatteryPart = () => [el("h3", {}, "Add a battery"),
+const addBatteryPart = () => [el("div", { class: "battery-head" }, batteryBack(), el("h3", {}, "Add a battery")),
   el("p", { class: "hint" }, "Switch the battery on and keep it close. Works with SmallRig V-locks that have Bluetooth."),
   ...(batteries.found || []).map(foundPart),
   batteries.found && !batteries.found.length ? el("p", {}, "No battery found. Close SmallRig's own app if it is open, as only one can be connected at a time.") : null,
@@ -161,11 +176,12 @@ function renderBatteries() {
   const b = studio.batteries.find((x) => x.id === batteries.open);
   if (batteries.open && batteries.open !== "add" && !b) Object.assign(batteries, { open: "", draft: {} });      // removed on another screen
   const names = batteryKit(), focus = document.activeElement?.closest?.("[data-battery]")?.dataset.battery;
-  fill($("#batteryList"), [studio.batteries, studio.batteries.map(batteryWhen), names, batteries.open], batteryList);
+  fill($("#batteryList"), [studio.batteries, studio.batteries.map(batteryWhen), names, batteries.open, batteries.pi, !!room.shut.batteries], batteryList);
   if (focus && !document.activeElement?.closest("[data-battery]")) document.querySelector(`[data-battery="${focus}"]`)?.focus({ preventScroll: true });
   fill($("#batteryPanel"), [batteries.open, b && [b, batteryWhen(b)], batteries.found, batteries.looking, batteries.draft.powers, names, studio.batteries.map((x) => [x.id, x.name, x.powers])],
     () => b ? changePart(b) : batteries.open === "add" ? addBatteryPart() : []);
   $("#lightBatteries").classList.toggle("with-panel", !!batteries.open);
+  $("#lightBatteries").parentNode.classList.toggle("battery-open", !!batteries.open);
 }
 // "Read 2 minutes ago" goes on while nothing else changes
-setInterval(() => { if (lightsOpen() && studio.batteries.length) renderLights(); }, 30000);
+setInterval(() => { if (!lightsOpen()) return; if (studio.batteries.length) renderLights(); askPiBattery(); }, 30000);
