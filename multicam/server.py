@@ -1181,8 +1181,15 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
         @routes.post("/api/batteries/find")
         @light_errors
         async def batteries_find(_request):
-            """Keeps every SmallRig battery nearby and reads them: {new: how many weren't here before}."""
-            return {"new": await lights.find_batteries()}
+            """The SmallRig batteries nearby, to pick from: {found: [{key, model, percent or null, id: "" or which of ours it is}]}. Adds none."""
+            return {"found": await lights.find_batteries()}
+
+        @routes.post("/api/batteries")
+        @light_errors
+        async def batteries_add(request: web.Request):
+            """{key, name, powers: the id of a light, a camera or a plug-in's device, "pi", or "" for a spare}"""
+            data = await fields(request)
+            return {"id": (await lights.add_battery(data.get("key"), data.get("name"), data.get("powers", "")))["id"]}
 
         @routes.post("/api/batteries/check")
         @light_errors
@@ -1191,14 +1198,20 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
 
         @routes.patch("/api/batteries/{battery_id}")
         @light_errors
-        async def batteries_rename(request: web.Request):
-            """{name}"""
-            await lights.rename_battery(request.match_info["battery_id"], (await fields(request)).get("name"))
+        async def batteries_change(request: web.Request):
+            """{name?, powers?}. A battery that was on the same thing is a spare from then on."""
+            await lights.change_battery(request.match_info["battery_id"], await fields(request))
 
         @routes.delete("/api/batteries/{battery_id}")
         @light_errors
         async def batteries_remove(request: web.Request):
             await lights.remove_battery(request.match_info["battery_id"])
+
+        @routes.post("/api/batteries/{battery_id}/restore")
+        @light_errors
+        async def batteries_restore(request: web.Request):
+            """Undoes the removal: {name}"""
+            return {"name": (await lights.put_back_battery(request.match_info["battery_id"]))["name"]}
 
         @routes.post("/api/looks")
         @light_errors

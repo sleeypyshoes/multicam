@@ -17,14 +17,16 @@ function closeLights() {
   if (window.ONLY_SETTINGS) return;
   $("#lightSheet").classList.add("hidden");
   Object.assign(studio, { found: null, adding: null, withPlugin: "", naming: false, setup: false, dragging: "", homeOpen: false, homeKey: false, homeFound: null });
+  Object.assign(batteries, { open: "", found: null, draft: {} });
 }
 function takeLights(msg) {
+  const known = studio.batteries.map((b) => b.id);      // one that is added while it is low says so on its card
   Object.assign(studio, { lights: msg.lights, looks: msg.looks, batteries: msg.batteries, doing: msg.doing, pretend: msg.pretend, plugins: msg.plugins || [], home: msg.home || null,
     animations: msg.animations || [], animation: msg.animation || null, places: msg.places || {}, back: msg.back || 0 });
   // Said once when a battery gets low, on every page, and which battery that is: it may be on a shelf, far from any screen.
   // Those already low when the page opens only show here. One that isn't heard for a while and comes back as low was said already
   const was = studio.low;
-  if (was) for (const b of studio.batteries) if (b.low && !was.includes(b.id)) toast(`${b.name}, a SmallRig V-lock battery, is low: ${b.percent}%. This isn't the battery of this device or of a camera`, "error");
+  if (was) for (const b of studio.batteries) if (b.low && known.includes(b.id) && !was.includes(b.id)) lowBattery(b);
   studio.low = studio.batteries.filter((b) => b.low || b.missed && was?.includes(b.id)).map((b) => b.id);
   if (lightsOpen()) renderLights();
 }
@@ -72,7 +74,7 @@ function lightCard(light) {
   const s = light.state, set = (change) => () => sendLight(light.id, change);
   const says = light.problem || LIGHT_SAYS[light.status] || (studio.animation?.lights.includes(light.id) ? "Moving with the others" : "");
   const card = el("section", { class: `light-card${s.on ? "" : " off"}`, "data-light": light.id },
-    el("div", { class: "light-head" }, el("div", {}, el("b", {}, light.name), says ? el("span", { class: light.problem ? "light-problem" : "hint" }, says) : null),
+    el("div", { class: "light-head" }, el("div", {}, el("b", {}, light.name), says ? el("span", { class: light.problem ? "light-problem" : "hint" }, says) : null, chargeOf(light.id)),
       el("button", { class: `btn toggle${s.on ? " on" : ""}`, "aria-pressed": String(s.on), "aria-label": `${light.name}: ${s.on ? "on" : "off"}`,
         onclick: set({ on: !s.on }) }, icon("power"), s.on ? "On" : "Off")));
   if (studio.setup) {
@@ -158,39 +160,6 @@ function lookForm() {
 const kindChoice = (now) => el("label", {}, "What it can do", el("select", { name: "kind" },
   [["white", "White, warm to cool (RC 100B)"], ["colour", "White and colour (RC 100C)"]].map(([value, name]) =>
     el("option", { value, ...(value === now ? { selected: "" } : {}) }, name))));
-async function findBatteries() {
-  const answer = await lightsApi("POST", "/api/batteries/find");
-  if (answer && !studio.batteries.length) toast("No batteries found. It's for SmallRig batteries with Bluetooth: switch it on and bring it close", "error");
-}
-async function removeBattery(b) {
-  if (await ask(`Remove ${b.name} from this list?`, "Remove")) lightsApi("DELETE", `/api/batteries/${b.id}`);
-}
-function batteryRow(b) {
-  const when = b.at ? new Date(b.at * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
-  const says = b.missed ? `Not heard now${when ? `, this was at ${when}` : ". Is it on and close by?"}` : !b.at ? "Not read yet" : b.low ? "Low, charge it" : "";
-  if (studio.setup && studio.renaming === b.id) {
-    const done = () => { studio.renaming = ""; renderLights(); };
-    return el("form", { class: "light-form cam-form", autocomplete: "off", onsubmit: async (e) => {
-      e.preventDefault();
-      if (await lightsApi("PATCH", `/api/batteries/${b.id}`, { name: e.target.elements.battery.value })) done();
-    } }, el("label", {}, "Name", el("input", { name: "battery", maxlength: 40, required: "", value: b.name })),
-    el("div", { class: "form-actions" }, el("button", { class: "btn quiet", type: "button", onclick: done }, "Cancel"),
-      el("button", { class: "btn primary", type: "submit" }, "Save")));
-  }
-  return el("div", { class: "cam-row", "data-battery": b.id }, el("div", { class: "info" }, el("b", {}, b.name),
-    says ? el("span", { class: b.low && !b.missed ? "light-problem" : "" }, says) : null),
-  b.at ? el("b", { class: `battery-level${b.low ? " light-problem" : ""}` }, `${b.percent}%`) : null,
-  studio.setup ? [el("button", { class: "btn", onclick: () => { studio.renaming = b.id; renderLights(); } }, "Rename"),
-    el("button", { class: "btn", onclick: () => removeBattery(b) }, "Remove")] : null);
-}
-function batteryPart() {
-  const offer = studio.setup || !studio.lights.length;
-  if (!studio.batteries.length && !offer) return [];
-  return [el("h3", {}, "Batteries"), ...studio.batteries.map(batteryRow),
-    offer ? el("button", { class: "btn wide", ...(studio.doing ? { disabled: "" } : {}), onclick: findBatteries }, icon("plus"),
-      studio.doing === "batteries" ? "Looking…" : "Find batteries") : null,
-    offer && !studio.batteries.length ? el("p", { class: "hint" }, "For SmallRig V-lock batteries with Bluetooth, on a light, a camera or the shelf.") : null];
-}
 
 async function findLights() {
   studio.found = null;
@@ -334,7 +303,7 @@ function renderLights() {
   // Nothing is rebuilt under a finger or while someone types; the next message after it catches up
   const focus = document.activeElement, typing = focus?.closest?.("#lightSheet, #settingsPage") && /^(INPUT|SELECT)$/.test(focus.tagName) && focus.type !== "range";
   if (studio.dragging || kit.using) return;
-  const form = [studio.naming, studio.adding?.key, studio.withPlugin, studio.renaming, studio.doing, studio.setup, studio.looksOpen, studio.homeOpen, studio.homeKey, studio.home?.linked, studio.homeBusy, shows.address === null, !!shows.found, shows.naming].join();
+  const form = [studio.naming, studio.adding?.key, studio.withPlugin, studio.renaming, studio.doing, studio.setup, studio.looksOpen, studio.homeOpen, studio.homeKey, studio.home?.linked, studio.homeBusy, shows.address === null, !!shows.found, shows.naming, batteries.open, batteries.draft.powers, batteries.looking, batteries.found?.map((f) => f.id)].join();
   if (typing && form === studio.form) return;
   studio.form = form;
   const key = focus?.closest?.("[data-light]") && [focus.closest("[data-light]").dataset.light, focus.dataset.key || focus.textContent];
@@ -347,7 +316,7 @@ function renderLights() {
       el("button", { class: `btn toggle${studio.setup ? " on" : ""}`, "aria-pressed": String(studio.setup),
         onclick: () => { if (!studio.setup && window.toStudioSettings?.("cameras", "Lights")) return; studio.setup = !studio.setup; studio.naming = false; studio.renaming = ""; renderLights(); } }, "Set up"),
       studio.pretend ? el("span", { class: "hint" }, "Pretend lights, to try it") : null)] : []);
-  fill($("#lightCards"), [studio.lights, studio.setup, studio.renaming, studio.animation?.lights, Object.keys(shows.can)], () => studio.lights.map((l) => studio.setup && studio.renaming === l.id ? renameForm(l) : lightCard(l)));
+  fill($("#lightCards"), [studio.lights, studio.setup, studio.renaming, studio.animation?.lights, Object.keys(shows.can), studio.batteries.filter((b) => b.powers).map((b) => [b.powers, b.name, b.percent, b.low, b.missed])], () => studio.lights.map((l) => studio.setup && studio.renaming === l.id ? renameForm(l) : lightCard(l)));
   fill($("#lightShow"), [studio.lights.map((l) => [l.id, l.name, l.kind, l.state.on]), studio.animation, studio.animations, studio.setup, shows.naming], showPart);
   fill($("#lightPlan"), [studio.lights.map((l) => [l.id, l.name, l.kind]), studio.places, shows.placing], planPart);
   fill($("#lightLooks"), [any, studio.looks, studio.naming, studio.setup, studio.looksOpen], () => any || studio.looks.length ? [el("h3", {}, "Looks"),
@@ -360,7 +329,7 @@ function renderLights() {
     studio.looks.length && !changingLooks() ? lookTime() : null] : []);
   fill($("#lightAdd"), [any, studio.setup, studio.found, studio.adding, studio.withPlugin, studio.plugins, studio.doing, studio.home, studio.homeOpen, studio.homeKey, studio.homeFound, studio.homeBusy, shows.address, shows.found], () => studio.homeOpen ? [el("div", { class: "light-add" }, homePart())]
     : !any || studio.setup ? [addPart()] : []);
-  fill($("#lightBatteries"), [studio.batteries, any, studio.setup, studio.renaming, studio.doing], batteryPart);
+  renderBatteries();
   if (key && !focus.isConnected) {
     [...document.querySelectorAll(`[data-light="${key[0]}"] :is(input, button)`)].find((x) => (x.dataset.key || x.textContent) === key[1])?.focus({ preventScroll: true });
   }
