@@ -163,7 +163,7 @@ class Show:
         # It gets there when the next one comes, so it is told where the others will be by then
         r, g, b = picture.show(light_id, t + every)[0]
         strength = max(r, g, b)
-        state = {**light["state"], "on": True, "brightness": max(1, round(light["state"]["brightness"] * strength))}
+        state = {**{k: v for k, v in light["state"].items() if k != "effect"}, "on": True, "brightness": max(1, round(light["state"]["brightness"] * strength))}
         if light["kind"] == "colour" and (picture.colours or light["state"]["mode"] == "colour") and strength > 0:
             hue, saturation, _ = colorsys.rgb_to_hsv(r, g, b)
             state |= {"mode": "colour", "hue": round(hue * 360) % 360, "saturation": round(saturation * 100)}

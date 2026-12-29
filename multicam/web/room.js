@@ -425,7 +425,7 @@ function areaPart() {
 function howLit(light, s) {
   if (!s.on) return "off";
   if (light.kind === "switch") return "on";
-  const effect = light.strip && s.effect?.name && s.effect.name !== "Solid" ? `, ${s.effect.name}` : "";
+  const effect = light.effects && s.effect?.name && s.effect.name !== "Solid" ? `, ${s.effect.name}` : "";
   return `${s.brightness}%${effect || (light.kind === "dim" ? "" : s.mode === "colour" ? ", in colour" : `, ${s.kelvin}K`)}`;
 }
 function lookPart() {

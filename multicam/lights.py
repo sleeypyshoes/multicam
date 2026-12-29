@@ -31,7 +31,7 @@ from .batteries import PI, Batteries
 from .gone import CHANGED, DELETED, LOOK, Gone, free_name
 from .homeassistant import Home, HomeError
 from .kit import Kit, KitError
-from . import shows
+from . import shows, tubes
 from .shows import SETTLES, AnimationError, Show
 from .wled import Controller, StripError
 
@@ -88,7 +88,7 @@ def checked(state: dict[str, Any], change: Any, kind: str, kelvin: list[int] | N
     if not isinstance(change, dict) or not change or set(change) - set(START) - {"effect"}:
         raise LightError(f"Send any of {', '.join(START)}, effect")
     out = {**START, **state, **change}
-    if "effect" in change:      # only a strip has one (wled.py)
+    if "effect" in change:      # only a strip has one (wled.py), and a tube (tubes.py)
         try:
             out["effect"] = wled.checked_effect(state.get("effect"), change["effect"])
         except StripError as exc:
@@ -234,7 +234,7 @@ class MeshLights:
     def _says(self, device: str | None) -> dict[str, str]:
         """An Aputure light only calls itself "Mesh Device", but tells the number on its own screen while it is free."""
         uid = self.sidus.uid(bytes.fromhex(device)) if device else None
-        return {"name": "Aputure light", "uid": uid, "kind": "colour"} if uid else {}
+        return {"name": f"Aputure {tubes.model(device) or 'light'}", "uid": uid, "kind": "colour"} if uid else {}
 
     async def join(self, key: str, name: str) -> str:
         before = {n["uuid"] for n in self.client.list_nodes()}
@@ -300,7 +300,11 @@ class MeshLights:
         if switch_on:
             await say(self.sidus.power(True))
             await asyncio.sleep(AFTER_ON)
-        if state["mode"] == "colour":
+        effect = tubes.messages(state)
+        if effect:
+            for message in effect:
+                await say(message)
+        elif state["mode"] == "colour":
             await say(self.sidus.hsi(state["hue"], state["saturation"], state["brightness"]))
         else:
             await say(self.sidus.cct(state["kelvin"], state["brightness"]))
@@ -327,6 +331,9 @@ class MeshLights:
     async def kind(self, address: str) -> str | None:
         """What it can do, by the model it says it is ("2:100B_M01_L01"); None if it doesn't say. Aputure's don't, but answer their own
         question, by which they are known from then on."""
+        if tubes.model(address):
+            await self._try_sidus(address)
+            return "colour"
         try:
             model = (await self.client.read_version(address, timeout_s=ASKING, close_on_timeout=False))["type"]
         except Exception as exc:
@@ -549,6 +556,9 @@ class Lights:
         for entry in data.get("lights") or []:
             try:
                 kind = entry["kind"] if entry["kind"] in KINDS else "white"
+                if tubes.model(str(entry["address"])):      # could be added as white only until 0.49.0
+                    entry = {**entry, "kelvin": APUTURE, "state": {"effect": {"name": "Solid"}, **entry["state"]}}
+                    kind = "colour"
                 self.lights.append({"id": str(entry["id"]), "address": str(entry["address"]), "name": text(entry["name"], "A name"), "kind": kind,
                                     "state": checked({}, entry["state"], kind, entry.get("kelvin")), **({"kelvin": entry["kelvin"]} if entry.get("kelvin") else {}),
                                     **({"strip": strip_part(entry["strip"])} if entry.get("strip") else {}), **({"place": place(entry["place"])} if entry.get("place") else {})})
@@ -628,7 +638,8 @@ class Lights:
             how, words = self._said.get(light["id"], ("", ""))
             low, high = light.get("kelvin") or KELVIN.get(light["kind"], KELVIN["white"])
             out.append({**{k: light[k] for k in ("id", "name", "kind", "state")}, "status": how, "problem": words, "kelvin_range": [low, high],
-                        "kit": self._kit_part(light), "home": light["address"].startswith(HOME), "strip": self._strip_part(light)})
+                        "kit": self._kit_part(light), "home": light["address"].startswith(HOME), "strip": self._strip_part(light),
+                        "effects": bool(self._has_effects(light))})
         return {"lights": out, "looks": self.looks, "animations": self.animations, "animation": self.show.now, "pictures": self.show.rate, "places": self.places(), "back": len(self._back), "batteries": self.batteries.to_list(), "air": self.air.to_list(), "doing": self.doing,
                 "pretend": self.file is None, "home": self.home.shown() if self.home else None, "plugins": [p.shown() for p in self.kit.on.values() if p.device == "light"] if self.kit else []}
 
@@ -660,6 +671,10 @@ class Lights:
         """The controller of this light, if it is a strip on one that answers."""
         on = self.controllers.get(light["strip"]["mac"]) if light.get("strip") else None
         return on if on and on.ready else None
+
+    def _has_effects(self, light: dict[str, Any]) -> Controller | tubes.Tube | None:
+        """What knows the effects of this light's own, if it has any."""
+        return self.strip(light) or (tubes.TUBE if tubes.model(light["address"]) else None)
 
     def _strip_part(self, light: dict[str, Any]) -> dict[str, Any] | None:
         """For the pages: where it begins and ends in the whole row, counted from 1, and what the row's length is."""
@@ -782,7 +797,12 @@ class Lights:
         return light, on
 
     def effects(self, light_id: str) -> dict[str, Any]:
-        """What a strip can do: {effects: [{name, labels, colours, palette, sound}], palettes, listens}."""
+        """What a strip can do: {effects: [{name, labels, colours, palette, sound}], palettes, listens}. A tube's also has flashes, for each effect,
+        and switches: which of turning round, mirroring and holding still there are."""
+        light = self.get(light_id)
+        if tubes.model(light["address"]):
+            return {"effects": [{**{k: e[k] for k in ("name", "labels", "colours", "palette", "sound", "flashes")}, "switches": tubes.SWITCHES if e["way"] else []}
+                                for e in tubes.EFFECTS], "palettes": [], "listens": False}
         _, on = self._on_strip(light_id)
         return {"effects": [{k: e[k] for k in ("name", "labels", "colours", "palette", "sound")} for e in on.effects], "palettes": on.palettes,
                 "listens": wled.SOUND in on.state}
@@ -1241,7 +1261,7 @@ class Lights:
         if isinstance(change, dict) and "effect" in change:
             if not isinstance(change["effect"], dict):
                 raise LightError("An effect has a name, a speed and more")
-            _, on = self._on_strip(light_id)
+            on = self._has_effects(light) or self._on_strip(light_id)[1]
             try:
                 change = {**change, "effect": on.known(change["effect"], light["state"].get("effect"))}
             except StripError as exc:
@@ -1264,8 +1284,10 @@ class Lights:
     def _put(self, light: dict[str, Any], change: Any) -> None:
         light_id = light["id"]
         light["state"] = checked(light["state"], change, light["kind"], light.get("kelvin"))
-        if not light.get("strip"):      # from a look that was made with another light
+        if not light.get("strip") and not tubes.model(light["address"]):      # from a look that was made with another light
             light["state"].pop("effect", None)
+        elif not light.get("strip"):
+            light["state"].setdefault("effect", dict(wled.EFFECT))      # so that a look with it plain ends one that runs
         if self.show.has(light_id) and not self.strip(light):      # the animation tells it
             return
         self._want.add(light_id)
@@ -1596,7 +1618,7 @@ class Lights:
         return True
 
     def read_cue(self, said: Any) -> cues.Cue:
-        effects = {e["name"]: None for x in self.lights if (on := self.strip(x)) for e in on.effects}
+        effects = {e["name"]: None for x in self.lights if (on := self._has_effects(x)) for e in on.effects}
         try:
             return cues.read(said, self.looks, self.animations, self.lights, list(effects))
         except cues.CueError as exc:
@@ -1630,9 +1652,9 @@ class Lights:
             self._cue_animation(cue, lights, seconds)
             return
         if cue.effect:
-            lights = [x for x in lights if (on := self.strip(x)) and any(e["name"] == cue.effect for e in on.effects)]
+            lights = [x for x in lights if (on := self._has_effects(x)) and any(cues.plain(e["name"]) == cues.plain(cue.effect) for e in on.effects)]
             if not lights:
-                raise LightError(f"{cue.effect} is an effect of an LED strip")
+                raise LightError(f"{cue.effect} is an effect of another light")
         elif cue.change.get("mode") == "colour":
             able = [x for x in lights if x["kind"] == "colour"]
             if not able:
@@ -1664,11 +1686,11 @@ class Lights:
         self.changed()
 
     def _cue_state(self, light: dict[str, Any], cue: cues.Cue) -> dict[str, Any]:
-        """What changes about a light. A plain colour on a strip is one without an effect."""
+        """What changes about a light. A plain colour on a strip or a tube is one without an effect."""
         out, effect = dict(cue.change), cue.effect or ("Solid" if "mode" in cue.change else "")
         if out["on"] and not light["state"]["brightness"]:
             out.setdefault("brightness", START["brightness"])
-        on = self.strip(light)
+        on = self._has_effects(light)
         if not effect or not on:
             return out
         now, change = light["state"].get("effect"), {"name": effect}
@@ -1766,6 +1788,7 @@ class Lights:
 
     async def _flash_lamp(self, light: dict[str, Any]) -> None:
         white = checked(light["state"], {"on": True, "mode": "white", "brightness": 100, "kelvin": 6500}, light["kind"], light.get("kelvin"))
+        white.pop("effect", None)
         try:
             await self.send_now(light, white, False, 0.0)
             await asyncio.sleep(shows.FLASH * 2)
