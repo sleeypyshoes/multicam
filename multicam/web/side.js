@@ -44,7 +44,7 @@ function showSound(s) {
   const [fill, peak] = bar.querySelectorAll(".sound-track > *");
   fill.style.clipPath = `inset(0 ${(100 - sound.drop * 100).toFixed(1)}% 0 0)`;
   peak.style.left = `${(hears ? soundAt(s.peak) * 100 : 0).toFixed(1)}%`;
-  const bad = s.missing || s.clipping || ["No sound", "Too loud"].includes(s.state), low = ["Too quiet", "A little quiet", "Waiting for a mic"].includes(s.state);
+  const bad = s.missing || s.clipping || ["No sound", "Too loud"].includes(s.state), low = ["Too quiet", "A little quiet", "Waiting for a mic", "Level at zero", "Muted"].includes(s.state);
   const say = s.missing ? "No microphone" : s.clipping ? "Too loud" : !s.open ? "Opening" : bad || low ? s.state : `${Math.round(s.peak)} dB`;
   bar.classList.toggle("bad", !!bad);
   bar.classList.toggle("low", !bad && low);
