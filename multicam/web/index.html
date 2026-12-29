@@ -202,7 +202,7 @@
   <!-- Studio lights (lights.js) -->
   <div id="lightSheet" class="sheet-backdrop hidden">
     <div class="sheet wide lights">
-      <div class="sheet-head"><span>Room</span><button class="btn quiet" id="lightClose">Done</button></div>
+      <div class="sheet-head"><span>Room <small class="app-version hidden" id="lightPretend">Pretend lights, to try it</small></span><button class="btn quiet" id="lightClose">Done</button></div>
       <div class="sheet-body light-body">
         <div id="lightTop"></div>
         <!-- The room (room.js): its map, with small cards beside it. In Set up the cards are plain ones -->
@@ -213,6 +213,8 @@
         <div id="lightAdd"></div>
       </div>
     </div>
+    <!-- Add a device (room-list.js): Home Assistant, what is nearby, an LED strip -->
+    <div id="roomAdd" class="room-add hidden" role="dialog" aria-modal="true" aria-labelledby="roomAddTitle" tabindex="-1"></div>
   </div>
 
   <!-- Guides: lines over the preview, with the picture beside the choices -->
@@ -340,6 +342,7 @@
 <script src="/static/shows.js"></script>
 <script src="/static/room-solid.js"></script>
 <script src="/static/room.js"></script>
+<script src="/static/room-list.js"></script>
 <script src="/static/scenes.js"></script>
 <script src="/static/settings-page.js"></script>
 <script src="/static/add-device.js"></script>

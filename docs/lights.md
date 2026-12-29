@@ -29,10 +29,24 @@ The map shows your room from above, in metres, with the lights, strips, cameras 
 
 The map is only a picture: moving a light on it doesn't move or switch the real one.
 
+### As a list
+
+**Map** and **List**, at the top, show the same room two ways. The list has one line for each light and device: its name, what it is doing, where
+it comes from, a slider and its switch. It stays the way you left it.
+
+- The arrow at the start of a line opens its controls under it, and points down while they are open. A group's arrow folds the whole group away.
+- **Drag a line** by its name to change the order, or onto another group's heading to move it there. Under a finger, the three dots have **Move up**,
+  **Move down** and **Move to** for the same.
+- **A right-click**, or the three dots, has the rest: on and off, **All off except this**, taking it off the map, and removing it.
+- **New group** makes a group of your own, such as "Desk". Removing a group puts what was in it back where it came with.
+- **Order** sorts by name, or with what is on first, without changing your own order.
+
+**Add a device**, beside it, is the one place to add anything: from Home Assistant, a light nearby, or an LED strip.
+
 ## Adding a light
 
 1. A light works with one app at a time. Close SmallGoGo, then hold RESET on the light for 5 seconds. (Removing it in the app may not free it.)
-2. In Multicam: Room, **Add a light**. Pick the light, name it and say whether it can do colour.
+2. In Multicam: Room, **Add a device**, **Nearby**, **Add a light**. Pick the light, name it and say whether it can do colour.
 3. Two lights that look the same in the list: switch one off at the plug, add the other, then switch it back on.
 
 To go back to SmallGoGo: Room, **Set up**, **Remove**, then add it in SmallGoGo.
@@ -44,9 +58,10 @@ To go back to SmallGoGo: Room, **Set up**, **Remove**, then add it in SmallGoGo.
 
 If you have [Home Assistant](https://www.home-assistant.io), the lights in it can sit beside your studio lights, in looks and scenes too.
 
-1. Room, **Set up**, **Add from Home Assistant**. Type in the address you open it with at home.
+1. Room, **Add a device**. Type in the address you open Home Assistant with at home.
 2. In Home Assistant, press your name, then Security, then **Create token** at the bottom. Paste that key in Multicam. This is once per computer.
-3. Press **Add** beside each light you want, by room. A lamp on a smart plug is under Plugs and switches.
+3. Press **Add** beside each light you want, by room. The box finds one by its name or its room, and **Lights**, **Blinds**, **Fans and air** and
+   **Plugs** show one kind. A lamp on a smart plug is under Plugs and switches. **Undo** beside what you just added takes it out again.
 
 **Only what you add is used.** Home Assistant can't limit a key to some lights, so Multicam does: it doesn't listen to anything you didn't
 add, or switch it. Locks, heating and the like are never offered. The key is in `home-assistant.json` beside `config.json`. No page, log or
@@ -59,7 +74,7 @@ up with, and lights that can glide between the steps. More than one computer can
 
 ### Blinds, fans and air conditioning
 
-The same list offers your blinds, curtains and shutters, fans, and air conditioners, under **Blinds, fans and air conditioning**. Each you add
+The same list offers your blinds, curtains and shutters, fans, and air conditioners. Each you add
 gets a card on the Room page: a blind opens, closes, stops or goes to a height, a fan goes on and off and to a speed, and air conditioning
 on and off, to a mode and a temperature. A blind is a line on its wall on the map; a fan and air conditioning aren't drawn unless you ask.
 
