@@ -459,11 +459,12 @@ async def test_the_lights_go_back_when_a_read_with_marks_is_over(row, tmp_path):
     await lights.end_read("first")
     lights.set(one, {"hue": 200})
     lights.set(two, {"on": False})
+    await idle(lights)      # the strip has it all, so from here only the marks change them
     was = {i: dict(lights.get(i)["state"]) for i in (one, two)}
     lights.cue({"flash": True, "read": "second"})
     assert lights._read is None      # a flash goes back by itself
     lights.cue({"look": "red", "seconds": 5, "read": "second"})
-    await asyncio.sleep(0.1)
+    await until(lambda: lights.get(one)["state"]["hue"] != 200, "the slow change to be on its way")      # however slow this computer is
     lights.cue({"flash": True})
     assert await lights.end_read("second")
     assert {i: dict(lights.get(i)["state"]) for i in (one, two)} == was
