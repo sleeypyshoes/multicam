@@ -227,8 +227,14 @@ class MeshLights:
         except Exception as exc:
             log.warning("looking for lights: %s", exc)
             raise LightError(NO_BLUETOOTH) from exc
-        return [{"key": f["ble_device_id"], "name": f["name"] or "Light", "signal": f["rssi"], "free": f["kind"] == "unprovisioned"}
+        return [{"key": f["ble_device_id"], "name": f["name"] or "Light", "signal": f["rssi"], "free": f["kind"] == "unprovisioned",
+                 **self._says(f.get("device_uuid"))}
                 for f in sorted(found, key=lambda f: -(f["rssi"] or -999)) if not f.get("ours")]
+
+    def _says(self, device: str | None) -> dict[str, str]:
+        """An Aputure light only calls itself "Mesh Device", but tells the number on its own screen while it is free."""
+        uid = self.sidus.uid(bytes.fromhex(device)) if device else None
+        return {"name": "Aputure light", "uid": uid, "kind": "colour"} if uid else {}
 
     async def join(self, key: str, name: str) -> str:
         before = {n["uuid"] for n in self.client.list_nodes()}

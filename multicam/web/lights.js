@@ -283,13 +283,13 @@ function nearPart(alone = false) {
   if (plugin) return kitForm(plugin, { title: `Add with ${plugin.name}`, yes: "Add light", done: () => { studio.withPlugin = ""; renderLights(); },
     save: (name, options) => kitApi("POST", "", { plugin: plugin.id, name, options }) });
   if (studio.adding) return el("form", { class: "light-form cam-form", autocomplete: "off", onsubmit: (e) => { e.preventDefault(); addLight(e.target); } },
-    el("h3", {}, `Add ${studio.adding.name}`),
+    el("h3", {}, `Add ${studio.adding.name}${studio.adding.uid ? ` ${studio.adding.uid}` : ""}`),
     el("label", {}, "Name", el("input", { name: "light", maxlength: 40, required: "", placeholder: "e.g. Key, Back" })),
-    kindChoice("white"),
+    kindChoice(studio.adding.kind || "white"),
     el("div", { class: "form-actions" }, el("button", { class: "btn quiet", type: "button", onclick: () => { studio.adding = null; renderLights(); } }, "Cancel"),
       el("button", { class: "btn primary", type: "submit", ...(studio.doing ? { disabled: "" } : {}) }, studio.doing === "adding" ? "Adding, up to a minute…" : "Add light")));
   const rows = (studio.found || []).map((f) => el("div", { class: "cam-row" }, el("div", { class: "info" }, el("b", {}, f.name),
-    el("span", {}, f.free ? "Ready to add" : "Belongs to its own app. To free it, close the app and reset the light's Bluetooth: SmallRig, hold RESET for 5 seconds. Aputure, MENU, BT Setting, BT Reset")),
+    el("span", {}, f.free ? f.uid ? `BT UID ${f.uid}, as in the light's own menu. Ready to add` : "Ready to add" : "Belongs to its own app. To free it, close the app and reset the light's Bluetooth: SmallRig, hold RESET for 5 seconds. Aputure, MENU, BT Setting, BT Reset")),
   f.free ? el("button", { class: "btn", onclick: () => { studio.adding = f; renderLights(); } }, "Add") : null));
   return el("div", { class: "light-add" },
     el("button", { class: "btn wide", ...(studio.doing ? { disabled: "" } : {}), onclick: findLights }, icon("plus"), studio.doing === "finding" ? "Looking…" : "Add a light"),
