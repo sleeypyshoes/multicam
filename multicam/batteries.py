@@ -4,7 +4,8 @@ Only reads. The level is the standard Battery Level (one byte, percent), which a
 so each one is connected to for a moment every few minutes, and SmallRig's own app can still have it the rest of the time. Seen on two
 SmallRig-X99, 25 December 2026. They also have a locked value (ffe5): left alone.
 
-One file beside the config, batteries.json: the address and name of each battery. Used through lights.py, which tells the screens.
+One file beside the config, batteries.json: the address and name of each battery, and what it powers: the id of a light, a camera or a device
+of a plug-in, PI, "" for a spare, or nothing yet. Only what somebody picked is in it. Used through lights.py, which tells the screens.
 """
 from __future__ import annotations
 
@@ -23,6 +24,7 @@ MOST = 20
 LISTEN = 6.0           # seconds
 CONNECT = 15.0
 EVERY = 300.0          # seconds between two readings
+PI = "pi"              # powers the Pi and the prompter, which have no id here
 LOW = 15               # percent, as for a camera's battery
 
 
@@ -77,6 +79,8 @@ class Batteries:
         self.file = folder / "batteries.json" if folder else None
         self.radio = radio or (Radio() if folder else PretendRadio())
         self.all: list[dict[str, str]] = []
+        self.near: dict[str, dict[str, Any]] = {}         # key -> what was heard the last time somebody looked
+        self._gone: dict[str, tuple[int, dict[str, str], dict[str, Any] | None]] = {}      # id -> its place, itself and its reading, for Undo
         self._changed = changed
         self._said: dict[str, dict[str, Any]] = {}        # id -> its last reading
         self._missed: set[str] = set()                    # not heard, or didn't answer, the last time
@@ -90,7 +94,7 @@ class Batteries:
         if self.file:
             try:
                 for b in json.loads(self.file.read_text(encoding="utf-8")):
-                    self.all.append({k: str(b[k]) for k in ("id", "address", "name")})
+                    self.all.append({**{k: str(b[k]) for k in ("id", "address", "name")}, **{k: str(b[k]) for k in ("powers", "model") if isinstance(b.get(k), str)}})
             except FileNotFoundError:
                 pass
             except (OSError, ValueError, KeyError, TypeError) as exc:
@@ -100,7 +104,7 @@ class Batteries:
         out = []
         for b in self.all:
             said, missed = self._said.get(b["id"]), b["id"] in self._missed
-            out.append({"id": b["id"], "name": b["name"], "percent": None, "celsius": None, "at": None, **(said or {}),
+            out.append({"id": b["id"], "name": b["name"], "powers": b.get("powers"), "model": b.get("model", ""), "percent": None, "celsius": None, "at": None, **(said or {}),
                         # an old level says nothing about now: it may have been charged since, or put away empty
                         "low": bool(said and not missed and said["percent"] <= LOW), "missed": missed})
         return out
@@ -118,20 +122,48 @@ class Batteries:
             await asyncio.to_thread(atomic_write, self.file, json.dumps(self.all, indent=2))
         self._changed()
 
-    async def find(self) -> int:
-        """Keeps every battery that is near, and reads them all. How many are new."""
+    async def find(self) -> list[dict[str, Any]]:
+        """Every battery that is near, with its level: [{key, model, percent or None, id: which of ours it is, or ""}]. Adds none of them."""
         async with self._busy:
             near = await self.radio.scan()
-            new = [address for address in sorted(near) if address not in {b["address"] for b in self.all}][:MOST - len(self.all)]
-            for address in new:
-                taken = {b["name"] for b in self.all}
-                name = next(n for i in range(1, MOST + 1) if (n := f"Battery {i}") not in taken)
-                self.all.append({"id": uuid.uuid4().hex[:8], "address": address, "name": name})
-            if new:
-                await self.save()
             await self._read(near)
+            ours, self.near = {b["address"]: b["id"] for b in self.all}, {}
+            for address in sorted(near):
+                said = None
+                if address in ours:
+                    said = self._said.get(ours[address]) if ours[address] not in self._missed else None
+                else:
+                    try:
+                        said = await self._ask(near[address][0])
+                    except Exception as exc:  # noqa: BLE001 - it can be added all the same, and is read again later
+                        log.info("a battery that is near doesn't say its level: %s", exc)
+                self.near[uuid.uuid4().hex[:8]] = {"address": address, "model": near[address][1], "said": said}
+        return [{"key": key, "model": n["model"], "percent": n["said"]["percent"] if n["said"] else None, "id": ours.get(n["address"], "")}
+                for key, n in self.near.items()]
+
+    async def add(self, key: str, name: str, powers: str) -> dict[str, str]:
+        """One that find() heard. KeyError: it didn't, or that was before the last time."""
+        near = self.near[key]
+        for b in self.all:
+            if b["address"] == near["address"]:      # pressed twice, or added on another screen meanwhile
+                return b
+        if len(self.all) >= MOST:
+            raise OverflowError(MOST)
+        b = {"id": uuid.uuid4().hex[:8], "address": near["address"], "name": name, "model": near["model"]}
+        self.all.append(b)
+        if near["said"]:
+            self._said[b["id"]] = near["said"]
+        self.match(b, powers)
+        await self.save()
         self.watch(EVERY)
-        return len(new)
+        return b
+
+    def match(self, battery: dict[str, str], powers: str) -> None:
+        """One battery is on one thing: what was on it before is a spare from now on."""
+        for b in self.all:
+            if powers and b is not battery and b.get("powers") == powers:
+                b["powers"] = ""
+        battery["powers"] = powers
 
     async def check(self) -> None:
         if not self.all or self._busy.locked():
@@ -144,13 +176,17 @@ class Batteries:
                 near = {}
             await self._read(near)
 
+    async def _ask(self, device: Any) -> dict[str, Any]:
+        percent, celsius = await self.radio.read(device)
+        return {"percent": percent, "celsius": celsius, "at": time.time()}
+
     async def _read(self, near: dict[str, tuple[Any, str]]) -> None:
         for b in list(self.all):
             try:
                 if b["address"] not in near:
                     raise LookupError("not heard")
-                percent, celsius = await self.radio.read(near[b["address"]][0])
-                self._said[b["id"]] = {"percent": percent, "celsius": celsius, "at": time.time()}
+                self._said[b["id"]] = await self._ask(near[b["address"]][0])
+                b.setdefault("model", near[b["address"]][1])      # one from before this was kept: in the file with the next change
                 self._missed.discard(b["id"])
             except Exception as exc:  # noqa: BLE001 - one battery must not keep the others from being read
                 log.info("%s: %s", b["name"], exc)
@@ -171,10 +207,26 @@ class Batteries:
             await asyncio.sleep(EVERY)
 
     async def remove(self, battery_id: str) -> None:
-        self.all.remove(self.get(battery_id))
-        self._said.pop(battery_id, None)
+        b = self.get(battery_id)
+        self._gone[battery_id] = (self.all.index(b), b, self._said.pop(battery_id, None))
+        self.all.remove(b)
         self._missed.discard(battery_id)
         await self.save()
+
+    async def put_back(self, battery_id: str) -> dict[str, str]:
+        """Undoes remove(). KeyError: it wasn't removed since Multicam started."""
+        place, b, said = self._gone.pop(battery_id)
+        for other in self.all:
+            if other["address"] == b["address"]:      # added again meanwhile
+                return other
+        if b.get("powers") and any(x.get("powers") == b["powers"] for x in self.all):
+            b["powers"] = ""      # another battery is on it now
+        self.all.insert(place, b)
+        if said:
+            self._said[battery_id] = said
+        await self.save()
+        self.watch(EVERY)
+        return b
 
     async def close(self) -> None:
         watch, self._watch = self._watch, None

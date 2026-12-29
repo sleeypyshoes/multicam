@@ -65,9 +65,13 @@ more than one flash a second, as quick flashing can harm people with epilepsy.
 
 ## Batteries
 
-**Find batteries** (in Lights, **Set up**) keeps every SmallRig V-lock battery with Bluetooth that is on and close by, wherever it is plugged
-in. Each shows its level, read again every 5 minutes, and every page says so once when one falls to 15% or less, with its name and that it is a V-lock. A level from before, of one that isn't heard now, warns of nothing. Give them names to tell them apart.
-It only reads, and holds a battery for a second or so each time, so SmallRig's app can still use it.
+**Add a battery**, on the Lights page, looks for SmallRig V-lock batteries with Bluetooth that are on and close by. Only the ones you pick are kept.
+Give each a name, and say what it powers: a light, a camera, something a plug-in controls, the Pi and prompter, or nothing, for a spare. Tap one to
+change that or to remove it, with Undo. One battery is on one thing, so when you put another on it, the first becomes a spare.
+
+Each is read again every 5 minutes, and every page says so once when one falls to 15% or less, with its name and what it is on. A level from before, of
+one that isn't heard now, warns of nothing. A light shows the charge of its battery on its card. It only reads, and holds a battery for a second or so each
+time, so SmallRig's app can still use it.
 
 ## What was tried
 
@@ -105,8 +109,10 @@ over and gives each computer an address of its own ([carry.md](carry.md)).
 | `GET /api/lights/home` | what Home Assistant has: `{found: [{entity, name, area, kind, plug, away, added}]}` |
 | `POST`, `DELETE /api/lights/home` | `{url, token}`: connects. Both are needed every time, so nobody can have a kept key sent elsewhere. Delete: forgets it, and its lights |
 | `POST /api/lights/home/add` | `{entity}`: one that was found |
-| `POST /api/batteries/find`, `/check` | keeps the batteries nearby; reads the ones it has. They are in `batteries` of `GET /api/lights`: `{id, name, percent, celsius, at, low, missed}` |
-| `PATCH`, `DELETE /api/batteries/{id}` | `{name}` |
+| `POST /api/batteries/find` | the batteries nearby: `{found: [{key, model, percent, id}]}`, with the id of one that is ours already. Adds none |
+| `POST /api/batteries` | `{key, name, powers}`: adds one that was found. `powers` is the id of a light, a camera or a plug-in's device, `pi`, or empty for a spare |
+| `POST /api/batteries/check` | reads the ones it has. They are in `batteries` of `GET /api/lights`: `{id, name, powers, model, percent, celsius, at, low, missed}`. `powers` is null for one from an older version |
+| `PATCH`, `DELETE /api/batteries/{id}` | `{name, powers}`, either or both. `POST /api/batteries/{id}/restore` undoes a removal |
 | `POST /api/looks` | `{name, project, replace}`; 409 if there is one of that name. `{scene, name}`: the lights of a scene |
 | `POST /api/looks/{id}/use` | `{seconds}`: how slowly it comes, up to 60. Without it, at once |
 | `POST /api/lights/cue` | what a mark in a script asks for: `{look: its name, seconds}` or `{flash: true}`. 400 if there is no look of that name, or no light is on |

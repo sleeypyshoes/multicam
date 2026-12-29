@@ -112,6 +112,7 @@ class CameraManager:
         self.lights = Lights(config_path.parent if config_path else None, self._emit, kit=self.kit)
         if self.kit:
             self.lights.batteries.moving = self.kit.moving
+        self.lights.other_kit = lambda: {c.id for c in self.cameras} | {d.id for d in (self.kit.devices if self.kit else [])}
         self.scenes = Scenes(config_path.parent if config_path else None, self._emit, self, self.lights, self.kit) if self.kit else None
         # The set-up on more than one computer (carry.py). A demo, the practice and a relay box have only their own
         self.carry = Carry(self, config_path.parent) if config_path and self.kit else None
