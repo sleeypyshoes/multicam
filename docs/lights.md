@@ -1,17 +1,32 @@
 # Studio lights
 
-**Lights** in the top bar turns SmallRig lights on and off, and sets their brightness, warmth and (on colour lights) colour. **Save this look**
+**Room** in the top bar turns SmallRig lights on and off, and sets their brightness, warmth and (on colour lights) colour. **Save this look**
 keeps how every light is set, for one project or for any, and brings it back with one tap. Every screen shows the same.
 
 It is for SmallRig lights that work with the SmallGoGo app over Bluetooth. The computer that runs Multicam needs Bluetooth and must be near them.
 
+## The room
+
+The map shows your room from above, in metres, with the lights, strips, cameras and people in it. Each light faces where it points, in its own colour.
+
+- **Drag** anything to where it really is. Until then it has a dashed ring. The round handle turns it. The arrow keys move what's chosen.
+- **Drag an empty part** to spin the room round in 3D, and use the scroll wheel to zoom. **From the side**, dragging sets heights.
+- **Names** shows what everything is called. The button beside it sets the room's name and size, and adds people, cameras and other rooms.
+- **Undo on the map** takes back the last change to the map, up to 30 times. It never changes a light.
+- The small cards show each light and how bright it is. Press one for its controls, and **Where it is** for height, turn, tilt, spread and group.
+  It says in words what the light does there, such as "Lights the presenter from the front".
+- A camera can be **put on** a person, and then goes where they go.
+- **On the map** hides what you don't want to see there. It is still on its card.
+
+The map is only a picture: moving a light on it doesn't move or switch the real one.
+
 ## Adding a light
 
 1. A light works with one app at a time. Close SmallGoGo, then hold RESET on the light for 5 seconds. (Removing it in the app may not free it.)
-2. In Multicam: Lights, **Add a light**. Pick the light, name it and say whether it can do colour.
+2. In Multicam: Room, **Add a light**. Pick the light, name it and say whether it can do colour.
 3. Two lights that look the same in the list: switch one off at the plug, add the other, then switch it back on.
 
-To go back to SmallGoGo: Lights, **Set up**, **Remove**, then add it in SmallGoGo.
+To go back to SmallGoGo: Room, **Set up**, **Remove**, then add it in SmallGoGo.
 
 `python tools/ask_lights.py FOLDER` shows what your lights answer, for a kind that shows "the light didn't answer" though it obeys.
 `python tools/find_lights.py` only listens, and says which lights this computer hears.
@@ -20,7 +35,7 @@ To go back to SmallGoGo: Lights, **Set up**, **Remove**, then add it in SmallGoG
 
 If you have [Home Assistant](https://www.home-assistant.io), the lights in it can sit beside your studio lights, in looks and scenes too.
 
-1. Lights, **Set up**, **Add from Home Assistant**. Type in the address you open it with at home.
+1. Room, **Set up**, **Add from Home Assistant**. Type in the address you open it with at home.
 2. In Home Assistant, press your name, then Security, then **Create token** at the bottom. Paste that key in Multicam. This is once per computer.
 3. Press **Add** beside each light you want, by room. A lamp on a smart plug is under Plugs and switches.
 
@@ -39,7 +54,7 @@ A strip on a [WLED](https://kno.wled.ge) controller (such as the QuinLED Dig-Qua
 second and third colour, and under **More** what else the effect has, turning it round, mirroring it, holding it still, and listening to sound. **No effect** takes the effect off, and while you try several, **Cancel** goes back to the one you had.
 
 - **From Home Assistant**: add the strip like any lamp. Multicam finds out where its controller is and talks to it directly.
-- **Without it**: Lights, **Set up**, **Add an LED strip (WLED)**, and type in the controller's address.
+- **Without it**: Room, **Set up**, **Add an LED strip (WLED)**, and type in the controller's address.
 - **Set up** also has the first and last LED of each strip, for a strip that begins or ends in the wrong place.
 
 A controller that can't be reached is still a lamp through Home Assistant, without effects.
@@ -50,8 +65,8 @@ A controller that can't be reached is still a lamp through Home Assistant, witho
 Take turns or Breathe. The lights that are on take part. Say how slow, how strong and which colours, and give it a name to bring it back.
 A travelling glow can be **Two, in opposite directions**, each in its own colour. **None**, or pressing the one that is on again, stops it. Looks and scenes keep the animation that is on. A lamp in it can still be turned up or down; a new effect, or off, takes it out.
 
-**Where they are** is a plan of the room as you see it from the front. Drag each light to its place, and a strip by its two ends. A glow then
-goes from one light to the next as they really stand. An AI that is connected can also make an animation of its own, step by step.
+Where the lights are on the map of the room is what an animation goes by: a glow runs from one light to the next as they really stand. An AI
+that is connected can also make an animation of its own, step by step.
 
 Multicam plays it, so it goes on only while Multicam runs. A strip gets a colour for each LED up to 30 times a second, and fewer if its
 controller answers slowly: each picture waits until the ones before it were taken in, so none pile up. A lamp in Home Assistant gets
@@ -80,7 +95,7 @@ A look, or an animation, that is called the same as one of these comes first.
 
 ## Batteries
 
-**Add a battery**, on the Lights page, looks for SmallRig V-lock batteries with Bluetooth that are on and close by. Only the ones you pick are kept.
+**Add a battery**, on the Room page, looks for SmallRig V-lock batteries with Bluetooth that are on and close by. Only the ones you pick are kept.
 Give each a name, and say what it powers: a light, a camera, something a plug-in controls, the Pi and prompter, or nothing, for a spare. Tap one to
 change that or to remove it, with Undo. One battery is on one thing, so when you put another on it, the first becomes a spare.
 
@@ -142,6 +157,9 @@ over and gives each computer an address of its own ([carry.md](carry.md)).
 | `POST /api/lights/still` | stops it. Each light goes back to its own colour or effect |
 | `POST /api/lights/back` | as it was before the last change |
 | `PUT /api/lights/places` | `{light id: [x, y]}`, or for a strip `[x, y, x, y]` from its first LED to its last. From 0 to 1, from the top left |
+| `GET /api/room` | `{rooms: [{id, name, w, d, h}], now, groups, things, back}`, also in the `/ws` snapshot and sent as `{type: "room"}`. In metres: `x` from the left, `y` from the back wall, `z` up. `yaw` 0 faces the back wall, 90 the right, 180 the front; `tilt` is up from level. A thing's `says` is what a light does there, in words |
+| `POST /api/room` | any of `{things: {id: {x, y, z, yaw, tilt, spread, len, point_at, room, worn, shown, pic, group, name}}, room, now, add: {room, person, camera or group}, remove, group, order}`: all of it or none. `point_at` is the id of a thing, `worn` that of a person. Answers with `made`, the ids of what was added |
+| `POST /api/room/back` | the map as it was before the last change |
 | `POST /api/animations` | `{name, replace}` saves the one that is on, or `animation` if it is given; 409 if there is one of that name |
 | `POST /api/animations/{id}/use`, `DELETE /api/animations/{id}` | |
 

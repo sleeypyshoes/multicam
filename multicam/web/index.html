@@ -68,7 +68,7 @@
       <button class="btn quiet" id="layoutBtn" title="Change layout"><svg class="icon"><use href="#i-grid"/></svg><span class="word" id="layoutLabel">Auto</span></button>
       <button class="btn quiet live-btn" id="liveBtn" title="Live switching: pick the live camera as you record" aria-pressed="false"><svg class="icon"><use href="#i-live"/></svg><span class="word">Live</span></button>
       <button class="btn quiet" id="toolsBtn" title="Monitoring tools"><svg class="icon"><use href="#i-tools"/></svg><span class="word">Tools</span></button>
-      <button class="btn quiet" id="lightsBtn" title="Studio lights"><svg class="icon"><use href="#i-light"/></svg><span class="word">Lights</span></button>
+      <button class="btn quiet" id="lightsBtn" title="Your room: lights, cameras and where they are"><svg class="icon"><use href="#i-light"/></svg><span class="word">Room</span></button>
       <button class="btn quiet hidden" id="kitBtn" title="Sliders and other kit"><svg class="icon"><use href="#i-kit"/></svg><span class="word">Kit</span></button>
       <button class="btn quiet hidden" id="scenesBtn" title="Scenes: lights, moving kit and the live camera in one press" aria-pressed="false"><svg class="icon"><use href="#i-scene"/></svg><span class="word">Scenes</span></button>
       <button class="btn quiet hidden" id="addBtn" title="Add a device: the PIN, the address and a code to scan" aria-label="Add a device"><svg class="icon"><use href="#i-add"/></svg><span class="word">Add a device</span></button>
@@ -202,13 +202,13 @@
   <!-- Studio lights (lights.js) -->
   <div id="lightSheet" class="sheet-backdrop hidden">
     <div class="sheet wide lights">
-      <div class="sheet-head"><span>Lights</span><button class="btn quiet" id="lightClose">Done</button></div>
+      <div class="sheet-head"><span>Room</span><button class="btn quiet" id="lightClose">Done</button></div>
       <div class="sheet-body light-body">
         <div id="lightTop"></div>
-        <div class="light-cards" id="lightCards"></div>
+        <!-- The room (room.js): its map, with small cards beside it. In Set up the cards are plain ones -->
+        <div class="room"><div id="roomMap" class="hidden"></div><div class="light-cards" id="lightCards"></div></div>
         <div class="light-looks" id="lightShow"></div>
         <div class="light-looks" id="lightLooks"></div>
-        <div class="light-looks" id="lightPlan"></div>
         <div id="lightBatteries"><section id="batteryList"></section><aside id="batteryPanel"></aside></div>
         <div id="lightAdd"></div>
       </div>
@@ -337,6 +337,8 @@
 <script src="/static/lights.js"></script>
 <script src="/static/batteries.js"></script>
 <script src="/static/shows.js"></script>
+<script src="/static/room-solid.js"></script>
+<script src="/static/room.js"></script>
 <script src="/static/scenes.js"></script>
 <script src="/static/settings-page.js"></script>
 <script src="/static/add-device.js"></script>

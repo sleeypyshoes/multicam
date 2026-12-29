@@ -121,7 +121,7 @@ def from_another_website(request: web.Request) -> bool:
     return not theirs or not (theirs in ours or (theirs in LOCAL_NAMES and ours & LOCAL_NAMES))
 
 
-CARRIED = re.compile(r"/api/(lights|looks|animations|removed|batteries|kit|moves|scenes)(/|$)|/api/cameras$")
+CARRIED = re.compile(r"/api/(lights|looks|animations|removed|batteries|kit|moves|scenes|room)(/|$)|/api/cameras$")
 
 
 @web.middleware
@@ -1152,7 +1152,26 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
         @light_errors
         async def lights_places(request: web.Request):
             """{id: [x, y]}, or for a strip [x, y, x, y] from its first LED to its last. From 0 to 1, seen from the front."""
-            await lights.put_places(await fields(request))
+            given = await fields(request)
+            await lights.put_places(given)
+            await manager.room.from_places(list(given))
+
+        # The room (room.py): where the lights, cameras and people are, in metres
+        @routes.get("/api/room")
+        async def room_state(_request):
+            return web.json_response(manager.room.to_dict())
+
+        @routes.post("/api/room")
+        @light_errors
+        async def room_change(request: web.Request):
+            """{things?, room?, now?, add?, remove?, group?, order?}: docs/lights.md. It says where things are; nothing real moves or is switched."""
+            return await manager.room.change(await fields(request))
+
+        @routes.post("/api/room/back")
+        @light_errors
+        async def room_back(_request):
+            """As the room was before the last change."""
+            await manager.room.put_back()
 
         @routes.post("/api/animations")
         @light_errors

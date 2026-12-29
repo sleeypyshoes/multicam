@@ -265,6 +265,7 @@ function connectWs() {
       state.holdRec = !!msg.hold_rec;
       state.elsewhere = msg.elsewhere || "";
       setSwitcher(msg.switcher);
+      takeRoom(msg.room);
       takeLights(msg.lights);
       takeKit(msg.kit);
       takeScenes(msg.scenes);
@@ -277,6 +278,8 @@ function connectWs() {
       toast(msg.take_id ? "Marked" : "Marked (nothing is recording)", msg.take_id ? "ok" : "warning");
     } else if (msg.type === "camera_alert") {
       toast(msg.text, msg.level);
+    } else if (msg.type === "room") {
+      takeRoom(msg);
     } else if (msg.type === "lights") {
       takeLights(msg);
       renderScenes();
@@ -920,7 +923,7 @@ function fitTopbar() {
 }
 
 const MORE = [["#homeBtn", () => "Back to Studio"], ["#layoutBtn", () => `Layout: ${$("#layoutLabel").textContent}`], ["#toolsBtn", () => "Tools"],
-  ["#lightsBtn", () => "Lights"], ["#kitBtn", () => "Kit"], ["#scenesBtn", () => "Scenes"], ["#addBtn", () => "Add a device"], ["#showMeBtn", () => "Show me how"], ["#camerasBtn", () => "Cameras"], ["#fullBtn", () => $("#fullBtn").title || "Full screen"]];
+  ["#lightsBtn", () => "Room"], ["#kitBtn", () => "Kit"], ["#scenesBtn", () => "Scenes"], ["#addBtn", () => "Add a device"], ["#showMeBtn", () => "Show me how"], ["#camerasBtn", () => "Cameras"], ["#fullBtn", () => $("#fullBtn").title || "Full screen"]];
 function openMore() {
   $("#moreMenu").replaceChildren(...MORE.filter(([id]) => !(IN_STUDIO && id === "#fullBtn") && !$(id).classList.contains("hidden")).map(([id, label]) => {
     const text = el("span", {}, label());

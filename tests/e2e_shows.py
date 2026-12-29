@@ -1,4 +1,4 @@
-"""LED strips, animations and the plan of the lights in a browser, with a made-up controller and house. Not part of the pytest run. In an
+"""LED strips, animations and where they are in the room, in a browser, with a made-up controller and house. Not part of the pytest run. In an
 empty folder D:
 
     python tests/fake_wled.py 8126
@@ -84,11 +84,15 @@ with sync_playwright() as p:
     soon("a strip can be made shorter", lambda: row()["seg"][0]["stop"] == 70)
     pc.click("#lightTop >> text=Set up")
 
-    pc.wait_for_selector("[data-effect]")
     lights = call("GET", "/api/lights")["lights"]
     strip, lamp, other = lights
     card = pc.locator(f"[data-light='{strip['id']}']")
-    check("only strips have effects", pc.locator("[data-effect]").count() == 2)
+    seen = {}
+    for one in (lamp, other, strip):
+        pc.locator(f".room-card[data-thing='{one['id']}']").click()
+        pc.locator(f"[data-light='{one['id']}']").wait_for()
+        seen[one["id"]] = pc.locator("[data-effect]").count()
+    check("only strips have effects", seen == {strip["id"]: 1, other["id"]: 1, lamp["id"]: 0}, seen)
     card.locator("[data-effect]").select_option("Candle")
     soon("choosing an effect sets it", lambda: row()["seg"][1]["fx"] == 3)
     card.locator("[data-key=speed]").wait_for()
@@ -97,10 +101,10 @@ with sync_playwright() as p:
     soon("a slider sets its speed", lambda: row()["seg"][1]["sx"] == 31)
     card.locator("input[type=color]").fill("#ff5533")
     soon("a second colour in the effect", lambda: row()["seg"][1]["col"][1] == [255, 85, 51], lambda: row()["seg"][1]["col"])
-    card.locator("summary").click()
+    card.locator(".light-more:not(.room-where) summary").click()
     card.locator("text=Turn round").click()
     soon("the other way round", lambda: row()["seg"][1]["rev"] is True)
-    check("More stays open", card.locator("details").get_attribute("open") is not None)
+    check("More stays open", card.locator(".light-more:not(.room-where)").get_attribute("open") is not None)
     shot(pc, "strip-effect")
     time.sleep(3.2)         # changes to the same light close together count as one
     card.locator("text=Hold still").click()
@@ -145,28 +149,32 @@ with sync_playwright() as p:
     pc.wait_for_selector("#lightShow .look-group >> text=Shelf glow")
     shot(pc, "together", "#lightShow")
 
-    handle = pc.locator(f"[aria-label^=\"{strip['name']}: first LED\"]")
+    # where a strip is on the map of the room, and what animations make of it
+    places = lambda: call("GET", "/api/lights")["places"]
+    if not card.count():
+        pc.locator(f".room-card[data-thing='{strip['id']}']").click()
+    handle = pc.locator(f"[data-pin='{strip['id']}']")
     handle.scroll_into_view_if_needed()
-    before, box = call("GET", "/api/lights")["places"][strip["id"]], handle.bounding_box()
-    pc.mouse.move(box["x"] + 22, box["y"] + 22)
+    before, box = places().get(strip["id"]), handle.bounding_box()
+    pc.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
     pc.mouse.down()
-    pc.mouse.move(box["x"] + 60, box["y"] - 90, steps=5)
+    pc.mouse.move(box["x"] + box["width"] / 2 + 60, box["y"] + box["height"] / 2 + 40, steps=5)
     pc.mouse.up()
-    soon("dragging the end of a strip places it", lambda: call("GET", "/api/lights")["places"][strip["id"]][1] < before[1] - 0.1)
-    after = call("GET", "/api/lights")["places"][strip["id"]]
-    check("and only that end", after[2:] == before[2:], (before, after))
-    pc.click("text=Swap the ends of")
-    soon("its ends can be swapped", lambda: call("GET", "/api/lights")["places"][strip["id"]] == after[2:] + after[:2])
-    pc.locator(f"[aria-label^=\"{lamp['name']}\"].plan-handle").press("ArrowDown")
-    soon("the arrow keys move a lamp", lambda: call("GET", "/api/lights")["places"][lamp["id"]][1] == 0.52, lambda: call("GET", "/api/lights")["places"][lamp["id"]])
-    shot(pc, "plan", "#lightPlan .plan")
+    soon("dragging a strip places it for animations too", lambda: places()[strip["id"]] != before)
+    after = places()[strip["id"]]
+    card.locator(".room-where summary").click()
+    card.locator("text=Swap its ends").click()
+    soon("its ends can be swapped", lambda: places()[strip["id"]] == after[2:] + after[:2], lambda: (after, places()))
+    pc.locator(f"[data-pin='{lamp['id']}']").press("ArrowRight")
+    soon("the arrow keys move a lamp", lambda: lamp["id"] in places())
+    shot(pc, "strip-room", "#roomMap")
 
     phone = screen(390, 844)
     phone.wait_for_selector(".show-now")
     check("nothing is wider than a phone", phone.evaluate("document.querySelector('#lightSheet .sheet-body').scrollWidth <= document.querySelector('#lightSheet .sheet-body').clientWidth"))
     shot(phone, "phone-strip")
     shot(phone, "phone-together", "#lightShow")
-    shot(phone, "phone-plan", "#lightPlan .plan")
+    shot(phone, "phone-room", "#roomMap")
     pc.click(".show-now >> text=Stop")
     soon("Stop gives the strip its own effect back", lambda: not row()["seg"][1]["frz"] and row()["seg"][1]["fx"] == 3)
     none = pc.locator(".show-motions >> text=None")

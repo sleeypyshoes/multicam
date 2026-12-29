@@ -72,10 +72,16 @@ with sync_playwright() as p:
     if pc.evaluate("studio.setup"):
         pc.click("#lightTop >> text=Set up")
     pc.wait_for_function("studio.lights.length === 3 && studio.lights.every((l) => l.status === 'ok')")
-    card = lambda page, name: page.locator(".light-card", has_text=name)
-    check("a plug has no sliders, a lamp has", card(pc, "Softbox plug").locator("input").count() == 0 and card(pc, "Desk lamp").locator("input").count() == 2)
-    card(pc, "Desk lamp").locator(".light-head button").click()
+    card = lambda page, name: page.locator("#lightCards .light-card", has_text=name)
+
+    def opened(page, name):
+        page.locator(".room-card", has_text=name).click()
+        card(page, name).wait_for()
+        return card(page, name).locator("input:not(.room-where input)").count()
+    check("a plug has no sliders, a lamp has", (opened(pc, "Softbox plug"), opened(pc, "Desk lamp")) == (0, 2))
+    card(pc, "Desk lamp").locator(".light-head .toggle").click()
     phone.wait_for_function("studio.lights.find((l) => l.name === 'Desk lamp').state.on")
+    opened(phone, "Desk lamp")
     card(phone, "Desk lamp").locator("[data-key=brightness]").fill("80")
     pc.wait_for_function("studio.lights.find((l) => l.name === 'Desk lamp').state.brightness === 80")
     check("computer and phone show the same", True)

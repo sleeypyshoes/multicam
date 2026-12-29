@@ -22,6 +22,7 @@ from .guides import saved as saved_guides
 from .kit import Kit, KitError
 from .kit.camera import KEPT as KIT_KEPT, PREFIX as KIT, KitCamera
 from .lights import Lights
+from .room import Room
 from .scenes import FRESH, Scenes
 from .switcher import Switcher
 from .proxies import TakePictures
@@ -109,10 +110,12 @@ class CameraManager:
             self.kit.moves.switcher = self.switcher
             self.kit.moves.look = self._picture_now
             self.switcher.auto.turning_within = self.kit.moves.turning_within
+        self.room: Room | None = None
         self.lights = Lights(config_path.parent if config_path else None, self._emit, kit=self.kit)
         if self.kit:
             self.lights.batteries.moving = self.kit.moving
         self.lights.other_kit = lambda: {c.id for c in self.cameras} | {d.id for d in (self.kit.devices if self.kit else [])}
+        self.room = Room(self)
         self.scenes = Scenes(config_path.parent if config_path else None, self._emit, self, self.lights, self.kit) if self.kit else None
         # The set-up on more than one computer (carry.py). A demo, the practice and a relay box have only their own
         self.carry = Carry(self, config_path.parent) if config_path and self.kit else None
@@ -638,6 +641,7 @@ class CameraManager:
             "take": summary(self.takes.current, recording=True) if self.takes.current else None,
             "switcher": self.switcher.to_dict(),
             "lights": self.lights.to_dict(),
+            "room": self.room.to_dict(),
             "kit": self.kit.to_dict() if self.kit else {"plugins": [], "devices": [], "moves": [], "pretend": False},
             "scenes": self.scenes.to_dict() if self.scenes else None,
             "cameras": [c.to_dict() for c in self.cameras],
@@ -647,6 +651,11 @@ class CameraManager:
         self._emit(msg)
 
     def _emit(self, msg: dict[str, Any]) -> None:
+        self._tell(msg)
+        if self.room:
+            self.room.heard(msg)
+
+    def _tell(self, msg: dict[str, Any]) -> None:
         for fn in list(self._listeners):
             try:
                 fn(msg)

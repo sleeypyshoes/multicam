@@ -1,0 +1,154 @@
+"""The Room page in a browser, with pretend lights and cameras. Not part of the pytest run:
+
+    python -m multicam --demo 2 --port 8172
+    python tests/e2e_room.py [http://127.0.0.1:8172] [screenshot folder]
+"""
+import json
+import os
+import sys
+import time
+import urllib.request
+
+from playwright.sync_api import sync_playwright
+
+BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8172"
+SHOTS = sys.argv[2] if len(sys.argv) > 2 else None
+failed = []
+
+
+def check(name, ok, detail=""):
+    print("ok  " if ok else "FAIL", name, "" if ok else detail)
+    if not ok:
+        failed.append(name)
+
+
+def call(method, path, body=None):
+    asked = urllib.request.Request(BASE + path, json.dumps(body).encode() if body is not None else None, {"Content-Type": "application/json", "Origin": BASE}, method=method)
+    return json.load(urllib.request.urlopen(asked))
+
+
+def soon(name, true, detail=lambda: ""):
+    until = time.monotonic() + 5
+    while time.monotonic() < until and not true():
+        time.sleep(0.1)
+    check(name, true(), detail())
+
+
+def thing(which):
+    return next(t for t in call("GET", "/api/room")["things"] if which in (t["id"], t["name"]))
+
+
+names = [x["name"] for x in call("GET", "/api/lights")["lights"]]
+for found, name in zip([f for f in call("POST", "/api/lights/find")["found"] if f["free"]], ("Key light", "Colour light")):
+    if name not in names:
+        call("POST", "/api/lights", {"key": found["key"], "name": name, "kind": "colour"})
+key = thing("Key light")["id"]
+call("POST", "/api/room", {"room": {"name": "Home studio", "w": 4.2, "d": 3.6, "h": 2.4}, "things": {
+    key: {"x": 0.8, "y": 2.7, "z": 1.9, "point_at": "me"}, "me": {"x": 2.1, "y": 1.4}, thing("Colour light")["id"]: {"x": 3.5, "y": 0.6, "z": 1.8, "point_at": "me"}}})
+call("POST", f"/api/lights/{key}/state", {"on": True, "brightness": 70, "mode": "white", "kelvin": 3200})
+
+with sync_playwright() as p:
+    browser = p.chromium.launch(executable_path=os.environ.get("CHROMIUM"))
+    errors = []
+
+    def screen(w, h, **more):
+        page = browser.new_context(viewport={"width": w, "height": h}, device_scale_factor=2, **more).new_page()
+        page.set_default_timeout(8000)
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.goto(BASE)
+        page.wait_for_function("typeof openLights === 'function' && room.things.length > 2")
+        page.evaluate("document.querySelector('#showMe')?.classList.add('hidden'); openLights()")
+        page.wait_for_selector("#roomCanvas")
+        return page
+
+    def shot(page, name):
+        if SHOTS:
+            page.wait_for_timeout(300)
+            page.screenshot(path=f"{SHOTS}/room-{name}.png")
+
+    def middle(page, what):
+        box = page.locator(what).bounding_box()
+        return box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+
+    def drag(page, what, dx, dy):
+        x, y = middle(page, what)
+        page.mouse.move(x, y)
+        page.mouse.down()
+        page.mouse.move(x + dx, y + dy, steps=6)
+        page.mouse.up()
+
+    pc = screen(1280, 900)
+    pin = f"[data-pin='{key}']"
+    shot(pc, "pc")
+    before = thing(key)
+    drag(pc, pin, 60, -40)
+    soon("a light is dragged to where it is", lambda: thing(key)["x"] > before["x"] + 0.3 and thing(key)["y"] < before["y"] - 0.2, lambda: thing(key))
+    check("a drag is not a press", pc.evaluate("room.open") == "")
+    pc.click("text=Undo on the map")
+    soon("and put back", lambda: thing(key)["x"] == before["x"])
+    pc.click(pin)
+    pc.wait_for_selector(f".room-open[data-thing='{key}']")
+    check("pressing it opens its card, with its sliders", pc.locator(".room-open [data-key=brightness]").input_value() == "70")
+    check("its card says what it does", "Lights the presenter from the front" in pc.inner_text(".room-says"), pc.inner_text(".room-says"))
+    drag(pc, ".room-aim", -40, -90)
+    soon("it is turned by its handle", lambda: thing(key)["yaw"] != before["yaw"])
+    pc.click("text=Where it is")
+    pc.click(".room-where >> text=Point at Presenter")
+    soon("and pointed at the presenter", lambda: thing(key)["yaw"] == before["yaw"], lambda: thing(key))
+    pc.locator(".room-where [data-key=room-z]").fill("1.2")
+    soon("a slider sets its height", lambda: thing(key)["z"] == 1.2)
+    pc.focus(pin)
+    pc.keyboard.press("ArrowRight")
+    soon("the arrow keys move it", lambda: thing(key)["x"] == round(before["x"] + 0.1, 2), lambda: thing(key))
+
+    x, y = middle(pc, ".room-map")
+    pc.mouse.move(x - 200, y + 150)
+    pc.mouse.down()
+    pc.mouse.move(x - 100, y + 60, steps=8)
+    pc.mouse.up()
+    check("dragging the map spins the room", pc.locator(".room-map").get_attribute("data-view") == "turned", pc.evaluate("[room.az, room.el]"))
+    shot(pc, "pc-spun")
+    check("what the map shows is drawn", pc.evaluate("(() => { const c = document.querySelector('#roomCanvas'); return c.getContext('2d').getImageData(0, 0, c.width, c.height).data.some((v) => v); })()"))
+    pc.click("#roomMap >> text=From the side")
+    pc.wait_for_function("room.el === 0 && room.az === 90")
+    drag(pc, pin, 0, -60)
+    soon("from the side it is moved up", lambda: thing(key)["z"] > 1.4, lambda: thing(key))
+    shot(pc, "pc-side")
+    pc.click("#roomMap >> text=From above")
+    pc.wait_for_function("room.el === 90 && room.az === 0")
+
+    pc.click("#roomMap >> text=Names")
+    cam = pc.evaluate("room.things.find((t) => t.kind === 'camera').id")
+    check("Names shows every name on the map", pc.locator(f"[data-pin='{cam}'] > span").is_visible())
+    cx, cy = middle(pc, f"[data-pin='{cam}']")
+    mx, my = middle(pc, "[data-pin=me]")
+    drag(pc, f"[data-pin='{cam}']", mx - cx, my - cy)
+    soon("a camera dropped on somebody is worn", lambda: thing(cam).get("worn") == "me")
+    shot(pc, "pc-worn")
+    pc.wait_for_selector(f"[data-pin='{cam}'].worn")
+    drag(pc, f"[data-pin='{cam}']", 150, 60)
+    soon("and taken off by dragging", lambda: not thing(cam).get("worn"))
+    pc.click("#roomMap >> text=Names")
+
+    pc.click("#roomMap >> text=Home studio, ")
+    pc.fill(".room-form [name=w]", "5")
+    pc.click("text=Save room")
+    soon("the room has a size", lambda: call("GET", "/api/room")["rooms"][0]["w"] == 5)
+    pc.wait_for_selector(".room-form", state="detached")
+    pc.click("#lightCards >> text=All off")
+    soon("a group is switched together", lambda: not any(x["state"]["on"] for x in call("GET", "/api/lights")["lights"]))
+    call("POST", "/api/lights/all", {"on": True})
+
+    pi = screen(800, 480)
+    check("the map fits the Pi's screen", pi.locator(".room-map").bounding_box()["height"] + pi.locator(".room-map").bounding_box()["y"] <= 480)
+    shot(pi, "pi")
+    phone = screen(390, 844, has_touch=True, is_mobile=True)
+    check("nothing is wider than a phone", phone.evaluate("document.querySelector('.light-body').scrollWidth <= document.querySelector('.light-body').clientWidth"))
+    phone.tap(pin)
+    phone.wait_for_selector(".room-open")
+    check("nor with a card open", phone.evaluate("document.querySelector('.light-body').scrollWidth <= document.querySelector('.light-body').clientWidth"))
+    shot(phone, "phone")
+    check("no errors in any page", not errors, errors)
+    browser.close()
+
+sys.exit(1 if failed else 0)

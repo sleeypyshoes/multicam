@@ -51,9 +51,11 @@ with sync_playwright() as p:
         pc.wait_for_function("(n) => studio.lights.some((l) => l.name === n)", arg=name)
         if pc.evaluate("studio.setup"):
             pc.click("#lightTop >> text=Set up")
-    cards = pc.locator(".light-card")
-    check("two lights, and only the colour one has colour", cards.count() == 2 and cards.nth(0).locator(".light-mode").count() == 1
-          and cards.nth(1).locator(".light-mode").count() == 0)
+    cards = pc.locator("#lightCards .light-card")
+    pc.locator(".room-card", has_text="Back").click()
+    white = cards.count() == 1 and cards.nth(0).locator(".light-mode").count() == 0
+    pc.locator(".room-card", has_text="Key").click()
+    check("one card opens at a time, and only the colour light has colour", white and cards.count() == 1 and cards.nth(0).locator(".light-mode").count() == 1)
 
     asked = []
     pc.on("request", lambda r: asked.append(r.url) if r.url.endswith("/state") else None)

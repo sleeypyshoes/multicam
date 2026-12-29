@@ -114,6 +114,7 @@ button, input, select { font: inherit; color: inherit; }
 .in-studio #lightSheet { background: var(--bg); padding: 0; align-items: stretch; }
 .in-studio #lightSheet .sheet { width: 100%; height: 100%; max-height: none; border-radius: 0; background: var(--bg); transform: none; }
 .in-studio #lightSheet .sheet-body > * { width: min(1100px, 100%); margin-inline: auto; }
+.in-studio #lightSheet .sheet-body > .room { width: min(1500px, 100%); }
 
 /* Inside Studio's Settings this page is only its own settings (settings-page.js): cards on Studio's ground, as tall as they are.
    What lies over the page goes to the part of it that can be seen */
@@ -1152,18 +1153,50 @@ html:not(.clean) .badge.held { display: none; }   /* the strip shows it */
 .light-cut label { display: flex; flex-direction: column; gap: 6px; flex: 1 1 96px; color: var(--muted); font-size: 14px; }
 .light-cut input { width: 100%; min-height: 48px; padding: 0 12px; font: inherit; color: var(--text); background: var(--raised-2); border: 0; border-radius: var(--radius); }
 .show-motions { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
-.plan { position: relative; width: 100%; aspect-ratio: 2 / 1; min-height: 240px; background: var(--raised); border-radius: var(--radius); overflow: hidden; touch-action: pan-y; }
-.plan svg { position: absolute; inset: 0; width: 100%; height: 100%; }
-.plan line { vector-effect: non-scaling-stroke; stroke-linecap: round; }
-.plan-line { stroke: var(--muted); stroke-width: 6; }
-.plan-line.on { stroke: var(--accent-text); }
-.plan-grip { stroke: transparent; stroke-width: 44; cursor: grab; touch-action: none; }
-.plan-handle { position: absolute; width: 44px; height: 44px; margin: -22px; padding: 0; border: 0; background: transparent; cursor: grab; touch-action: none; }
-.plan-handle::before { content: ""; position: absolute; inset: 11px; border-radius: 50%; border: 3px solid var(--muted); background: var(--raised); }
-.plan-handle:is(.first, :not(.last))::before { background: var(--muted); }
-.plan-handle.on::before { border-color: var(--accent-text); }
-.plan-handle.on:is(.first, :not(.last))::before { background: var(--accent-text); }
-.plan-name { position: absolute; transform: translate(-50%, 14px); max-width: 40%; font-size: 14px; color: var(--text); text-align: center; pointer-events: none; }
+/* ---------- the room: its map, and small cards beside it (room.js) ---------- */
+.room { display: grid; grid-template-columns: minmax(0, 3fr) minmax(320px, 2fr); gap: 16px; align-items: start; }
+.room:not(:has(.room-side)) { display: block; }
+#roomMap { display: flex; flex-direction: column; gap: 10px; min-width: 0; position: sticky; top: 0; }
+#roomMap p { margin: 0; }
+.room-box { background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; display: flex; justify-content: center; container-type: inline-size; }
+.room-map { position: relative; aspect-ratio: 5 / 4; width: min(100%, calc((100vh - 350px) * 1.25)); min-width: min(100%, 300px); touch-action: none; cursor: grab; }
+#roomCanvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.room-pic { width: 26px; height: 26px; fill: currentColor; flex: none; }
+.room-pin { position: absolute; width: 44px; height: 44px; margin: -22px; padding: 0; border: 0; border-radius: 50%; background: var(--panel); color: var(--text); display: grid; place-items: center; cursor: grab; touch-action: none; }
+.room-pin[data-pin].on { box-shadow: 0 0 0 3px var(--accent-text); z-index: 3; }
+.room-pin.unplaced { outline: 2px dashed var(--muted); outline-offset: 2px; }
+.room-pin.worn { width: 30px; height: 30px; margin: -36px 0 0 6px; z-index: 2; }
+.room-pin.worn .room-pic { width: 18px; height: 18px; }
+.room-pin.bare:not(.on) { background: transparent; }
+.room-pin.bare .room-pic { opacity: 0; }
+/* Turned, the things are drawn as shapes, and the buttons over them can't be seen */
+.room-map:not([data-view=top]) .room-pin { background: transparent; }
+.room-map:not([data-view=top]) .room-pin .room-pic { opacity: 0; }
+.room-map:not([data-view=top]) .room-pin.worn { margin: -15px; }
+.room-pin > span { display: none; position: absolute; top: calc(100% + 2px); padding: 1px 7px; border-radius: 8px; background: var(--panel); color: var(--text); font-size: 13px; font-weight: 600; white-space: nowrap; pointer-events: none; }
+.room-map.names .room-pin > span, .room-pin:is(.on, :hover, :focus-visible) > span { display: block; }
+.room-pin:hover { z-index: 4; }
+.room-aim { position: absolute; width: 44px; height: 44px; margin: -22px; padding: 0; border: 0; background: transparent; cursor: grab; touch-action: none; z-index: 5; }
+.room-aim::before { content: ""; position: absolute; inset: 12px; border-radius: 50%; border: 3px solid var(--text); background: var(--accent); }
+.light-head .room-shut { min-width: 48px; }
+.room-form { max-width: none; }
+.light-cards.room-side { display: flex; flex-direction: column; min-width: 0; container-type: inline-size; }
+.room-group { display: flex; flex-direction: column; gap: 8px; }
+.room-group-head { display: flex; justify-content: space-between; gap: 8px; }
+.room-group-head .btn { padding: 0 10px; }
+.room-group-head .hint { font-weight: 400; font-size: 15px; }
+.room-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; }
+.room-card { min-height: 96px; min-width: 0; padding: 10px 6px; border: 0; border-radius: var(--radius); background: var(--raised); color: var(--text); font: inherit; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; cursor: pointer; }
+.room-card:hover { background: var(--raised-2); }
+.room-card.off .room-pic, .room-card.off b { color: var(--muted); }
+.room-card span, .room-card small { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--muted); }
+.room-card small.light-problem { color: var(--warn); }
+.room-open { grid-column: 1 / -1; box-shadow: inset 0 0 0 2px var(--accent-text); }
+.room-says { margin: 0; }
+.room-where > * + * { margin-top: 10px; }
+.room-where .choices { flex-wrap: wrap; }
+@media (max-width: 760px) { .room { display: flex; flex-direction: column; align-items: stretch; } #roomMap { position: static; } .room-map { width: 100%; } }
+@media (max-height: 560px) { .room-map { width: min(100%, calc((100vh - 200px) * 1.25)); } }
 .home-pick { display: flex; flex-direction: column; gap: 10px; }
 .home-pick h3, .home-pick h4 { margin: 0; }
 .home-pick h4 { margin-top: 8px; font-size: 15px; color: var(--muted); }

@@ -302,7 +302,7 @@ function addPart() {
 function renderLights() {
   // Nothing is rebuilt under a finger or while someone types; the next message after it catches up
   const focus = document.activeElement, typing = focus?.closest?.("#lightSheet, #settingsPage") && /^(INPUT|SELECT)$/.test(focus.tagName) && focus.type !== "range";
-  if (studio.dragging || kit.using) return;
+  if (studio.dragging || kit.using || room.held) return;
   const form = [studio.naming, studio.adding?.key, studio.withPlugin, studio.renaming, studio.doing, studio.setup, studio.looksOpen, studio.homeOpen, studio.homeKey, studio.home?.linked, studio.homeBusy, shows.address === null, !!shows.found, shows.naming, batteries.open, batteries.draft.powers, batteries.looking, batteries.found?.map((f) => f.id)].join();
   if (typing && form === studio.form) return;
   studio.form = form;
@@ -316,9 +316,9 @@ function renderLights() {
       el("button", { class: `btn toggle${studio.setup ? " on" : ""}`, "aria-pressed": String(studio.setup),
         onclick: () => { if (!studio.setup && window.toStudioSettings?.("cameras", "Lights")) return; studio.setup = !studio.setup; studio.naming = false; studio.renaming = ""; renderLights(); } }, "Set up"),
       studio.pretend ? el("span", { class: "hint" }, "Pretend lights, to try it") : null)] : []);
-  fill($("#lightCards"), [studio.lights, studio.setup, studio.renaming, studio.animation?.lights, Object.keys(shows.can), studio.batteries.filter((b) => b.powers).map((b) => [b.powers, b.name, b.percent, b.low, b.missed])], () => studio.lights.map((l) => studio.setup && studio.renaming === l.id ? renameForm(l) : lightCard(l)));
+  const inRoom = renderRoom();
+  fill($("#lightCards"), [inRoom && roomShows(), studio.lights, studio.setup, studio.renaming, studio.animation?.lights, Object.keys(shows.can), studio.batteries.filter((b) => b.powers).map((b) => [b.powers, b.name, b.percent, b.low, b.missed])], () => inRoom ? groupParts() : studio.lights.map((l) => studio.setup && studio.renaming === l.id ? renameForm(l) : lightCard(l)));
   fill($("#lightShow"), [studio.lights.map((l) => [l.id, l.name, l.kind, l.state.on]), studio.animation, studio.animations, studio.setup, shows.naming], showPart);
-  fill($("#lightPlan"), [studio.lights.map((l) => [l.id, l.name, l.kind]), studio.places, shows.placing], planPart);
   fill($("#lightLooks"), [any, studio.looks, studio.naming, studio.setup, studio.looksOpen], () => any || studio.looks.length ? [el("h3", {}, "Looks"),
     studio.looks.length || studio.naming ? null : el("p", { class: "hint" }, "Set the lights how you like them, then save that as a look to bring back with one tap. Effects and animations are part of it."),
     ...lookRows(), studio.naming ? lookForm()
