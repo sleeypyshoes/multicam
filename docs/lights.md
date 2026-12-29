@@ -36,7 +36,7 @@ up with, and lights that can glide between the steps. More than one computer can
 ## LED strips
 
 A strip on a [WLED](https://kno.wled.ge) controller (such as the QuinLED Dig-Quad) has more than a lamp: its effect, speed, intensity, palette, a
-second and third colour, and under **More** what else the effect has, turning it round, mirroring it, holding it still, and listening to sound.
+second and third colour, and under **More** what else the effect has, turning it round, mirroring it, holding it still, and listening to sound. **No effect** takes the effect off, and while you try several, **Cancel** goes back to the one you had.
 
 - **From Home Assistant**: add the strip like any lamp. Multicam finds out where its controller is and talks to it directly.
 - **Without it**: Lights, **Set up**, **Add an LED strip (WLED)**, and type in the controller's address.
@@ -48,7 +48,7 @@ A controller that can't be reached is still a lamp through Home Assistant, witho
 
 **Move together** plays one slow animation on several lights, strips and lamps alike: Flicker, Travelling glow, Flowing colours, Swap colours,
 Take turns or Breathe. The lights that are on take part. Say how slow, how strong and which colours, and give it a name to bring it back.
-A travelling glow can be **Two, in opposite directions**, each in its own colour. Looks and scenes keep the animation that is on. A lamp in it can still be turned up or down; a new effect, or off, takes it out.
+A travelling glow can be **Two, in opposite directions**, each in its own colour. **None**, or pressing the one that is on again, stops it. Looks and scenes keep the animation that is on. A lamp in it can still be turned up or down; a new effect, or off, takes it out.
 
 **Where they are** is a plan of the room as you see it from the front. Drag each light to its place, and a strip by its two ends. A glow then
 goes from one light to the next as they really stand. An AI that is connected can also make an animation of its own, step by step.
