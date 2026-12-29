@@ -1272,6 +1272,11 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
             data = await fields(request)
             return {"id": (await lights.add_battery(data.get("key"), data.get("name"), data.get("powers", "")))["id"]}
 
+        @routes.get("/api/sound")
+        async def sound(_request):
+            """{sound: {now, peak, clipping, open, missing, state}}: how loud the prompter's microphone here is. Null if there is none, and in a demo."""
+            return web.json_response({"sound": await suite.sound() if manager.config_path else None}, headers={"Cache-Control": "no-store"})
+
         @routes.get("/api/batteries/pi")
         async def batteries_pi(_request):
             """{battery: {percent, plugged, low, minutes_left}}: the one built into this Pi. Null if there is none, and in a demo."""

@@ -1618,3 +1618,45 @@ img.sideways { position: absolute; left: 50%; top: 50%; width: 100cqh !important
   .ready-pic { height: 56vw; }
   .ready-foot .btn.big { width: 100%; }
 }
+
+/* ---------- beside a script in the PiPrompter's remote, and the sound (side.js) ---------- */
+.side-bar, .cam-set { display: none; }
+.in-frame.side.clean { --side: 48px; }
+.in-frame.side.clean .side-bar { display: flex; position: absolute; top: 0; left: 0; right: 0; height: var(--side); z-index: 3; align-items: center;
+  padding: 0 6px; background: var(--panel); }
+.in-frame.side.clean .grid { top: var(--side); }
+.side-bar .btn { flex: 1; min-width: 0; min-height: 40px; padding: 0 10px; font-size: 15px; white-space: nowrap; }
+#sideLive.on { background: var(--rec); color: #fff; }
+.in-frame.side.clean .cam-set { display: inline-flex; align-items: center; justify-content: center; position: absolute; right: 4px; bottom: 4px; z-index: 1; width: 44px; min-height: 44px;
+  padding: 0; background: color-mix(in srgb, var(--gg-picture) 72%, transparent); color: var(--text); }
+.cam-set .icon { width: 22px; height: 22px; }
+.side.clean .ctl > .cam-set, .side.clean .ctl .pic > .cam-set { visibility: hidden; }      /* its quick controls are out, over the same place */
+.in-frame.side.clean .tile .turn-off, .side.clean #gridBackBtn { display: none; }      /* off is among the settings here; the row above turns live off */
+.in-frame.side.clean .switch-item { position: relative; }
+.in-frame.side.clean .switch-item .card-label { padding-right: 46px; }
+@media (max-aspect-ratio: 1/1) {      /* a column: the live picture no higher than it is, and the rest for the switcher */
+  .in-frame.side.clean .grid.live { grid-template-rows: auto minmax(0, 1fr); }
+  .in-frame.side.clean .live-main { aspect-ratio: 16 / 9; }
+}
+/* A strip, as over a script on a phone held upright: the cameras to cut between in a row. The live one is among them */
+@media (max-height: 420px) and (min-aspect-ratio: 1/1) {
+  .in-frame.side.clean { --side: 44px; }
+  .in-frame.side.clean .grid.live { grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
+  .in-frame.side.clean .live-main, .in-frame.side.clean .switch-pane .pane-head { display: none; }
+  .in-frame.side.clean .switch-pane { padding: 6px; border-radius: 0; }
+  .in-frame.side.clean .switch-cards { grid-template-columns: repeat(auto-fit, minmax(84px, 1fr)); }
+  .in-frame.side.clean #app .tile .top-right { right: 50px !important; max-width: none; }
+}
+
+.sound-bar { position: absolute; top: var(--top); left: 0; right: 0; height: 20px; z-index: 2; display: flex; align-items: center; gap: 8px; padding: 0 14px;
+  color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.sound-bar.hidden { display: none; }
+#app.sound-on .grid { top: calc(var(--top) + 22px); }
+.sound-bar .icon { width: 15px; height: 15px; flex: none; }
+.sound-track { position: relative; flex: 1; height: 8px; border-radius: 4px; background: var(--raised); }
+/* The whole scale is drawn, and as much of it shown as is heard: green, amber from -12 dB, red from -3 */
+.sound-track i { position: absolute; inset: 0; border-radius: 4px; clip-path: inset(0 100% 0 0); transition: clip-path .14s linear;
+  background: linear-gradient(90deg, var(--ok) 80%, var(--warn) 80% 95%, var(--rec) 95%); }
+.sound-track b { position: absolute; top: -2px; bottom: -2px; width: 2px; background: var(--text); }
+.sound-say { flex: none; min-width: 6.6em; text-align: right; }
+.sound-bar.low .sound-say { color: var(--warn); } .sound-bar.bad .sound-say { color: var(--error-text); font-weight: 600; }

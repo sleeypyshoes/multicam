@@ -738,6 +738,7 @@ function buildTile(cam) {
           const now = state.cameras.find((c) => c.id === cam.id);
           if (now) now.held ? heldToast(now) : turnCamera(now, false);
         } }, icon("power"), el("span", { class: "word" }, "Turn off")),
+      settingsButton(cam.id),
       el("div", { class: "lens-row hidden" }),
       stickButton(cam.id, "btn stick-open hidden"),
       el("div", { class: "top-left" },
@@ -972,10 +973,12 @@ function openFocus(id) {
   renderFocus();
   tabInView();
   placeStick();
+  tellSettings();
 }
 
 function closeFocus() {
   state.focusId = null;
+  tellSettings();
   closePicker();
   detachView($("#focusImg"));
   $("#focus").classList.add("hidden");
@@ -1375,6 +1378,7 @@ function renderPane() {
     "data-cam": cam.id, onclick: () => cardTap(cam.id) },
   el("div", { class: "card-pic" }, el("canvas"), fpsBadge(), el("span", { class: "card-num" }, String(i + 1)), el("span", { class: "card-state" })),
   el("div", { class: "card-label" }, el("b", {}), el("span", { class: "card-sub" }))),
+  settingsButton(cam.id),
   el("div", { class: "bottom card-strip" }))));
   for (const item of cards.children) {
     const cam = cams.find((c) => c.id === item.dataset.cam), card = item.querySelector(".switch-card");
@@ -1489,6 +1493,7 @@ function renderLive() {
   btn.classList.toggle("on", on);
   btn.setAttribute("aria-pressed", on ? "true" : "false");
   btn.disabled = !camsOn().length;
+  renderSide();
   fitTopbar();
   renderPending();
   renderGrid();

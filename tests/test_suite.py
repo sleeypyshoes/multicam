@@ -9,6 +9,7 @@ import time
 from pathlib import Path
 
 import pytest
+from aiohttp import web
 
 from multicam import API_VERSION, __version__, suite, takes, window
 from multicam.lan import LanAccess
@@ -549,3 +550,54 @@ def test_studio_updates_a_copy_that_came_with_it(folder):
     assert not suite.held_by_studio()
     (folder / "apps" / "hub.json").write_text('{"holds": ["piprompter", "multicam"]}')
     assert suite.held_by_studio() and suite.manifest()["updates"] == "hub"
+
+
+# ----- how loud the prompter's microphone is, for the cameras' page ----------------------------------
+@pytest.fixture
+def quiet(monkeypatch):
+    monkeypatch.setattr(suite, "_sound", {"at": 0.0, "said": None, "asking": None})
+    monkeypatch.setattr(suite, "SOUND_KEPT", -1.0)
+
+
+def a_prompter(folder, port):
+    (folder / "running").mkdir(parents=True, exist_ok=True)
+    (folder / "running" / "piprompter.json").write_text(json.dumps({"port": port}))
+
+
+async def test_the_sound_is_the_prompters_own_meter(folder, quiet, tmp_path, aiohttp_client, aiohttp_server):
+    """Several pages asking at once are one question, and no more of the answer is passed on than the meter needs."""
+    asked = []
+
+    async def level(_request):
+        asked.append(1)
+        await asyncio.sleep(0.05)
+        return web.json_response({"now": -21.5, "peak": -12, "clipping": False, "open": True, "missing": False, "state": "Working", "path": "/home/me"})
+    app = web.Application()
+    app.router.add_get("/level", level)
+    a_prompter(folder, (await aiohttp_server(app)).port)
+    manager, lan = app_for(tmp_path)
+    client = await aiohttp_client(make_app(manager, lan=lan))
+    said = await (await client.get("/api/sound")).json()
+    assert said == {"sound": {"now": -21.5, "peak": -12, "clipping": False, "open": True, "missing": False, "state": "Working"}}
+    asked.clear()
+    three = await asyncio.gather(suite.sound(), suite.sound(), suite.sound())
+    assert len(asked) == 1 and three[0] == three[1] == three[2] and three[0]["now"] == -21.5
+
+
+@pytest.mark.parametrize("answer", [{"now": "loud", "peak": -3}, [], "no"])
+async def test_no_sound_without_a_prompter_that_says(folder, quiet, aiohttp_server, answer):
+    assert await suite.sound() is None                       # none was ever here
+    a_prompter(folder, 1)
+    assert await suite.sound() is None                       # it has gone
+    app = web.Application()
+    app.router.add_get("/level", lambda _r: web.json_response(answer))
+    a_prompter(folder, (await aiohttp_server(app)).port)
+    assert await suite.sound() is None                       # something else is there
+
+
+async def test_a_demo_asks_no_microphone(folder, quiet, aiohttp_client, monkeypatch):
+    async def never():
+        raise AssertionError("a demo opened the microphone")
+    monkeypatch.setattr(suite, "sound", never)
+    client = await aiohttp_client(make_app(CameraManager(None)))
+    assert await (await client.get("/api/sound")).json() == {"sound": None}

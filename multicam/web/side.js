@@ -1,0 +1,70 @@
+// Two things for whoever watches the pictures while somebody films:
+// - beside the script in the PiPrompter's remote, where only the pictures fit, a slim row turns live switching on and off and
+//   every picture has a button to that camera's own settings. The page around the frame asks for it (docs/prompter.md);
+// - how loud the prompter's microphone is, always in sight. Inside the prompter its own page shows that.
+"use strict";
+
+const settingsButton = (id) => el("button", { class: "btn cam-set", "data-key": "cam-set", title: "This camera's settings", "aria-label": "This camera's settings",
+  onclick: (e) => { e.stopPropagation(); hideControls(); openFocus(id); } }, icon("tools"));
+
+function renderSide() {
+  const b = $("#sideLive"), on = liveOn();
+  b.classList.toggle("on", on);
+  b.setAttribute("aria-pressed", on ? "true" : "false");
+  b.title = on ? "Live switching is on: press a camera to cut to it. Press here to turn it off" : "Live switching: press a camera to cut to it";
+  b.disabled = !camsOn().length;
+}
+// A camera's settings need more room than a row of pictures: the page around the frame can give it
+let toldSettings = false;
+function tellSettings() {
+  const on = !!state.focusId;
+  if (!PROMPTER_FILMS || on === toldSettings) return;
+  toldSettings = on;
+  window.parent.postMessage({ type: "multicam-settings", on }, "*");
+}
+addEventListener("message", (e) => {
+  if (!PROMPTER_FILMS || e.source !== window.parent || e.data?.type !== "multicam-host" || typeof e.data.side !== "boolean") return;
+  document.documentElement.classList.toggle("side", e.data.side);
+  renderAll();
+});
+
+// ---- the sound. Asked for only while this page is looked at, as asking keeps the microphone open
+const SOUND_EVERY = 150, SOUND_AGAIN = 10000;
+const sound = { timer: null, busy: false, drop: 0 };
+const soundAt = (db) => Math.min(1, Math.max(0, ((db ?? -100) + 60) / 60));
+const soundWanted = () => !IN_FRAME && !PRACTICE && !window.ONLY_SETTINGS && !document.hidden;
+function showSound(s) {
+  const bar = $("#soundBar"), was = bar.classList.contains("hidden");
+  bar.classList.toggle("hidden", !s);
+  $("#app").classList.toggle("sound-on", !!s);
+  if (was !== !s) renderGrid();          // the pictures have a little less room, or have it back
+  if (!s) { sound.drop = 0; return; }
+  const hears = s.open && !s.missing;
+  sound.drop = hears ? Math.max(soundAt(s.now), sound.drop - 0.05) : 0;       // up at once, down gently
+  const [fill, peak] = bar.querySelectorAll(".sound-track > *");
+  fill.style.clipPath = `inset(0 ${(100 - sound.drop * 100).toFixed(1)}% 0 0)`;
+  peak.style.left = `${(hears ? soundAt(s.peak) * 100 : 0).toFixed(1)}%`;
+  const bad = s.missing || s.clipping || ["No sound", "Too loud"].includes(s.state), low = ["Too quiet", "A little quiet"].includes(s.state);
+  const say = s.missing ? "No microphone" : s.clipping ? "Too loud" : !s.open ? "Opening" : bad || low ? s.state : `${Math.round(s.peak)} dB`;
+  bar.classList.toggle("bad", !!bad);
+  bar.classList.toggle("low", !bad && low);
+  setText(bar.querySelector(".sound-say"), say);
+  const label = `Microphone: ${bad || low || !s.open ? say.toLowerCase() : "working"}`;
+  if (bar.getAttribute("aria-label") !== label) { bar.setAttribute("aria-label", label); bar.title = label; }
+}
+async function askSound() {
+  clearTimeout(sound.timer);
+  if (sound.busy || !soundWanted()) return;
+  sound.busy = true;
+  let s = null;
+  try { s = (await api("GET", "/api/sound")).sound; } catch { /* asked again below */ }
+  sound.busy = false;
+  if (!soundWanted()) return;
+  showSound(s);
+  sound.timer = setTimeout(askSound, !s ? SOUND_AGAIN : s.missing ? 2000 : SOUND_EVERY);
+}
+document.addEventListener("visibilitychange", askSound);
+addEventListener("DOMContentLoaded", () => {
+  $("#sideLive").addEventListener("click", toggleLive);
+  askSound();
+});
