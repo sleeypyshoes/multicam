@@ -8,7 +8,8 @@ function initSettingsPage() {
   const lights = card("cameras", "Lights", el("h2", {}, "Lights"), $("#lightCards"), $("#lightAdd"));
   page.append(
     card("cameras", "Your cameras", el("h2", {}, "Your cameras"), $("#camList")),
-    card("cameras", "Add a camera", $("#camForm")),
+    card("cameras", "Add a camera", $("#camSide")),
+    card("cameras", "Who may use the cameras here", $("#lendAllowed")),
     lights,
     card("devices", "Phones and tablets on this Wi-Fi", $("#lanBox")));
   document.body.append(page);
@@ -34,7 +35,7 @@ function initSettingsPage() {
     root: page,
     has: [
       { entry: "cameras", name: "Your cameras", words: "camera order edit remove turn off" },
-      { entry: "cameras", name: "Add a camera", words: "find sony dji osmo relay usb wifi plug-in" },
+      { entry: "cameras", name: "Add a camera", words: "ipad laptop pi on another device find sony dji osmo relay usb wifi plug-in" },
       { entry: "cameras", name: "Lights", words: "add a light smallrig aputure amaran bluetooth rename remove home assistant smart plug led strip wled effect" },
       { entry: "devices", name: "Phones and tablets on this Wi-Fi", words: "pin qr code phone ipad cameras" },
     ],
@@ -43,6 +44,6 @@ function initSettingsPage() {
       if (entry === "devices") loadLan(); else if (entry === "cameras") loadDrivers();
     },
     find: (name) => [...page.children].find((c) => c.dataset.name === name),
-    over: () => !$("#ask").classList.contains("hidden"),
+    over: () => !$("#ask").classList.contains("hidden") || !$("#camSheet").classList.contains("hidden"),
   });
 }

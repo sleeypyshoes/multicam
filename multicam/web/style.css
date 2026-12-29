@@ -122,15 +122,15 @@ button, input, select { font: inherit; color: inherit; }
 html.only-settings { overflow: hidden auto; scrollbar-width: none; }   /* its frame is as tall as it is: a scrollbar is never of use, and takes width */
 .only-settings #settingsPage { display: flex; flex-direction: column; gap: 16px; }
 .only-settings #app { position: static; height: 0; overflow: visible; }
-.only-settings #app > :not(#ask, #toasts) { display: none !important; }
+.only-settings #app > :not(#ask, #toasts, #camSheet) { display: none !important; }
 #settingsPage > [hidden] { display: none !important; }
 #settingsPage > .sp-card { background: var(--panel); border-radius: 16px; padding: 18px 24px; display: flex; flex-direction: column; gap: 14px; }
 #settingsPage h2 { margin: 0; font: 700 18px/1.3 var(--gg-font); }
 #settingsPage :is(#formTitle, .lan-box h3) { font: 700 18px/1.3 var(--gg-font); }
 #settingsPage .lan-box { background: none; padding: 0; }
 #settingsPage .light-cards:empty, #settingsPage #lightAdd:empty { display: none; }
-.only-settings #ask { position: absolute; inset: var(--seen-top, 0px) 0 auto; height: var(--seen-height, 100vh); }
-.only-settings #ask.hidden { display: none !important; }   /* unseen, it still made the page taller than its frame */
+.only-settings :is(#ask, #camSheet) { position: absolute; inset: var(--seen-top, 0px) 0 auto; height: var(--seen-height, 100vh); }
+.only-settings :is(#ask, #camSheet).hidden { display: none !important; }   /* unseen, it still made the page taller than its frame */
 .only-settings .toasts { top: calc(var(--seen-top, 0px) + 12px); bottom: auto !important; }
 @media (max-width: 600px) { #settingsPage > .sp-card { padding: 16px 20px; } }
 
@@ -1685,3 +1685,27 @@ img.sideways { position: absolute; left: 50%; top: 50%; width: 100cqh !important
 .sound-track b { position: absolute; top: -2px; bottom: -2px; width: 2px; background: var(--text); }
 .sound-say { flex: none; min-width: 6.6em; text-align: right; }
 .sound-bar.low .sound-say { color: var(--warn); } .sound-bar.bad .sound-say { color: var(--error-text); font-weight: 600; }
+
+/* ---------- cameras of other devices (borrow.js) ---------- */
+.badge .from { flex: none; margin-left: 2px; font-size: .82em; font-weight: 500; opacity: .75; }
+.badge .from:empty { display: none; }
+.cam-add { display: flex; flex-direction: column; gap: 10px; }
+#camSheet .room-add-panel { width: min(640px, 100%); }
+#camSheetHere { display: flex; flex-direction: column; gap: 16px; }
+#camSheet .room-near .icon { flex: none; width: 22px; height: 22px; color: var(--muted); }
+#camSheet .cam-from { display: flex; flex-direction: column; gap: 8px; }
+#camSheet .cam-from h3 { margin: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; font-size: 15px; font-weight: 600; }
+#camSheet .cam-from h3 span { color: var(--muted); font-size: 14px; font-weight: 400; }
+#camSheet .hint.problem { color: var(--error-text); }
+#camSheet #formTitle, #settingsPage #camSide:has(#camAdd.hidden) #camAdd { display: none; }
+#camSheet:not(.hidden) ~ .toasts { z-index: 60; }
+#settingsPage .sp-card:has(> #lendAllowed.hidden) { display: none; }
+#lendAsk { z-index: 60; align-items: center; padding: 12px; }
+.lend-ask { width: min(500px, 100%); padding: 24px; gap: 14px; border-radius: 18px; overflow-y: auto; }
+.lend-ask h2 { margin: 0; font-size: 22px; line-height: 1.3; }
+.lend-ask p { margin: 0; line-height: 1.45; color: var(--muted); }
+.lend-bar { position: absolute; left: 50%; top: calc(var(--top) + 12px); transform: translateX(-50%); z-index: 7; display: flex; flex-direction: column; gap: 6px; width: max-content;
+  max-width: calc(100% - 24px); pointer-events: none; }
+.lend-bar p { margin: 0; display: flex; align-items: center; gap: 10px; padding: 8px 14px 8px 8px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; font-size: 15px; line-height: 1.35; }
+.lend-bar p > span:only-child { padding-left: 6px; }
+.away .lend-bar { top: calc(var(--top) + 84px); }

@@ -269,6 +269,7 @@ function connectWs() {
       takeLights(msg.lights);
       takeKit(msg.kit);
       takeScenes(msg.scenes);
+      takeLending(msg.lending);
       state.cameras.forEach(trackRec);
       state.cameras.forEach((c) => { setFocusBoxes(c.id, c.state.focus_boxes); setRotation(c.id, c.rotation); takeGuides(c); });
       renderAll();
@@ -286,6 +287,8 @@ function connectWs() {
     } else if (msg.type === "kit") {
       takeKit(msg);
       renderScenes();
+    } else if (msg.type === "lending") {
+      takeLending(msg.lending);
     } else if (msg.type === "scenes") {
       takeScenes(msg);
     } else if (msg.type === "take") {
@@ -625,7 +628,7 @@ function renderGrid() {
       if (cam) return old.get(cam.id) || buildTile(cam);
       if (off.length && !on.length) return el("div", { class: "tile gg-on-picture empty" }, i || state.elsewhere ? null : "Every camera is off");
       return i === on.length && !PRACTICE
-        ? el("div", { class: "tile gg-on-picture empty add", onclick: () => openManager() }, icon("plus"), "Add camera")
+        ? el("div", { class: "tile gg-on-picture empty add", onclick: () => openAddCamera() }, icon("plus"), "Add camera")
         : el("div", { class: "tile gg-on-picture empty" });
     }),
     // The cameras that are off: one slim row under the pictures
@@ -743,7 +746,7 @@ function buildTile(cam) {
       stickButton(cam.id, "btn stick-open hidden"),
       el("div", { class: "top-left" },
         el("span", { class: "badge tally hidden" }, "LIVE"),
-        el("span", { class: "badge name" }, el("span", { class: "status" }), el("span", { class: "label" })),
+        el("span", { class: "badge name" }, el("span", { class: "status" }), el("span", { class: "label" }), el("span", { class: "from" })),
         el("span", { class: "badge held hidden", title: "On hold" }, icon("lock")),
         el("button", { class: "badge log hidden", tabindex: "-1", onclick: (e) => { e.stopPropagation(); if (!flipLut(cam.id)) openFocus(cam.id); } })),
       el("div", { class: "top-right" },
@@ -777,6 +780,7 @@ function fillTile(tile, cam) {
   fillTally(tile, cam);
   tile.querySelector(".status").className = "status " + cls;
   setText(tile.querySelector(".label"), cam.name);
+  setText(tile.querySelector(".from"), onDevice(cam) ? `on ${onDevice(cam)}` : "");
   const off = tile.querySelector(".offline");
   off.classList.toggle("hidden", hasPicture(cam));
   fill(off, [cam.name, text], () => [el("b", {}, cam.name), el("span", {}, text)]);
@@ -856,6 +860,7 @@ function updateCamera(cam) {
   if (state.focusId === cam.id) renderFocus();
   renderTop();
   if (!$("#manager").classList.contains("hidden")) renderCamList();
+  renderCamSheet();
   if (!$("#toolSheet").classList.contains("hidden")) { renderPreviewRows(); renderHoldRows(); renderRotateRows(); }
 }
 
@@ -2500,7 +2505,7 @@ function renderCamList() {
     const on = isOn(cam);
     return el("div", { class: "cam-row" + (on ? "" : " off") },
       el("span", { class: "status " + cls }),
-      el("div", { class: "info" }, el("b", {}, cam.name), el("span", {}, `${cam.driver_label} · ${text}`),
+      el("div", { class: "info" }, el("b", {}, cam.name), el("span", {}, `${kindLabel(cam)} · ${text}`),
         box ? el("span", { class: "box-version" + (box.warn ? " warn" : "") }, box.text) : null,
         boxUpdateButton(cam, box)),
       el("button", { class: "btn toggle power" + (on ? " on" : ""), id: `power-${id}`, "aria-pressed": on ? "true" : "false",
@@ -2660,6 +2665,8 @@ function resetForm() {
   $("#saveCamBtn").textContent = "Add camera";
   $("#cancelEditBtn").classList.add("hidden");
   $("#driverSelect").disabled = false;
+  $("#driverSelect").parentElement.classList.remove("hidden");
+  placeCamForm();
   f.name.value = `Camera ${state.cameras.length + 1}`;
   renderDriverFields();
 }
@@ -2672,6 +2679,8 @@ function editCamera(cam) {
   $("#cancelEditBtn").classList.remove("hidden");
   $("#driverSelect").value = cam.driver;
   $("#driverSelect").disabled = true;
+  $("#driverSelect").parentElement.classList.toggle("hidden", !!onDevice(cam));
+  placeCamForm();
   f.name.value = cam.name;
   renderDriverFields(cam.options);
 }
@@ -2884,6 +2893,7 @@ function renderAll() {
   renderAway();
   renderLive();   // the live bar, then the focus view or the grid
   if (!$("#manager").classList.contains("hidden")) renderCamList();
+  renderCamSheet();
   if (!$("#toolSheet").classList.contains("hidden")) { renderPreviewRows(); renderHoldRows(); renderRotateRows(); }
 }
 
@@ -3004,6 +3014,7 @@ async function init() {
   initLights();
   initKit();
   initScenes();
+  initBorrow();
   initStick();
   initShowMe();
   connectWs();

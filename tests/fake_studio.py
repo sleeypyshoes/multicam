@@ -7,7 +7,7 @@ import re
 
 class FakeStudio:
     def __init__(self, shared):
-        self.shared, self.to, self.who, self.name, self.asked = shared, {}, "signed-desktop", "Desktop", []
+        self.shared, self.to, self.who, self.name, self.called, self.asked = shared, {}, "signed-desktop", "Desktop", {}, []
         self.server = None
 
     async def start(self):
@@ -40,7 +40,12 @@ class FakeStudio:
                 rest = "Connection: close\r\n" + rest
             rest = re.sub("(?i)^host:.*", f"Host: 127.0.0.1:{port}\r", rest, flags=re.M)
             onward.write(f"{method} /lend/{inner} HTTP/1.1\r\nX-Studio-Who: {self.who}\r\nX-Studio-Name: {self.name}\r\n{rest}".encode("latin-1"))
-            await asyncio.wait([asyncio.ensure_future(self._pipe(reader, onward)), asyncio.ensure_future(self._pipe(there, writer))], return_when=asyncio.FIRST_COMPLETED)
+
+            async def back():
+                if machine in self.called:
+                    writer.write(await there.readline() + f"X-Studio-Called: {self.called[machine]}\r\n".encode())
+                await self._pipe(there, writer)
+            await asyncio.wait([asyncio.ensure_future(self._pipe(reader, onward)), asyncio.ensure_future(back())], return_when=asyncio.FIRST_COMPLETED)
             await asyncio.sleep(0.05)
             onward.close()
         except (asyncio.IncompleteReadError, ConnectionError):

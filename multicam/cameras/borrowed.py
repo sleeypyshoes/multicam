@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from typing import TYPE_CHECKING, Any
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 import aiohttp
 
@@ -63,11 +63,14 @@ class BorrowedCamera(RelayCamera):
 
     def __init__(self, cam_id: str, name: str, options: dict[str, Any] | None = None) -> None:
         super().__init__(cam_id, name, options)
+        self._call_it()
+        self.first = False              # somebody has just added it or turned it on: the other device may ask its question
+        self.clips: BorrowedClips | None = None
+
+    def _call_it(self) -> None:
         self.box = the(self.machine)[:1].upper() + the(self.machine)[1:]
         self.no_answer = f"{self.box} isn't connected"
         self.lost = f"Lost the connection to {the(self.machine)}"
-        self.first = False              # somebody has just added it or turned it on: the other device may ask its question
-        self.clips: BorrowedClips | None = None
 
     @property
     def machine(self) -> str:
@@ -103,7 +106,11 @@ class BorrowedCamera(RelayCamera):
         """Asks for the camera until somebody there said yes or no."""
         async with aiohttp.ClientSession(headers=self.headers) as session:
             while True:
-                status, said, _ = await ask(session, "POST", f"{root}/take", self.machine, {"camera": self.options["camera"], "ask": self.first, "first": self.first})
+                status, said, heads = await ask(session, "POST", f"{root}/take", self.machine, {"camera": self.options["camera"], "ask": self.first, "first": self.first})
+                if (called := unquote(heads.get("X-Studio-Called", ""))[:60]) and called != self.machine:
+                    self.options["machine_name"] = called       # somebody gave it another name
+                    self._call_it()
+                    self._options_changed()
                 if status == 200 and said.get("id"):
                     return str(said["id"]), bool(said.get("films"))
                 if said.get("state") == "asking" or (said.get("state") == "" and self.first):

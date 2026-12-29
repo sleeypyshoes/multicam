@@ -371,11 +371,14 @@ with tempfile.TemporaryDirectory() as folder, sync_playwright() as p:
         pc.click("#lightClose")
 
         pc.click("#camerasBtn")
+        pc.click("#camAddBtn")
+        pc.click("#camSheet [data-cam-tab=new]")
         pc.wait_for_function("state.drivers.some((d) => d.id === 'kit:mine.camera')")
         pc.select_option("#driverSelect", "kit:mine.camera")
         pc.click("#discoverBtn")
         pc.locator("text=Use Pretend Garden").click()
         check("a plug-in's camera is found in Add a camera", pc.input_value("#driverFields [name=address]") == "pretend")
+        pc.click("#camSheetDone")
         pc.evaluate("closeManager()")
 
         pc.click("#kitBtn")

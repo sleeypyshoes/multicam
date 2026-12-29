@@ -1711,7 +1711,7 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
 
         @routes.get("/api/lending")
         async def lending_now(_request):
-            return web.json_response({"ok": True, **lending.to_dict()}, headers={"Cache-Control": "no-store"})
+            return web.json_response({"ok": True, "now": round(time.time() * 1000), **lending.to_dict()}, headers={"Cache-Control": "no-store"})
 
         @routes.post("/api/lending")
         async def lending_answer(request: web.Request):

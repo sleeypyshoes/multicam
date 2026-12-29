@@ -195,6 +195,16 @@ async def test_it_comes_back_by_itself(two):
     await until(lambda: cam.state.connected, 15)
 
 
+async def test_the_machine_has_another_name_now(two):
+    """Somebody renamed it on Studio's Home: the camera goes on, and says the new name."""
+    cam = await allowed(two)
+    two.studio.called["iPad"] = "Kitchen%20tablet"
+    await two.desk.set_enabled(cam.id, False)
+    await two.desk.set_enabled(cam.id, True)
+    await until(lambda: cam.state.connected)
+    assert cam.options["machine_name"] == "Kitchen tablet" and cam.lost == "Lost the connection to Kitchen tablet"
+
+
 def test_it_stays_when_a_set_up_moves():
     """"Use them here" and Copy my setup leave a borrowed camera where it is: it is reached through this machine's own Studio."""
     assert on_own_cable("borrowed", {})
