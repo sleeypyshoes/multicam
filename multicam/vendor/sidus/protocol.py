@@ -55,7 +55,7 @@ def read(access: bytes) -> dict[str, Any] | None:
     if kind == CCT & 0x7F:
         return {**out, "type": "cct", "kelvin": ((fields >> 52 & 0x3FF) + 1000 * (fields >> 42 & 1)) * 10}
     if kind in EFFECTS:
-        return {**out, "type": "effect"}
+        return {"type": "effect"}      # a real MT Pro repeats one of the messages it was told: its bits aren't as below, and don't say "on"
     if kind == HSI & 0x7F:
         return {**out, "type": "hsi", "hue": min(360, fields >> 53 & 0x1FF), "sat": min(100, fields >> 46 & 0x7F)}
     return None

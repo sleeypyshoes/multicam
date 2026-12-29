@@ -29,7 +29,9 @@ async def main(uid: str, folder: Path, names: list[str]) -> None:
     if any(folder.iterdir()):
         sys.exit("That folder isn't empty")
     lights = Lights(folder, lambda message: None)
-    found = [f for f in await lights.find() if f.get("uid") == uid.upper() and f["free"]]
+    found: list[dict] = []
+    for _ in range(5):      # just after a reset it can take a while to be heard
+        found = found or [f for f in await lights.find() if f.get("uid") == uid.upper() and f["free"]]
     if not found:
         sys.exit("That light isn't here, or it isn't free")
     light = await lights.add(found[0]["key"], "Tube", "colour")
