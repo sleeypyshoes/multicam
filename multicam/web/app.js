@@ -2633,10 +2633,10 @@ function wifiField(field, values) {
   const list = (networks, blocked, known) => {
     remembered = known;
     networks = [...networks, ...known.filter((name) => !networks.some((n) => n.name === name)).map((name) => ({ name }))];
-    const here = networks.find((n) => n.current), last = networks.find((n) => n.name === known.at(-1));
+    const here = networks.find((n) => n.own) || networks.find((n) => n.current), last = networks.find((n) => n.name === known.at(-1));
     const likely = (here && known.includes(here.name)) || !(last && (last.nearby || !here)) ? here : last;      // what the last camera joined, where it can be here
     const option = (n) => el("option", { value: n.name },
-      n.name + (n.current ? " (this device is on it)" : n.signal ? ` (${n.signal}%)` : ""));
+      n.name + (n.own ? " (this device’s own hotspot)" : n.current ? " (this device is on it)" : n.signal ? ` (${n.signal}%)` : ""));
     const group = (name, some) => (some.length ? [el("optgroup", { label: name }, some.map(option))] : []);
     select.replaceChildren(
       ...(saved && !networks.some((n) => n.name === saved) ? [el("option", { value: saved }, saved)] : []),

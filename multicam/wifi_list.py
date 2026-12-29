@@ -56,6 +56,18 @@ def _windows() -> tuple[str, dict[str, int], list[str], bool]:
     return current, nearby, saved, not text
 
 
+def _hotspots() -> list[str]:
+    """The networks this computer makes itself (Linux). A scan needn't show them: a radio that is one doesn't hear itself."""
+    found = []
+    for line in _run("nmcli", "-t", "-f", "UUID,TYPE", "connection", "show", "--active").splitlines():
+        uuid, _, kind = line.partition(":")
+        if kind == "802-11-wireless":
+            mode, _, name = _run("nmcli", "-e", "no", "-g", "802-11-wireless.mode,802-11-wireless.ssid", "connection", "show", uuid).partition("\n")
+            if mode.strip() == "ap" and name.strip("\n"):
+                found.append(name.strip("\n"))
+    return found
+
+
 def _linux() -> tuple[str, dict[str, int], list[str], bool]:
     nearby: dict[str, int] = {}
     current = ""
@@ -71,7 +83,8 @@ def _linux() -> tuple[str, dict[str, int], list[str], bool]:
 def networks() -> dict[str, Any]:
     """{"networks": [{"name", "signal", "current", "nearby"}], "blocked": nearby search not allowed}."""
     current, nearby, saved, blocked = _windows() if sys.platform == "win32" else _linux()
-    names = ([current] if current else []) + sorted(nearby, key=lambda n: -nearby[n]) + sorted(saved, key=str.lower)
+    own = _hotspots() if sys.platform == "linux" else []      # first: a camera there is always in reach
+    names = own + ([current] if current else []) + sorted(nearby, key=lambda n: -nearby[n]) + sorted(saved, key=str.lower)
     return {"blocked": blocked, "networks": [
-        {"name": n, "signal": nearby.get(n), "current": n == current, "nearby": n in nearby}
+        {"name": n, "signal": nearby.get(n), "current": n == current, "nearby": n in nearby or n in own, **({"own": True} if n in own else {})}
         for n in dict.fromkeys(names) if not CAMERA_HOTSPOT.match(n)]}
