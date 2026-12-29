@@ -83,6 +83,13 @@ async def test_a7iv_gamma_and_colour_mode():
         await cam.set_setting("pp_gamma", "S-Cinetone")
         assert cam.state.get_extra("pp_gamma")["value"] == "S-Cinetone"
         assert cam.to_dict()["state"]["colour"]["log"] is False
+        assert len(cam.state.get_extra("pp_saturation")["options"]) == 65
+        await cam.set_setting("pp_black_level", "-3")
+        assert cam.state.get_extra("pp_black_level")["value"] == "-3"
+        assert cam.state.get_extra("pp_knee_point")["readonly"] and cam.state.get_extra("pp_knee_point")["value"] == "90%"
+        await cam.set_setting("pp_knee_mode", "Manual")
+        await cam.set_setting("pp_knee_point", "92.5%")
+        assert cam.state.get_extra("pp_knee_point")["value"] == "92.5%"
         await cam.set_setting("kelvin", "4300")
         assert cam.state.settings["white_balance"] == "Kelvin" and cam.state.get_extra("kelvin")["value"] == "4300"
     finally:
@@ -101,6 +108,8 @@ async def test_an_older_helper_still_tells_the_gamma(monkeypatch):
         assert cam.to_dict()["state"]["colour"]["sure"] is False     # only what a new camera has, until it has asked
         await wait_for(lambda: cam.state.get_extra("pp_gamma"))
         gamma = cam.state.get_extra("pp_gamma")
+        inside = cam.state.get_extra("pp_saturation")
+        assert inside["value"] == "-4" and inside["readonly"] and "build the Sony helper" in inside["hint"]
         assert gamma["value"] == "S-Log3" and gamma["readonly"] and "build the Sony helper" in gamma["hint"]
         assert cam.to_dict()["state"]["colour"]["sure"] is True
         with pytest.raises(CameraError, match="build the Sony helper"):
@@ -114,6 +123,9 @@ async def test_an_older_helper_still_tells_the_gamma(monkeypatch):
 def test_a_dump_with_strange_values_is_left_out():
     assert sony_settings.from_dump({"428": {"value": 77}, "436": {"value": 9}, "1": {"value": 1}}) == {
         "pp_colour_mode": {"value": 9, "writable": False, "values": [], "old_helper": True}}
+    numbers = {"427": {"value": -3}, "428": {"value": 0x303}, "436": {"value": 8}}
+    assert sony_settings.from_dump(numbers)["pp_black_level"]["value"] == -3
+    assert "pp_black_level" not in sony_settings.from_dump({**numbers, "428": {"value": 77}})     # another SDK's numbers
 
 
 def test_kelvin_is_shown_even_when_it_cant_be_set():

@@ -58,6 +58,11 @@ def _signed(raw: int) -> str:
     return f"{raw:+d}" if raw else "0"
 
 
+def _percent(raw: int) -> str:
+    """The knee's points are in hundredths of a percent."""
+    return f"{raw / 100:g}%" if raw else "—"
+
+
 def _shift(plus: str, minus: str) -> Callable[[int], str]:
     """White balance shift: quarter steps either side of 192."""
     def text(raw: int) -> str:
@@ -92,6 +97,32 @@ GAMMAS = {1: "Movie", 2: "Still", 3: "S-Cinetone", 0x101: "Cine1", 0x102: "Cine2
           0x403: "HLG2", 0x404: "HLG3"}
 COLOUR_MODES = {1: "Movie", 2: "Still", 3: "S-Cinetone", 4: "Cinema", 5: "Pro", 6: "ITU709 Matrix", 7: "Black & White",
                 8: "S-Gamut3.Cine", 9: "S-Gamut3", 10: "BT.2020", 11: "709", 12: "S-Gamut", 13: "709tone"}
+# What else a picture profile holds: our name, what it's called on the camera, Sony's name for it, its number, how it's shown
+IN_PROFILE = [
+    ("pp_black_level", "Black level", 427, _signed),
+    ("pp_black_gamma_range", "Black gamma range", 429, {1: "Wide", 2: "Middle", 3: "Narrow"}),
+    ("pp_black_gamma_level", "Black gamma level", 430, _signed),
+    ("pp_knee_mode", "Knee", 431, {1: "Auto", 2: "Manual"}),
+    ("pp_knee_max_point", "Knee auto: max point", 432, _percent),
+    ("pp_knee_sensitivity", "Knee auto: sensitivity", 433, {1: "Low", 2: "Mid", 3: "High"}),
+    ("pp_knee_point", "Knee manual: point", 434, _percent),
+    ("pp_knee_slope", "Knee manual: slope", 435, _signed),
+    ("pp_saturation", "Saturation", 437, _signed),
+    ("pp_colour_phase", "Colour phase", 438, _signed),
+    ("pp_depth_red", "Colour depth: red", 439, _signed),
+    ("pp_depth_green", "Colour depth: green", 440, _signed),
+    ("pp_depth_blue", "Colour depth: blue", 441, _signed),
+    ("pp_depth_cyan", "Colour depth: cyan", 442, _signed),
+    ("pp_depth_magenta", "Colour depth: magenta", 443, _signed),
+    ("pp_depth_yellow", "Colour depth: yellow", 444, _signed),
+    ("pp_detail_level", "Detail level", 445, _signed),
+    ("pp_detail_mode", "Detail adjust", 446, {1: "Auto", 2: "Manual"}),
+    ("pp_detail_vh", "Detail: V/H balance", 447, _signed),
+    ("pp_detail_bw", "Detail: B/W balance", 448, lambda raw: f"Type {raw}"),
+    ("pp_detail_limit", "Detail: limit", 449, str),
+    ("pp_detail_crispening", "Detail: crispening", 450, str),
+    ("pp_detail_highlight", "Detail: highlights", 451, str),
+]
 LOG_SHOOTING = {1: "Off", 0x501: "Flexible ISO"}
 LOG_GAMUTS = {1: "S-Gamut3.Cine", 2: "S-Gamut3"}
 DRO = {0: "Off", 1: "On", 0x10: "Plus", **{0x10 + n: f"Lv{n}" for n in range(1, 9)}, 0x20: "Auto"}
@@ -129,6 +160,7 @@ _NOT_NOW = "Not while recording, or not available in the camera's current mode"
 _SQ = "S&Q mode only"
 _PP = "Not while a picture profile is on"
 _IN_PP = "Needs a picture profile, and not while recording"
+_ONLY_KNEE = "Needs a picture profile and the matching knee mode, auto or manual, and not while recording"
 _IN_PP_HINT = "Changes the picture profile chosen above, on the camera"
 _HDMI = "Blanks the HDMI picture for a moment"
 
@@ -197,6 +229,8 @@ SETTINGS = [
     Setting("picture_profile", "Picture profile", "Image", PICTURE_PROFILES, locked=_NOT_NOW),
     Setting("pp_gamma", "Gamma", "Image", GAMMAS, locked=_IN_PP, hint=_IN_PP_HINT),
     Setting("pp_colour_mode", "Colour mode", "Image", COLOUR_MODES, locked=_IN_PP, hint=_IN_PP_HINT),
+    *(Setting(key, label, "Image", labels, locked=_ONLY_KNEE if key.startswith("pp_knee_") else _IN_PP)
+      for key, label, _number, labels in IN_PROFILE),
     Setting("log_shooting", "Log shooting", "Image", LOG_SHOOTING, locked=_NOT_NOW),
     Setting("log_gamut", "Log colour gamut", "Image", LOG_GAMUTS, locked="Only with log shooting on"),
     Setting("creative_look", "Creative look", "Image", CREATIVE_LOOKS, locked=_PP),
@@ -272,16 +306,26 @@ SETTINGS = [
 ]
 BY_KEY = {s.key: s for s in SETTINGS}
 
-# A helper built before 0.39 doesn't know these by name, but its "dump" has every property under Sony's number for it
+# A helper built before 0.43 doesn't know all of these by name, but its "dump" has every property under Sony's number for it
 # (Camera Remote SDK v2.02). So they can be read from it, only not changed.
 OLD_HELPER = "To change this from here, build the Sony helper again (docs/sony-sdk.md)"
-BY_NUMBER = {"428": "pp_gamma", "436": "pp_colour_mode", "785": "log_shooting", "786": "log_gamut"}
+BY_NUMBER = {"428": "pp_gamma", "436": "pp_colour_mode", "785": "log_shooting", "786": "log_gamut",
+             **{str(number): key for key, _label, number, _labels in IN_PROFILE}}
 
 
 def from_dump(every: dict[str, Any]) -> dict[str, Any]:
-    """The properties of BY_NUMBER out of a dump, as read-only ones. A value that makes no sense is left out."""
-    return {name: {"value": every[n]["value"], "writable": False, "values": [], "old_helper": True}
-            for n, name in BY_NUMBER.items() if n in every and every[n].get("value") in BY_KEY[name].labels}
+    """The properties of BY_NUMBER out of a dump, as read-only ones. A value that makes no sense is left out, and the
+    plain numbers in a profile are only believed next to a gamma and colour mode that do make sense."""
+    def known(name: str, value: Any) -> bool:
+        labels = BY_KEY[name].labels
+        return value in labels if isinstance(labels, dict) else isinstance(value, int)
+
+    out = {name: {"value": every[n]["value"], "writable": False, "values": [], "old_helper": True}
+           for n, name in BY_NUMBER.items() if n in every and known(name, every[n].get("value"))}
+    if not {"pp_gamma", "pp_colour_mode"} <= out.keys():
+        for key, *_ in IN_PROFILE:
+            out.pop(key, None)
+    return out
 
 
 def lens_scale(rows: list[list[int]]) -> list[list[float | None]]:
@@ -303,7 +347,7 @@ def choices(prop: dict[str, Any]) -> list[int]:
     _, values, _, is_range = parse(prop)
     if is_range and len(values) >= 3:
         lo, hi, step = values[0], values[1], values[2] or 1
-        return list(range(lo, hi + 1, step)) if 0 < (hi - lo) // step <= 60 else []
+        return list(range(lo, hi + 1, step)) if 0 < (hi - lo) // step <= 80 else []
     return values
 
 
