@@ -219,11 +219,19 @@ function listParts() {
 const ADD_KINDS = [["all", "All"], ["light", "Lights"], ["blind", "Blinds"], ["air", "Fans and air"], ["plug", "Plugs"]];
 const foundKind = (f) => (f.plug ? "plug" : !f.air ? "light" : f.kind === "blind" ? "blind" : "air");
 async function openRoomAdd(tab) {
-  room.add = { tab: tab || room.add?.tab || (studio.home ? "home" : "near"), kind: "all", find: "", made: {}, opens: true };
+  room.add = { tab: "", kind: "all", find: "", made: {}, opens: true };
   room.addFrom = document.activeElement;
-  renderLights();
+  Object.assign(studio, { found: null, added: [], nearProblem: "", addProblem: "" });      // each opening looks afresh
+  toAddTab(tab || (studio.home ? "home" : "near"));
   $("#roomAdd").focus({ preventScroll: true });
-  if (room.add.tab === "home") lookInHome();
+}
+/** Each tab finds what it can by itself as it is shown: nobody has to press a second button to begin. */
+function toAddTab(id) {
+  room.add.tab = id;
+  if (id === "strip" && shows.address === null && !shows.found) shows.address = "";      // straight to its one question
+  renderLights();
+  if (id === "home") lookInHome();
+  if (id === "near" && !studio.found && !studio.adding && !studio.withPlugin) findLights();
 }
 async function lookInHome() {
   if (!studio.home?.linked || studio.homeKey || studio.homeBusy) return;
@@ -233,7 +241,8 @@ async function lookInHome() {
 }
 function shutRoomAdd() {
   room.add = null;
-  Object.assign(studio, { homeOpen: false, homeKey: false, adding: null, withPlugin: "" });
+  Object.assign(studio, { homeOpen: false, homeKey: false, adding: null, withPlugin: "", found: null, added: [], nearProblem: "", addProblem: "" });
+  if (shows.address === "") shows.address = null;
   renderLights();
   if (room.addFrom?.isConnected) room.addFrom.focus({ preventScroll: true });
 }
@@ -292,6 +301,43 @@ function homeTab() {
     el("div", { class: "choices" }, el("button", { class: "btn quiet", ...(busy ? { disabled: "" } : {}), onclick: lookInHome }, "Look again"),
       el("button", { class: "btn quiet", onclick: () => { studio.homeKey = true; renderLights(); } }, "New access key"), el("button", { class: "btn quiet", onclick: async () => { await unlinkHome(); if (room.add) renderLights(); } }, "Disconnect"))];
 }
+// ---- Nearby: studio lights by Bluetooth, and what a plug-in controls
+const signalWords = (rssi) => (typeof rssi !== "number" ? "" : rssi >= -60 ? "Strong signal" : rssi >= -75 ? "Good signal" : "Weak signal: bring it closer before you add it");
+/** What a found light is, as far as it says: the number in its own menu, what it can do, and how well it is heard. */
+const nearSays = (f) => [f.uid ? `BT UID ${f.uid}, as in the light's own menu` : "", f.kind ? HOME_CAN[f.kind] : "", signalWords(f.signal),
+  f.joined ? "Adding it stopped part way. Press Add to finish" : ""].filter(Boolean).join(". ");      // joined: it has our keys already and wasn't set up
+const nearName = (f) => (f.uid ? `${f.name} ${f.uid}` : f.name);
+function nearTab() {
+  const plugin = studio.plugins.find((p) => p.id === studio.withPlugin), step = studio.progress, f = studio.adding;
+  if (plugin) return [kitForm(plugin, { title: `Add with ${plugin.name}`, yes: "Add light", done: () => { studio.withPlugin = ""; renderLights(); },
+    save: (name, options) => kitApi("POST", "", { plugin: plugin.id, name, options }) })];
+  if (step?.what === "adding") return [progressPart(step, "Joining can take up to a minute. Keep the light switched on and near this computer.")];
+  if (f) return [el("form", { class: "light-form cam-form", autocomplete: "off", onsubmit: (e) => { e.preventDefault(); addLight(e.target); } },
+    el("h3", {}, `Add ${nearName(f)}`),
+    nearSays(f) ? el("p", { class: "hint" }, nearSays(f)) : null,
+    studio.addProblem ? el("p", { class: "light-problem", role: "alert" }, studio.addProblem) : null,
+    el("label", {}, "Name", el("input", { name: "light", maxlength: 40, required: "", placeholder: "e.g. Key, Back", value: f.as || "" })),
+    f.kind ? null : kindChoice("white"),      // one that says what it can do isn't asked about
+    el("div", { class: "form-actions" }, el("button", { class: "btn quiet", type: "button", onclick: () => { Object.assign(studio, { adding: null, addProblem: "" }); renderLights(); } }, "Back"),
+      el("button", { class: "btn primary", type: "submit", ...(studio.doing ? { disabled: "" } : {}) }, studio.addProblem ? "Try again" : "Add light")))];
+  const found = studio.found || [], looking = studio.looking || studio.doing === "finding";
+  const twins = found.some((a) => !a.uid && found.some((b) => b !== a && !b.uid && b.name === a.name));
+  const row = (x) => el("div", { class: `room-near${x.free ? "" : " taken"}`, "data-key": x.key }, roomPic("lamp"),
+    el("div", { class: "room-near-says" }, el("strong", {}, nearName(x)), el("span", { class: "hint" }, x.free ? nearSays(x) || "Ready to add"
+      : "Belongs to its own app. To free it, close that app and reset the light's Bluetooth: SmallRig, hold RESET for 5 seconds. Aputure, MENU, BT Setting, BT Reset. Then look again.")),
+    x.free ? el("button", { class: "btn", "aria-label": `Add ${nearName(x)}`, onclick: () => { Object.assign(studio, { adding: x, addProblem: "" }); renderLights(); $("#roomAdd [name=light]")?.focus(); } }, "Add") : null);
+  return [el("p", { class: "hint" }, "Studio lights near this computer, by Bluetooth: SmallRig lights that work with SmallGoGo, and Aputure lights that work with Sidus Link. "
+      + "A light works with one app at a time, so remove it from that app first. You can go back at any time: remove it here first."),
+    ...studio.added.map((a) => el("p", { class: "room-near-done", role: "status" }, el("span", { "aria-hidden": "true" }, "✓"),
+      `${a.name} is added, as ${HOME_CAN[studio.lights.find((l) => l.id === a.id)?.kind || a.kind].toLowerCase()}. It is in your list now.`)),
+    looking ? progressPart(step?.what === "finding" ? step : { what: "finding", step: 1, of: 1, words: "Looking for lights nearby", lasts: 6 }) : null,
+    studio.nearProblem ? el("p", { class: "light-problem", role: "alert" }, studio.nearProblem) : null,
+    !looking && studio.found && !found.length ? el("p", { class: "empty-note" }, studio.added.length ? "No more lights found." : "No lights found. Switch the light on, bring it close, and close SmallGoGo or Sidus Link on your phone. Then look again.") : null,
+    found.length ? el("div", { class: "room-found-box" }, found.map(row)) : null,
+    twins ? el("p", { class: "hint" }, "Two with the same name? Switch one of them off and look again, so you know which is which.") : null,
+    el("div", { class: "choices" }, el("button", { class: "btn quiet", ...(looking || studio.doing ? { disabled: "" } : {}), onclick: findLights }, "Look again"),
+      studio.plugins.map((p) => el("button", { class: "btn quiet", onclick: () => { studio.withPlugin = p.id; renderLights(); $("#roomAdd input")?.focus(); } }, `Add with ${p.name}`)))];
+}
 function renderRoomAdd() {
   const box = $("#roomAdd"), add = room.add;
   box.classList.toggle("hidden", !add);
@@ -304,12 +350,12 @@ function renderRoomAdd() {
   // While a device is being added its buttons are off, so the place is remembered until one of them can take the keyboard again.
   const held = box.contains(focus) && focus !== box ? { entity: focus.closest("[data-entity]")?.dataset.entity, tab: focus.dataset.addTab, words: focus.getAttribute("aria-label") || focus.textContent }
     : focus === box || focus === document.body ? add.held : null;
-  fill(box, [add.tab, Object.keys(add.made), studio.home, studio.homeKey, studio.homeFound, studio.homeBusy, studio.found, studio.adding?.key, studio.withPlugin, studio.plugins, studio.doing, shows.address, shows.found, studio.lights.length], () => [
+  fill(box, [add.tab, Object.keys(add.made), studio.home, studio.homeKey, studio.homeFound, studio.homeBusy, studio.found, studio.adding?.key, studio.withPlugin, studio.plugins, studio.doing, studio.looking, studio.nearProblem, studio.addProblem, studio.added, studio.progress?.step, shows.address, shows.found, studio.lights.map((l) => l.kind)], () => [
     el("div", { class: "room-add-head" }, el("h2", { id: "roomAddTitle" }, "Add a device"), el("button", { class: "btn quiet square", "aria-label": "Close", onclick: shutRoomAdd }, el("span", { "aria-hidden": "true" }, "×"))),
     el("div", { class: "room-tabs", role: "group", "aria-label": "Add from" }, tabs.map(([id, words]) => el("button", { class: `btn toggle${add.tab === id ? " on" : ""}`, "aria-pressed": String(add.tab === id), "data-add-tab": id,
-      onclick: () => { add.tab = id; renderLights(); if (id === "home") lookInHome(); } }, words))),
+      onclick: () => toAddTab(id) }, words))),
     el("div", { class: `room-add-body tab-${add.tab}` }, ...(add.tab === "home" ? homeTab() : add.tab === "strip" ? [el("p", { class: "hint" }, "An LED strip on a WLED controller, on your Wi-Fi."), stripAddPart()]
-      : [el("p", { class: "hint" }, "A light near this computer, by Bluetooth, or one that a plug-in controls."), nearPart(true)]).flat(3).filter(Boolean)),
+      : nearTab()).flat(3).filter(Boolean)),
     el("div", { class: "room-add-foot" }, el("button", { class: "btn primary", onclick: shutRoomAdd }, "Done"))].map((part, i, all) => (i ? null : el("div", { class: `room-add-panel${add.opens ? " opens" : ""}` }, all))).filter(Boolean));
   add.opens = false;
   if (add.tab === "home" && box.querySelector(".room-found")) siftFound();

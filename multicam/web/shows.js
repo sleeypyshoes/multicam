@@ -91,8 +91,10 @@ function stripAddPart() {
     e.preventDefault();
     const button = e.target.querySelector("[type=submit]"), url = e.target.elements.controller.value;
     button.disabled = true;
+    button.textContent = "Looking…";
     shows.found = await lightsApi("POST", "/api/lights/strips", { url });
     button.disabled = false;
+    button.textContent = "Look";
     if (shows.found) { document.activeElement?.blur(); renderLights(); }
   } }, el("h3", {}, "Add an LED strip"), el("label", {}, "The WLED controller's address", el("input", { name: "controller", maxlength: 200, required: "", inputmode: "url", autocapitalize: "off", spellcheck: "false", placeholder: "192.168.1.60 or wled.local" })),
     el("p", { class: "hint" }, "Strips that you added from Home Assistant are reached by themselves, so they don't need this."),

@@ -353,10 +353,13 @@ with tempfile.TemporaryDirectory() as folder, sync_playwright() as p:
             check(f"Escape closes it ({name})", True)
 
         pc.click("#lightsBtn")
-        pc.click("text=Add with Panel lamp")
+        pc.locator("#lightAdd, #lightTop").locator("text=Add a device").first.click()      # a plug-in's light is added from the same sheet, under Nearby
+        pc.click("#roomAdd >> text=Add with Panel lamp")
         pc.fill(".light-form [name=called]", "Panel")
         pc.fill(".light-form [name=kit-address]", "192.168.1.50")
         pc.click(".light-form [type=submit]")
+        pc.wait_for_function("studio.lights.some((l) => l.name === 'Panel')")
+        pc.click("#roomAdd .room-add-foot >> text=Done")
         pc.locator("#lightCards .room-card", has_text="Panel").click()
         light = pc.locator("#lightCards .light-card", has_text="Panel")
         light.locator("[data-key=brightness]").fill("70")

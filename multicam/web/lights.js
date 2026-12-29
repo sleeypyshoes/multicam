@@ -2,7 +2,7 @@
 // The computer that runs Multicam talks to the lights (lights.py); this only shows and asks.
 "use strict";
 
-const studio = { lights: [], looks: [], batteries: [], air: [], low: null, doing: "", pretend: false, plugins: [], found: null, adding: null, withPlugin: "", naming: false, setup: false, dragging: "",
+const studio = { lights: [], looks: [], batteries: [], air: [], low: null, doing: "", pretend: false, plugins: [], found: null, adding: null, looking: false, nearProblem: "", addProblem: "", added: [], progress: null, progressAt: 0, withPlugin: "", naming: false, setup: false, dragging: "",
   animations: [], animation: null, places: {}, back: 0,      // what shows.js draws
   home: null, homeOpen: false, homeKey: false, homeFound: null, homeBusy: "" };      // Home Assistant: {linked, url, problem}, and what is open of its part
 const lightsOpen = () => !$("#lightSheet").classList.contains("hidden");
@@ -17,13 +17,19 @@ function openLights() {
 function closeLights() {
   if (window.ONLY_SETTINGS) return;
   $("#lightSheet").classList.add("hidden");
-  Object.assign(studio, { found: null, adding: null, withPlugin: "", naming: false, setup: false, dragging: "", homeOpen: false, homeKey: false, homeFound: null });
+  Object.assign(studio, { found: null, adding: null, nearProblem: "", addProblem: "", added: [], withPlugin: "", naming: false, setup: false, dragging: "", homeOpen: false, homeKey: false, homeFound: null });
   Object.assign(batteries, { open: "", found: null, draft: {} });
 }
 function takeLights(msg) {
   const known = studio.batteries.map((b) => b.id);      // one that is added while it is low says so on its card
   Object.assign(studio, { lights: msg.lights, looks: msg.looks, batteries: msg.batteries, air: msg.air || [], doing: msg.doing, pretend: msg.pretend, plugins: msg.plugins || [], home: msg.home || null,
     animations: msg.animations || [], animation: msg.animation || null, places: msg.places || {}, back: msg.back || 0 });
+  // How far along looking or adding is, from whichever screen began it. The bar starts again only when the step changes
+  const step = msg.progress || null;
+  if (`${step?.what} ${step?.step}` !== `${studio.progress?.what} ${studio.progress?.step}`) studio.progressAt = Date.now();
+  studio.progress = step;
+  // The Nearby tab waited for something else to finish (another screen looking, the batteries): now it looks for itself
+  if (!studio.doing && room.add?.tab === "near" && !studio.found && !studio.looking && !studio.nearProblem && !studio.adding && !studio.withPlugin) setTimeout(() => { if (room.add?.tab === "near" && !studio.found) findLights(); }, 0);
   // Said once when a battery gets low, on every page, and which battery that is: it may be on a shelf, far from any screen.
   // Those already low when the page opens only show here. One that isn't heard for a while and comes back as low was said already
   const was = studio.low;
@@ -163,20 +169,39 @@ const kindChoice = (now) => el("label", {}, "What it can do", el("select", { nam
   [["white", "White, warm to cool (such as RC 100B)"], ["colour", "White and colour (such as RC 100C, MT Pro)"]].map(([value, name]) =>
     el("option", { value, ...(value === now ? { selected: "" } : {}) }, name))));
 
+// Looking and adding answer in the sheet itself, beside what they are about: a toast would be gone before it was read
 async function findLights() {
-  studio.found = null;
-  const answer = await lightsApi("POST", "/api/lights/find");
-  if (!answer) return;
-  studio.found = answer.found;
+  if (studio.looking || studio.doing) return;
+  Object.assign(studio, { found: null, nearProblem: "", looking: true });
+  renderLights();
+  try { studio.found = (await api("POST", "/api/lights/find")).found; } catch (e) { studio.nearProblem = e.message; }
+  studio.looking = false;
   renderLights();
 }
 async function addLight(form) {
-  const kind = form.elements.kind.value, name = form.elements.light.value;
-  const answer = await lightsApi("POST", "/api/lights", { key: studio.adding.key, name, kind });
-  if (!answer) return;
-  Object.assign(studio, { found: null, adding: null });
+  const f = studio.adding, name = form.elements.light.value.trim(), kind = f.kind || form.elements.kind.value;
+  f.as = name;
+  studio.addProblem = "";
+  let made;
+  try { made = await api("POST", "/api/lights", { key: f.key, name, kind }); } catch (e) {
+    studio.addProblem = e.message;      // the form comes back, with the name still in it
+    renderLights();
+    return;
+  }
+  Object.assign(studio, { found: (studio.found || []).filter((x) => x.key !== f.key), adding: null, added: [...studio.added, { id: made.id, name, kind }] });
   toast(`${name} is added`, "ok");
   renderLights();
+}
+/** What is happening and how far along it is, for looking and for adding. ``more``: what the person can do meanwhile. */
+function progressPart(p, more = "") {
+  const of = p.of || 1, marks = p.what === "adding" && of === 3 ? [0, 80, 93, 100] : Array.from({ length: of + 1 }, (_, i) => (i * 100) / of);
+  const from = marks[p.step - 1] ?? 0, to = (marks[p.step] ?? 100) - (p.step < of || of === 1 ? 3 : 0);      // a step only ends when the light says so
+  const gone = Math.max(0, (Date.now() - (studio.progressAt || Date.now())) / 1000);
+  return el("div", { class: "light-progress", role: "status", "data-step": String(p.step) },
+    el("strong", {}, p.what === "adding" ? `Adding ${p.name || "the light"}` : p.words),
+    p.what === "adding" ? el("span", { class: "hint" }, `Step ${p.step} of ${of}: ${p.words}`) : null,
+    el("div", { class: "light-bar", "aria-hidden": "true" }, el("i", { style: `--from:${from}%;--to:${to}%;--lasts:${p.lasts || 2}s;--gone:-${gone.toFixed(1)}s` })),
+    more ? el("span", { class: "hint" }, more) : null);
 }
 async function renameLight(light) {
   studio.renaming = light.id;
@@ -229,11 +254,6 @@ async function linkHome(form) {
   toast("Home Assistant is connected", "ok");
   openHome();
 }
-async function addFromHome(f) {
-  if (f.unsure && !await ask(`Is ${f.name} a blind or a curtain? Home Assistant doesn't say what it is. Add it only if it is one, never a garage door, a gate or a door.`, "Yes, add it")) return;
-  if (await homeDo(f.entity, "POST", "/add", { entity: f.entity, ...(f.unsure ? { sure: true } : {}) })) f.added = true;
-  renderLights();
-}
 async function unlinkHome() {
   const its = studio.lights.filter((l) => l.home).length + studio.air.length;
   if (!await ask(`Disconnect Home Assistant? Its access key is deleted from this computer${its ? `, and ${its === 1 ? "what you added from it leaves" : `the ${its} things you added from it leave`} this page, your looks and your scenes` : ""}. Nothing changes in Home Assistant.`, "Disconnect")) return;
@@ -255,62 +275,11 @@ function homeForm() {
       el("button", { class: "btn primary", type: "submit" }, "Connect")));
   return form;
 }
-function homePart() {
-  if (!studio.home) return [];
-  if (!studio.homeOpen) return [el("button", { class: "btn wide", onclick: openHome }, icon("plus"), "Add from Home Assistant"),
-    studio.home.problem ? el("p", { class: "light-problem" }, studio.home.problem) : null];
-  if (!studio.home.linked || studio.homeKey) return [homeForm()];
-  const row = (f) => el("div", { class: "cam-row", "data-entity": f.entity }, el("div", { class: "info" }, el("b", {}, f.name),
-    el("span", {}, `${f.unsure ? "Home Assistant doesn't say what this is" : HOME_CAN[f.kind]}${f.away ? ". Not reached by Home Assistant now" : ""}`)),
-  f.added ? el("span", { class: "hint home-added" }, "Added") : el("button", { class: "btn", ...(studio.homeBusy ? { disabled: "" } : {}), "aria-label": `Add ${f.name}`, onclick: () => addFromHome(f) }, "Add"));
-  const found = studio.homeFound || [];
-  const rooms = (list) => [...new Set(list.map((f) => f.area))].flatMap((area) => [el("h4", {}, area || "No room"), ...list.filter((f) => f.area === area).map(row)]);
-  const lamps = found.filter((f) => !f.plug && !f.air), air = found.filter((f) => f.air), plugs = found.filter((f) => f.plug);
-  return [el("section", { class: "home-pick" }, el("h3", {}, "From Home Assistant"),
-    el("p", { class: "hint" }, studio.homeBusy === "finding" ? "Looking…" : "Only what you add can be used here, in your scenes, or by an AI you've connected. The rest of your home is left alone."),
-    studio.homeFound && !found.length ? el("p", { class: "empty-note" }, "Home Assistant has no lights, plugs, blinds or fans") : null,
-    ...rooms(lamps),
-    air.length ? el("details", { ...(studio.homeAir ? { open: "" } : {}), ontoggle: (e) => { studio.homeAir = e.target.open; } }, el("summary", {}, "Blinds, fans and air conditioning"),
-      el("p", { class: "hint" }, "Garage doors, gates and doors are never listed. If a blind is missing, open it in Home Assistant and set Show as to Blind."), ...rooms(air)) : null,
-    plugs.length ? el("details", { ...(studio.homePlugs ? { open: "" } : {}), ontoggle: (e) => { studio.homePlugs = e.target.open; } }, el("summary", {}, "Plugs and switches"),
-      el("p", { class: "hint" }, "For a lamp on a smart plug. All off, and your scenes, switch it off too, so never add one that a computer or a drive is on."), ...rooms(plugs)) : null,
-    el("div", { class: "choices" }, el("button", { class: "btn", onclick: () => { Object.assign(studio, { homeOpen: false, homeFound: null }); renderLights(); } }, "Done"),
-      el("button", { class: "btn quiet", onclick: () => { studio.homeKey = true; renderLights(); } }, "New access key"),
-      el("button", { class: "btn quiet", onclick: unlinkHome }, "Disconnect")))];
-}
-
-function nearPart(alone = false) {
-  const plugin = studio.plugins.find((p) => p.id === studio.withPlugin);
-  if (plugin) return kitForm(plugin, { title: `Add with ${plugin.name}`, yes: "Add light", done: () => { studio.withPlugin = ""; renderLights(); },
-    save: (name, options) => kitApi("POST", "", { plugin: plugin.id, name, options }) });
-  if (studio.adding) return el("form", { class: "light-form cam-form", autocomplete: "off", onsubmit: (e) => { e.preventDefault(); addLight(e.target); } },
-    el("h3", {}, `Add ${studio.adding.name}${studio.adding.uid ? ` ${studio.adding.uid}` : ""}`),
-    el("label", {}, "Name", el("input", { name: "light", maxlength: 40, required: "", placeholder: "e.g. Key, Back" })),
-    kindChoice(studio.adding.kind || "white"),
-    el("div", { class: "form-actions" }, el("button", { class: "btn quiet", type: "button", onclick: () => { studio.adding = null; renderLights(); } }, "Cancel"),
-      el("button", { class: "btn primary", type: "submit", ...(studio.doing ? { disabled: "" } : {}) }, studio.doing === "adding" ? "Adding, up to a minute…" : "Add light")));
-  const rows = (studio.found || []).map((f) => el("div", { class: "cam-row" }, el("div", { class: "info" }, el("b", {}, f.name),
-    el("span", {}, f.joined ? `${f.uid ? `BT UID ${f.uid}. ` : ""}Adding it stopped part way. Press Add to finish` : f.free ? f.uid ? `BT UID ${f.uid}, as in the light's own menu. Ready to add` : "Ready to add" : "Belongs to its own app. To free it, close the app and reset the light's Bluetooth: SmallRig, hold RESET for 5 seconds. Aputure, MENU, BT Setting, BT Reset")),
-  f.free ? el("button", { class: "btn", onclick: () => { studio.adding = f; renderLights(); } }, "Add") : null));
-  return el("div", { class: "light-add" },
-    el("button", { class: "btn wide", ...(studio.doing ? { disabled: "" } : {}), onclick: findLights }, icon("plus"), studio.doing === "finding" ? "Looking…" : "Add a light"),
-    studio.found && !rows.length ? el("p", { class: "empty-note" }, "No lights found. Switch the light on, bring it close, and close SmallGoGo or Sidus Link on your phone") : null,
-    el("div", { class: "found" }, rows),
-    studio.plugins.map((p) => el("button", { class: "btn wide", onclick: () => { studio.withPlugin = p.id; renderLights(); $("#roomAdd:not(.hidden) input, #lightAdd input")?.focus(); } }, icon("plus"), `Add with ${p.name}`)),
-    alone ? null : homePart(),
-    alone ? null : stripAddPart(),
-    studio.lights.length && !studio.found ? null : el("p", { class: "hint" },
-      "Add a light is for SmallRig lights that work with the SmallGoGo app and Aputure lights that work with Sidus Link. A light works with one app at a time, so remove it from that app before you add it here. "
-      + "You can go back at any time: remove it here first."));
-}
-
-const addPart = () => nearPart();
-
 function renderLights() {
   // Nothing is rebuilt under a finger or while someone types; the next message after it catches up
   const focus = document.activeElement, typing = focus?.closest?.("#lightSheet, #settingsPage") && /^(INPUT|SELECT|TEXTAREA)$/.test(focus.tagName) && focus.type !== "range";
   if (studio.dragging || kit.using || room.held) return;
-  const form = [room.naming, room.sort, room.tab, room.add?.tab, studio.naming, studio.adding?.key, studio.withPlugin, studio.renaming, studio.doing, studio.setup, studio.looksOpen, studio.homeOpen, studio.homeKey, studio.home?.linked, studio.homeBusy, shows.address === null, !!shows.found, shows.naming, batteries.open, batteries.draft.powers, batteries.looking, batteries.found?.map((f) => f.id)].join();
+  const form = [room.naming, room.sort, room.tab, room.add?.tab, studio.naming, studio.adding?.key, studio.addProblem, studio.nearProblem, studio.looking, studio.progress?.step, studio.withPlugin, studio.renaming, studio.doing, studio.setup, studio.looksOpen, studio.homeOpen, studio.homeKey, studio.home?.linked, studio.homeBusy, shows.address === null, !!shows.found, shows.naming, batteries.open, batteries.draft.powers, batteries.looking, batteries.found?.map((f) => f.id)].join();
   if (typing && form === studio.form) return;
   studio.form = form;
   const key = focus?.closest?.("[data-light]") && [focus.closest("[data-light]").dataset.light, focus.dataset.key || focus.textContent];
@@ -335,8 +304,12 @@ function renderLights() {
           studio.looksOpen ? "Done" : "Change or delete") : null,
         any ? el("button", { class: "btn", title: "One burst of white, then back to how they are. [flash] in a script does this at a word", onclick: () => lightsApi("POST", "/api/lights/cue", { flash: true }) }, "Flash once") : null),
     studio.looks.length && !changingLooks() ? lookTime() : null] : []);
-  fill($("#lightAdd"), [any, studio.setup, studio.found, studio.adding, studio.withPlugin, studio.plugins, studio.doing, studio.home, studio.homeOpen, studio.homeKey, studio.homeFound, studio.homeBusy, shows.address, shows.found, !!room.add], () => room.add ? [] : studio.homeOpen ? [el("div", { class: "light-add" }, homePart())]
-    : (!any && !roomThere()) || studio.setup ? [addPart()] : []);      // with something in the room, Add a device at the top is the way in
+  // Add a device, at the top or here in an empty room, is the one way to add. Another screen's adding shows here as it goes
+  const adds = studio.progress?.what === "adding" && !room.add ? studio.progress : null;
+  fill($("#lightAdd"), [some, !!window.ONLY_SETTINGS, !!room.add, adds && [adds.name, adds.step]], () => (adds ? [progressPart(adds)]
+    : window.ONLY_SETTINGS ? [el("p", { class: "hint" }, "To add a light, a blind, a fan or an LED strip, open Room and press Add a device.")]
+    : some || room.add ? [] : [el("div", { class: "light-add" }, el("button", { class: "btn wide", "aria-haspopup": "dialog", onclick: () => openRoomAdd() }, icon("plus"), "Add a device"),
+      el("p", { class: "hint" }, "Studio lights near this computer, lights, blinds and fans from Home Assistant, and LED strips. Everything is added from here."))]));
   renderRoomAdd();
   renderBatteries();
   if (key && !focus.isConnected) {

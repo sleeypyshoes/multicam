@@ -1310,6 +1310,25 @@ html:not(.clean) .badge.held { display: none; }   /* the strip shows it */
 .room-found .btn { min-height: 38px; padding: 0 16px; font-size: 14px; }
 .room-added { display: flex; align-items: center; gap: 2px; padding-left: 10px; color: var(--muted); font-size: 14px; }
 .room-added:not(:has(.btn)) { padding-right: 12px; }
+/* Nearby: a light says what it is on a second line, on a phone too, as that is how two of a kind are told apart */
+.room-near { display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 8px 6px 8px 14px; font-size: 15px; }
+.room-near + .room-near { border-top: 1px solid var(--line); }
+.room-near .room-pic { flex: none; width: 22px; height: 22px; color: var(--muted); }
+.room-near-says { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+.room-near-says strong { font-weight: 500; }
+.room-near-says .hint { font-size: 14px; line-height: 1.35; }
+.room-near.taken strong { color: var(--muted); }
+.room-near .btn { flex: none; min-height: 38px; padding: 0 16px; font-size: 14px; background: var(--raised); }
+.room-near-done { display: flex; align-items: baseline; gap: 8px; margin: 0; line-height: 1.4; }
+.room-near-done span { color: var(--ok); font-weight: 700; }
+/* What is happening while it looks or adds, and how far along: the bar fills over about as long as the step takes */
+.light-progress { display: flex; flex-direction: column; gap: 6px; padding: 14px 16px; border-radius: 16px; background: var(--bg); line-height: 1.4; }
+#lightAdd .light-progress { background: var(--raised); }
+.light-progress strong { font-weight: 600; }
+.light-bar { height: 6px; margin: 4px 0 2px; border-radius: 3px; background: var(--raised-2); overflow: hidden; }
+.light-bar i { display: block; width: var(--to); height: 100%; border-radius: 3px; background: var(--accent); animation: light-bar var(--lasts) cubic-bezier(.25, .6, .35, 1) var(--gone, 0s) both; }
+@keyframes light-bar { from { width: var(--from); } }
+@media (prefers-reduced-motion: reduce) { .light-bar i { animation: none; } }
 .room-add-foot { display: flex; justify-content: flex-end; }
 @media (max-width: 600px) { .room-add { padding: 0; place-items: end stretch; } .room-add-panel { width: 100%; border-radius: 18px 18px 0 0; } .room-found .hint { display: none; } .room-found strong { flex: 1; } }
 @media (prefers-reduced-motion: reduce) { .room-arrow, .room-switch::after { transition: none; } .room-rows-box, .room-row-body, .room-menu, .room-add-panel { animation: none; } }
