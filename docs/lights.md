@@ -130,7 +130,7 @@ A mark needn't name a look. It can say what the lights should do:
 A look, or an animation, that is called the same as one of these comes first.
 
 When the read is over, or you stop it part way, the lights go back to how they were before its first mark. **Put it back** then brings back what
-the last mark set. A light you changed by hand during the read goes back too. (This needs PiPrompter 0.45.0 or newer.)
+the last mark set. A light you changed by hand during the read goes back too. (This needs PiPrompter 0.46.0 or newer.)
 
 **Put it back** undoes the last change to how the lights are set, up to 20 times. Changes to the same light within 3 seconds are one.
 
