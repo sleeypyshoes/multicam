@@ -40,3 +40,10 @@ then restart multicam.
 
 A camera set up here has its network and password in this computer's `config.json`. The next DJI camera added on the same
 network, with the password left empty, joins with that one. Pages are told which networks are remembered, never a password.
+
+## On a hotspot of the computer's own
+
+A Pi can make a network of its own on one Wi-Fi adapter while the other is on a Wi-Fi. **Find** and the search for a
+camera look on every network the computer is on, and the hotspot is offered first in "Wi-Fi for the camera to join".
+The picture needs no address typed in: the app calls the camera, which answers to where the call came from.
+A 5 GHz hotspot is out of reach of a Pi Zero relay box and of an A7 III, which only have 2.4 GHz.
