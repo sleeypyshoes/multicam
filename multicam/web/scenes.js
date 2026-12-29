@@ -96,7 +96,7 @@ const goScene = (scene) => sceneApi("POST", `/${scene.id}/go`, {});
 async function goPart(part) {
   const answer = await sceneApi("POST", "/part", { part: part.id });
   airNotes(answer);
-  if (answer?.told === false) toast("Studio didn’t hear that, so what you film now isn’t put in this part", "warning");
+  if (answer?.told === false) toast("Studio didn’t hear that, so what you record now isn’t put in this part", "warning");
   return answer;
 }
 function sceneList() {      // this project's first, then the ones for any project, then the rest
