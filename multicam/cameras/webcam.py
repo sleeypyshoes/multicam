@@ -1,7 +1,7 @@
 """A webcam of the computer Multicam runs on: the one built into a laptop, one on USB, or an HDMI capture stick.
 
 Such a camera has no card and records nothing itself, so Multicam does: a film with its sound, in a folder per camera (``folder()``).
-It is read through FFmpeg (PyAV), by DirectShow on Windows and AVFoundation on a Mac. See docs/webcam.md.
+It is read through FFmpeg (PyAV), by DirectShow on Windows, AVFoundation on a Mac and Video4Linux on a Pi (webcam_linux.py). See docs/webcam.md.
 
 Threads: ``Session`` reads and unpacks the pictures, ``_Pictures`` makes the live view of the newest, and a ``Film`` writes what is
 recorded, with ``_Microphone`` reading the sound. A slow one never holds up another.
@@ -18,6 +18,7 @@ import queue
 import re
 import shutil
 import sys
+import tempfile
 import threading
 import time
 from collections import deque
@@ -28,13 +29,14 @@ from pathlib import Path
 from typing import Any, Callable, Iterator
 
 from .. import suite
+from . import device, webcam_linux
 from .base import Camera, CameraError, extra_setting
 from .preview import JPEG
 from .runtime import storage_info
 
 log = logging.getLogger(__name__)
 
-SYSTEMS = {"win32": "dshow", "darwin": "avfoundation"}
+SYSTEMS = {"win32": "dshow", "darwin": "avfoundation", "linux": "v4l2"}
 NOTE = "webcams.json"            # in the suite's shared folder: where the films are, for the PiPrompter
 LIKED = (1920, 1080)             # the largest picture a camera starts with
 MOST_FPS = 60.0
@@ -59,11 +61,11 @@ _logs = threading.Lock()         # FFmpeg says what a camera can do in its log, 
 def system() -> str:
     """FFmpeg's name for this computer's cameras, or "" where Multicam can't use them."""
     name = SYSTEMS.get(sys.platform, "")
-    if not name:
+    if not name or device.address():        # a phone has its own camera another way
         return ""
     try:
         import av
-        return name if name in av.formats_available else ""
+        return name if any(name in f.split(",") for f in av.formats_available) else ""
     except ImportError:
         return ""
 
@@ -104,6 +106,8 @@ def devices() -> tuple[list[Device], list[Device]]:
     where = system()
     if not where:
         raise CameraError("Multicam can't use webcams on this device")
+    if where == "v4l2":
+        return _numbered(webcam_linux.cameras()), _numbered(webcam_linux.microphones())
     try:
         with _logs:
             found = [(d.name, d.description, d.media_types) for d in av.enumerate_input_devices(where)]
@@ -168,9 +172,17 @@ def parse_modes(text: str) -> list[Mode]:
     return sorted(out, key=lambda m: (-m.width * m.height, -m.fps))
 
 
+_pixels: dict[tuple[str, Mode], str] = {}       # on Linux: how a camera sends its picture in each mode
+
+
 def modes(camera: Device) -> list[Mode]:
     """What a camera can do. Empty if it doesn't say: it is then opened as it is."""
     where = system()
+    if where == "v4l2":
+        there = {Mode(w, h, round(fps, 2)): pixels for (w, h, fps), pixels in webcam_linux.modes(camera.url).items()
+                 if w >= 320 and h >= 180 and 1 <= fps <= MOST_FPS + 0.01}
+        _pixels.update({(camera.url, m): pixels for m, pixels in there.items()})
+        return sorted(there, key=lambda m: (-m.width * m.height, -m.fps))
     ask = {"list_options": "true"} if where == "dshow" else {"video_size": "2x2", "framerate": "30"}     # a Mac lists them when asked for one it hasn't
     return parse_modes(_said(camera.url, where, ask))
 
@@ -201,11 +213,12 @@ def exact_rate(fps: float) -> Fraction:
     return Fraction(max(1, round(fps)))
 
 
-def microphone_for(camera: str, there: list[Device]) -> Device | None:
-    """The microphone that belongs to a camera, by its name ("Microphone (HD Pro Webcam C920)"), or else the first one."""
+def microphone_for(camera: str, there: list[Device], any_other: bool = True) -> Device | None:
+    """The microphone that belongs to a camera, by its name ("Microphone (HD Pro Webcam C920)"), or else the first one.
+    Not ``any_other`` on a Pi: only one program can have a microphone there, and the first is the PiPrompter's."""
     plain = re.sub(r"[^a-z0-9]+", " ", re.sub(r" \(\d+\)$", "", camera).lower()).strip()
     named = [m for m in there if plain and plain in re.sub(r"[^a-z0-9]+", " ", m.name.lower())]
-    return next(iter(named or there), None)
+    return next(iter(named or (there if any_other else [])), None)
 
 
 # ----- where the films go ---------------------------------------------------------------------------
@@ -305,13 +318,18 @@ def _packets(container: Any, over: Callable[[], bool]) -> Iterator[Any]:
 
 
 # ----- recording ------------------------------------------------------------------------------------
+PI_CHIP = "h264_v4l2m2m"            # the encoder in a Pi 4's chip. A Pi 5 has none
+FILM = {"movflags": "+hybrid_fragmented+frag_keyframe", "flush_packets": "1"}      # whole after every second while it is written, and an ordinary film once it is closed
+
+
 def encoder(width: int, height: int, fps: Fraction) -> tuple[str, dict[str, str], str]:
     """(FFmpeg's encoder, its options, the pixels it wants): H.264 by the system's own, or else what every FFmpeg has."""
     import av
 
     for name, options, pixels in (("h264_videotoolbox", {"allow_sw": "1", "realtime": "1"}, "nv12"),
                                   ("h264_mf", {"rate_control": "u_vbr", "scenario": "camera_record"}, "nv12"),
-                                  ("libx264", {"preset": "veryfast"}, "yuv420p")):
+                                  (PI_CHIP, {}, "yuv420p"),       # given nv12, it reads the colour from the wrong place
+                                  ("libx264", {"preset": "ultrafast" if sys.platform == "linux" else "veryfast"}, "yuv420p")):     # a Pi has little to spare
         if name in av.codecs_available and _works(name, options, pixels, width, height, fps):
             return name, options, pixels
     return "mjpeg", {}, "yuvj422p"
@@ -332,11 +350,47 @@ def _works(name: str, options: dict[str, str], pixels: str, width: int, height: 
             codec.framerate, codec.time_base, codec.bit_rate = fps, 1 / fps, bit_rate(width, height, fps)
             codec.options = dict(options)
             codec.open()
+            if name == PI_CHIP:
+                del codec                   # it can only do so much at once
+                _try_film(name, pixels, width, height, fps)
             _working[key] = True
         except Exception as exc:  # noqa: BLE001 - whatever is wrong with it, there is another
             log.info("%s can't be used here: %s", name, exc)
             _working[key] = False
     return _working[key]
+
+
+def _seen(frame: Any) -> list[Any]:
+    return list(frame.reformat(format="yuv420p").planes)
+
+
+def _try_film(name: str, pixels: str, width: int, height: int, fps: Fraction, count: int = 12) -> None:
+    """Makes a short film, light above dark, and looks at it. The Pi's encoder can start and still make films that nothing opens."""
+    import av
+
+    frame = av.VideoFrame(width, height, "yuv420p")
+    for plane, (above, below) in zip(frame.planes, ((180, 60), (90, 170), (170, 90))):
+        half = plane.height // 2 * plane.line_size
+        plane.update(bytes([above]) * half + bytes([below]) * (plane.buffer_size - half))
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / "try.mov"
+        with av.open(str(path), "w", format="mov", options=FILM) as out:
+            video = out.add_stream(name, rate=fps)
+            video.width, video.height, video.pix_fmt, video.bit_rate = width, height, pixels, bit_rate(width, height, fps)
+            video.codec_context.time_base, video.codec_context.max_b_frames = 1 / fps, 0
+            for n in range(count):
+                frame.pts, frame.time_base = n, 1 / fps
+                out.mux(video.encode(frame))
+            out.mux(video.encode(None))
+        with av.open(str(path)) as made:
+            seen = list(made.decode(video=0))
+        if len(seen) != count or (seen[-1].width, seen[-1].height) != (width, height):
+            raise ValueError(f"{len(seen)} of {count} pictures came back")
+        for plane, wanted in zip(_seen(seen[-1]), ((180, 60), (90, 170), (170, 90))):
+            data = bytes(plane)
+            got = [data[plane.height * part // 4 * plane.line_size + plane.width // 2] for part in (1, 3)]
+            if any(abs(a - b) > 12 for a, b in zip(got, wanted)):
+                raise ValueError(f"its colours are wrong: {got} for {wanted}")
 
 
 def bit_rate(width: int, height: int, fps: Fraction) -> int:
@@ -392,6 +446,8 @@ class Film:
     # the film's own thread
     def _write(self) -> None:
         part = self.path.with_name(self.path.name + UNFINISHED)
+        if sys.platform == "linux":         # the script on the same Pi goes first, and so do the encoder's own threads
+            os.setpriority(os.PRIO_PROCESS, threading.get_native_id(), 5)
         try:
             self._film(part)
             if self._next:
@@ -417,8 +473,7 @@ class Film:
         video = audio = None
         resampler = AudioResampler(format="s16", layout="stereo", rate=RATE)
         early: list[tuple[Any, float]] = []         # sound from before the first picture is there
-        # Whole after every second while it is written, and an ordinary film once it is closed
-        with av.open(str(part), "w", format="mov", options={"movflags": "+hybrid_fragmented+frag_keyframe", "flush_packets": "1"}) as out:
+        with av.open(str(part), "w", format="mov", options=FILM) as out:
             while True:
                 what, frame, at = self._in.get()
                 if what == "stop":
@@ -595,15 +650,19 @@ def open_picture(device: Device, mode: Mode | None) -> Any:
     """The camera, in the mode asked for or the nearest it will do."""
     import av
 
-    common = {"rtbufsize": "250000000"} if system() == "dshow" else {"pixel_format": "nv12"}
+    common = {"rtbufsize": "250000000"} if system() == "dshow" else {"pixel_format": "nv12"} if system() == "avfoundation" else {}
+    if mode and (pixels := _pixels.get((device.url, mode))):
+        common["input_format"] = pixels
     tries = [{"video_size": f"{mode.width}x{mode.height}", "framerate": f"{mode.fps:g}"},
              {"video_size": f"{mode.width}x{mode.height}"}] if mode else []
     problem: Exception | None = None
-    for options in (*tries, {}):
+    for options in (*({**common, **t} for t in tries), {} if system() == "v4l2" else common):
         try:
-            return av.open(device.url, format=system(), options={**common, **options})
+            return av.open(device.url, format=system(), options=options)
         except (av.FFmpegError, OSError) as exc:
             problem = exc
+    if system() == "v4l2":
+        raise CameraError(f"{device.name} couldn't be opened. Something else may be using it, such as the PiPrompter. Only one can at a time") from problem
     raise CameraError(f"{device.name} couldn't be opened. Another program may be using it, or this computer's privacy settings "
                       f"may not let Multicam use the camera") from problem
 
@@ -611,7 +670,7 @@ def open_picture(device: Device, mode: Mode | None) -> Any:
 def open_sound(device: Device) -> Any:
     import av
 
-    return av.open(device.url, format=system(), options={"audio_buffer_size": "50"} if system() == "dshow" else {})
+    return av.open(device.url, format="alsa" if system() == "v4l2" else system(), options={"audio_buffer_size": "50"} if system() == "dshow" else {})
 
 
 class Session:
@@ -645,6 +704,8 @@ class Session:
                     for frame in frames:
                         if not hasattr(frame, "width"):
                             continue
+                        if self.last_picture is None and system() == "v4l2" and self.mode:      # the Pi's chip is tried now, not as a recording starts
+                            threading.Thread(target=encoder, args=(frame.width // 2 * 2, frame.height // 2 * 2, exact_rate(self.mode.fps)), daemon=True).start()
                         at = clock.at(None if frame.pts is None else float(frame.pts * frame.time_base), arrived)
                         self.last_picture, self.size = arrived, (frame.width, frame.height)
                         film = self.film
@@ -829,13 +890,13 @@ class WebcamCamera(Camera):
     def _sound_hint(self, chosen: str) -> str:
         mic = self._microphone()
         if chosen == OWN_MIC:
-            return f"Now {mic.name}" if mic else "No microphone was found"
+            return f"Now {mic.name}" if mic else "This camera has no microphone of its own" if self._microphones else "No microphone was found"
         return "" if mic or chosen == NO_SOUND else "It isn't plugged in"
 
     def _microphone(self) -> Device | None:
         chosen = str(self.options.get("sound") or OWN_MIC)
         if chosen == OWN_MIC:
-            return microphone_for(self._device.name if self._device else "", self._microphones)
+            return microphone_for(self._device.name if self._device else "", self._microphones, system() != "v4l2")
         return next((m for m in self._microphones if m.name == chosen), None)
 
     async def set_setting(self, key: str, value: str) -> str | None:
