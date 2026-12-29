@@ -300,10 +300,18 @@ function roomForm(r) {
   return el("form", { class: "light-form cam-form room-form", autocomplete: "off", onsubmit: async (e) => {
     e.preventDefault();
     const f = e.target.elements;
-    if (await roomChange({ room: { id: r.id, name: f.name.value, w: Number(f.w.value), d: Number(f.d.value), h: Number(f.h.value) } }, "The room is saved")) { room.size = false; renderLights(); }
+    if (await roomChange({ room: { id: r.id, name: f.name.value, w: Number(f.w.value), d: Number(f.d.value), h: Number(f.h.value), about: f.about.value } }, "The room is saved")) { room.size = false; renderLights(); }
   } }, room.rooms.length > 1 ? choiceOf("Room", room.rooms.map((o) => [o.id, o.name]), r.id, (id) => roomChange({ now: id })) : null,
   el("label", {}, "Name", el("input", { name: "name", maxlength: 40, required: "", value: r.name })),
   el("div", { class: "light-cut" }, size("w", "Width, metres", r.w), size("d", "Depth, metres", r.d), size("h", "Height, metres", r.h)),
+  el("label", {}, "Where things are, in your own words", el("textarea", { name: "about", rows: 3, maxlength: 2000, onchange: (e) => roomChange({ room: { id: r.id, about: e.target.value } }), placeholder: "The key light is front left, the window is on the left, and there's a strip along the shelf behind me." }, r.about || "")),
+  el("div", { class: "room-photos" }, (r.photos || []).map((p) => el("figure", {}, el("img", { src: `${BASE}/api/room/photos/${p}.jpg`, alt: `Photo of ${r.name}` }),
+    el("button", { class: "btn square", type: "button", "aria-label": "Remove this photo", onclick: async () => { if (await ask("Remove this photo? It can't be brought back.", "Remove")) lightsApi("DELETE", `/api/room/photos/${p}`); } }, icon("close"))))),
+  el("div", { class: "choices" }, (r.photos || []).length < 6 ? photoButton("Add a photo of the room", async (jpeg) => {
+    const sent = await fetch(`${BASE}/api/room/${r.id}/photos`, { method: "POST", headers: { "Content-Type": "image/jpeg" }, body: jpeg });
+    if (!sent.ok) toast((await sent.json().catch(() => ({}))).error || "Couldn't keep the photo", "error");
+  }, true) : null),
+  el("p", { class: "hint" }, "Then ask Claude, or the AI you connected: \"Set up my room\". It reads your words and photos and places everything, and you can drag what isn't right. An AI you connect can see these photos. Without one, drag things into place yourself."),
   el("div", { class: "choices" }, el("button", { class: "btn", type: "button", onclick: () => add("person", "", "Guest") }, icon("plus"), "A person"),
     el("button", { class: "btn", type: "button", onclick: () => add("camera", "", "Camera") }, icon("plus"), "Another camera"), el("button", { class: "btn", type: "button", onclick: () => add("room", "", "New room") }, icon("plus"), "Another room"),
     room.rooms.length > 1 ? el("button", { class: "btn", type: "button", onclick: () => roomChange({ remove: r.id }, `${r.name} is removed. Its lights still work`) }, "Remove this room") : null),
@@ -331,7 +339,7 @@ function wherePart(t) {
   };
   const r = roomHere(), who = room.things.filter((p) => p.kind === "person" && p.room === t.room && p !== t), aimed = canAim(t), light = lightOf(t.id), own = t.own;
   const away = t.room !== room.now ? el("button", { class: "btn", onclick: () => putThing(t.id, { room: room.now, x: r.w / 2, y: r.d / 2 }, `${t.name} is in ${r.name} now`) }, `Bring to ${r.name}`) : null;
-  return el("details", { class: "light-more room-where", ...(room.where ? { open: "" } : {}), ontoggle: (e) => { room.where = e.target.open; } }, el("summary", {}, "Where it is"),
+  return el("details", { class: "light-more room-where", ...(room.where ? { open: "" } : {}) }, el("summary", { onclick: (e) => { room.where = !e.target.closest("details").open; } }, "Where it is"),
     t.worn || t.kind === "person" ? null : slide("z", "Height", 0, r.h, 0.05, " m"), t.kind === "person" || aimed ? slide("yaw", "Turned", 0, 360, 1, "°") : null,
     aimed ? slide("tilt", "Tilted", -90, 60, 1, "°") : null, t.kind === "person" || t.worn ? null : slide("spread", t.kind === "camera" ? "How wide it sees" : "Spread", 5, 170, 1, "°"),
     t.kind === "strip" ? slide("len", "Length", 0.2, Math.max(r.w, r.d), 0.05, " m") : null,

@@ -1170,6 +1170,25 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
             """{things?, room?, now?, add?, remove?, group?, order?}: docs/lights.md. It says where things are; nothing real moves or is switched."""
             return await manager.room.change(await fields(request))
 
+        @routes.post("/api/room/{room}/photos")
+        @light_errors
+        async def room_photo_add(request: web.Request):
+            """A JPEG: a photo of that room. {photo: its id}"""
+            return {"photo": await manager.room.add_photo(request.match_info["room"], await request.read())}
+
+        @routes.get("/api/room/photos/{photo}.jpg")
+        async def room_photo(request: web.Request):
+            path = manager.room.photo(request.match_info["photo"])
+            if path is None:
+                raise web.HTTPNotFound(text="No photo")
+            return web.FileResponse(path, headers={"Cache-Control": "private, no-store"})
+
+        @routes.delete("/api/room/photos/{photo}")
+        @light_errors
+        async def room_photo_remove(request: web.Request):
+            """For good."""
+            await manager.room.remove_photo(request.match_info["photo"])
+
         @routes.post("/api/room/areas/{area}/go")
         @light_errors
         async def room_go(request: web.Request):

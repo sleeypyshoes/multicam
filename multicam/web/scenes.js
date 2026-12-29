@@ -211,11 +211,11 @@ async function saveScene(form, seconds, replace = false) {
 }
 
 /** A button that takes a photo with a phone, or picks one: made smaller here, and given as a JPEG. */
-function photoButton(name, take) {
-  const input = el("input", { type: "file", accept: "image/*", capture: "environment", class: "hidden" });
+function photoButton(name, take, pick = false) {      // pick: also one that was taken before. Smaller, as an AI is sent several
+  const input = el("input", { type: "file", accept: "image/*", ...(pick ? {} : { capture: "environment" }), class: "hidden" });
   input.onchange = async () => {
     try {
-      const bitmap = await createImageBitmap(input.files[0]), part = Math.min(1, 1920 / Math.max(bitmap.width, bitmap.height));
+      const bitmap = await createImageBitmap(input.files[0]), part = Math.min(1, (pick ? 1400 : 1920) / Math.max(bitmap.width, bitmap.height));
       const canvas = el("canvas", { width: Math.round(bitmap.width * part), height: Math.round(bitmap.height * part) });
       canvas.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
       await take(await new Promise((done) => canvas.toBlob(done, "image/jpeg", 0.85)));

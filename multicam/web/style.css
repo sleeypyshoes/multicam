@@ -1181,6 +1181,12 @@ html:not(.clean) .badge.held { display: none; }   /* the strip shows it */
 .light-head .room-shut { min-width: 48px; }
 .room-form { max-width: none; }
 .light-cards.room-side { display: flex; flex-direction: column; min-width: 0; container-type: inline-size; }
+.room-photos { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; }
+.room-photos figure { position: relative; margin: 0; }
+.room-photos img { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 8px; }
+.room-photos .btn { position: absolute; top: 4px; right: 4px; }
+.room-photos:empty { display: none; }
+.room-form textarea { width: 100%; padding: 10px 12px; font: inherit; font-size: 16px; color: var(--text); background: var(--raised-2); border: 1px solid var(--line); border-radius: var(--radius); }
 .room-area { position: absolute; min-height: 32px; padding: 2px 8px; border: 0; background: transparent; color: var(--accent-text); font: inherit; font-size: 14px; font-weight: 600; cursor: grab; touch-action: none; white-space: nowrap; }
 .room-map:not([data-view=top]) .room-area { transform: translate(-50%, -50%); }
 .room-area:is([aria-expanded=true], :hover) { text-decoration: underline; }

@@ -301,7 +301,7 @@ function addPart() {
 
 function renderLights() {
   // Nothing is rebuilt under a finger or while someone types; the next message after it catches up
-  const focus = document.activeElement, typing = focus?.closest?.("#lightSheet, #settingsPage") && /^(INPUT|SELECT)$/.test(focus.tagName) && focus.type !== "range";
+  const focus = document.activeElement, typing = focus?.closest?.("#lightSheet, #settingsPage") && /^(INPUT|SELECT|TEXTAREA)$/.test(focus.tagName) && focus.type !== "range";
   if (studio.dragging || kit.using || room.held) return;
   const form = [studio.naming, studio.adding?.key, studio.withPlugin, studio.renaming, studio.doing, studio.setup, studio.looksOpen, studio.homeOpen, studio.homeKey, studio.home?.linked, studio.homeBusy, shows.address === null, !!shows.found, shows.naming, batteries.open, batteries.draft.powers, batteries.looking, batteries.found?.map((f) => f.id)].join();
   if (typing && form === studio.form) return;

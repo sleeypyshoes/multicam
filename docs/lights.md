@@ -12,6 +12,9 @@ The map shows your room from above, in metres, with the lights, strips, cameras 
 - **Drag** anything to where it really is. Until then it has a dashed ring. The round handle turns it. The arrow keys move what's chosen.
 - **Drag an empty part** to spin the room round in 3D, and use the scroll wheel to zoom. **From the side**, dragging sets heights.
 - **Names** shows what everything is called. The button beside it sets the room's name and size, and adds people, cameras and other rooms.
+- **Setting it up**: press the button with the room's name for its size. There you can also say in your own words where things are, and add up to 6 photos
+  of the room. Then ask the AI you connected to "set up my room": it reads them and places everything, and you drag what isn't right. An AI you connect can
+  see these photos. They stay on this computer, and removing one deletes it.
 - **Undo on the map** takes back the last change to the map, up to 30 times. It never changes a light.
 - The small cards show each light and how bright it is. Press one for its controls, and **Where it is** for height, turn, tilt, spread and group.
   It says in words what the light does there, such as "Lights the presenter from the front".
@@ -164,6 +167,7 @@ over and gives each computer an address of its own ([carry.md](carry.md)).
 | `PUT /api/lights/places` | `{light id: [x, y]}`, or for a strip `[x, y, x, y]` from its first LED to its last. From 0 to 1, from the top left |
 | `GET /api/room` | `{rooms: [{id, name, w, d, h}], now, groups, things, areas: [{id, room, name, x, y, w, d, look, scene, lights, cameras}], at, back}`, also in the `/ws` snapshot and sent as `{type: "room"}`. In metres: `x` from the left, `y` from the back wall, `z` up. `yaw` 0 faces the back wall, 90 the right, 180 the front; `tilt` is up from level. A thing's `says` is what a light does there, in words |
 | `POST /api/room` | any of `{things: {id: {x, y, z, yaw, tilt, spread, len, point_at, room, worn, shown, pic, group, name}}, room, now, add: {room, area, person, camera or group}, area: {id, name, x, y, w, d, look, scene}, remove, group, order}`: all of it or none. `point_at` is the id of a thing, `worn` that of a person. Answers with `made`, the ids of what was added |
+| `POST /api/room/{id}/photos` | a JPEG of that room, up to 6 MB. `{photo: its id}`. `GET` and `DELETE /api/room/photos/{photo}` (`.jpg` for the picture). A room's `photos` are the ids, and its `about` is what the person said in words |
 | `POST /api/room/areas/{id}/go` | "We're at the table now". Answers with `{name, look, scene, on, off, live, notes}`: the names of the lights that came on and went off, and the camera that is live |
 | `POST /api/room/back` | the map as it was before the last change |
 | `POST /api/animations` | `{name, replace}` saves the one that is on, or `animation` if it is given; 409 if there is one of that name |

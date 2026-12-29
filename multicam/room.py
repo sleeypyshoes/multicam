@@ -8,9 +8,11 @@ Nothing here moves or switches a real thing: it only says where things are. Ligh
 
 from __future__ import annotations
 
+import asyncio
 import copy
 import math
 import uuid
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .lights import HOME, LightError, text
@@ -24,6 +26,7 @@ PLACE = {"x": (0, 40), "y": (0, 40), "z": (0, 12), "yaw": (0, 360), "tilt": (-90
 PICTURES = ("light", "softbox", "lamp", "ceiling", "strip")
 GROUPS = [{"id": "lights", "name": "Lights"}, {"id": "strips", "name": "LED strips"}, {"id": "cams", "name": "Cameras"}, {"id": "people", "name": "People"}]
 AREA = {"w": (0.3, 40.0, 1.2), "d": (0.3, 40.0, 0.8)}      # least, most, to begin with
+MOST_PHOTOS, MOST_BYTES, MOST_WORDS = 6, 6_000_000, 2000      # of a room
 EYES = 1.45      # how high a light is meant to look at a person
 Vec = tuple[float, float, float]
 
@@ -86,7 +89,7 @@ class Room:
         """As it is in config.json, or as it begins. A part that can't be read begins again, and what is in no room now is left out."""
         kept = self.m.config.get("room")
         kept = kept if isinstance(kept, dict) else {}
-        rooms = [r for r in map(self._read_room, self._list(kept, "rooms")) if r] or [{"id": "room", "name": "My room", **{k: v[2] for k, v in ROOM.items()}}]
+        rooms = [r for r in map(self._read_room, self._list(kept, "rooms")) if r] or self._begun()
         own = [{"id": str(o["id"]), "name": str(o["name"]), "kind": o["kind"]} for o in self._list(kept, "own") if o.get("id") and o.get("name") and o.get("kind") in ("person", "camera")] \
             if "own" in kept else [{"id": "me", "name": "Presenter", "kind": "person"}]
         groups = [{"id": str(g["id"]), "name": str(g["name"])} for g in self._list(kept, "groups") if g.get("id") and g.get("name")]
@@ -98,14 +101,19 @@ class Room:
                               "order": [str(i) for i in kept.get("order") or []] if isinstance(kept.get("order"), list) else []})
 
     @staticmethod
+    def _begun() -> list[dict[str, Any]]:
+        return [{"id": "room", "name": "My room", **{k: v[2] for k, v in ROOM.items()}, "about": "", "photos": []}]
+
+    @staticmethod
     def _list(kept: dict[str, Any], what: str) -> list[dict[str, Any]]:
         return [x for x in kept[what] if isinstance(x, dict)] if isinstance(kept.get(what), list) else []
 
     @staticmethod
     def _read_room(r: dict[str, Any]) -> dict[str, Any] | None:
         try:
-            return {"id": str(r["id"]), "name": text(r["name"], "A name"), **{k: number(r.get(k, start), low, high, k) for k, (low, high, start) in ROOM.items()}}
-        except (LightError, KeyError):
+            return {"id": str(r["id"]), "name": text(r["name"], "A name"), **{k: number(r.get(k, start), low, high, k) for k, (low, high, start) in ROOM.items()},
+                    "about": str(r.get("about") or "")[:MOST_WORDS], "photos": [p for p in r.get("photos") or [] if isinstance(p, str) and p.isalnum()][:MOST_PHOTOS]}
+        except (LightError, KeyError, TypeError):
             return None
 
     @staticmethod
@@ -227,6 +235,8 @@ class Room:
         kept = self._kept()
         things, rooms = self._all(kept), {r["id"]: r for r in kept["rooms"]}
         areas = [{**a, "lights": self._for(a, things, "light"), "cameras": self._for(a, things, "camera")} for a in kept["areas"]]
+        for r in kept["rooms"]:
+            r["photos"] = [p for p in r["photos"] if self._photo(p).is_file()]      # they stay on this computer when the rest goes along to another
         return {"areas": areas, "at": (self._at(self.presenter(things, kept["now"]), areas) or {}).get("id", ""), "rooms": kept["rooms"], "now": kept["now"], "groups": kept["groups"], "things": [{**t, "says": self.says(t, things, rooms[t["room"]])} for t in things], "back": len(self._back)}
 
     def changed(self) -> None:
@@ -298,7 +308,10 @@ class Room:
     async def put_back(self) -> None:
         if not self._back:
             raise LightError("Nothing to put back")
-        self._keep(self._back[-1]["room"])
+        was, photos = copy.deepcopy(self._back[-1]["room"]), {r["id"]: r["photos"] for r in self._kept()["rooms"]}
+        if any(photos.values()):      # its photos stay as they are now
+            was = {**(was or {}), "rooms": [{**r, "photos": photos.get(r["id"], r.get("photos") or [])} for r in (was or {}).get("rooms") or self._begun()]}
+        self._keep(was)
         self._back.pop()
         await self._tell_lights(self._kept(), None)
         self.changed()
@@ -319,7 +332,7 @@ class Room:
             raise LightError("That's as many as there can be")
         if what == "room":
             given = given if isinstance(given, dict) else {"name": given}
-            some.append({**new, "name": text(given.get("name"), "A name"), **{k: v[2] for k, v in ROOM.items()}})
+            some.append({**new, "name": text(given.get("name"), "A name"), **{k: v[2] for k, v in ROOM.items()}, "about": "", "photos": []})
             self._size(kept, {**given, "id": new["id"]})
             kept["now"] = new["id"]
         elif what == "area":
@@ -335,11 +348,15 @@ class Room:
         return new["id"]
 
     def _size(self, kept: dict[str, Any], given: Any) -> None:
-        if not isinstance(given, dict) or set(given) - {"id", "name", *ROOM}:
-            raise LightError("A room has a name, w, d and h, in metres")
+        if not isinstance(given, dict) or set(given) - {"id", "name", "about", *ROOM}:
+            raise LightError("A room has a name, w, d and h, in metres, and about, in words")
         room = self._one(kept["rooms"], given.get("id", kept["now"]), "room")
         if "name" in given:
             room["name"] = text(given["name"], "A name")
+        if "about" in given:
+            if not isinstance(given["about"], str) or len(given["about"]) > MOST_WORDS:
+                raise LightError(f"about is up to {MOST_WORDS} letters")
+            room["about"] = given["about"].strip()
         for k, (low, high, _) in ROOM.items():
             if k in given:
                 room[k] = number(given[k], low, high, {"w": "How wide", "d": "How deep", "h": "How high"}[k])
@@ -402,6 +419,47 @@ class Room:
         names = {x["id"]: x["name"] for x in lights.lights}
         return {"name": area["name"], "look": look["name"] if look else "", "scene": scene["name"] if scene else "", "on": [names[i] for i in on], "off": [names[i] for i in off],
                 "live": camera.name if camera else "", "notes": notes}
+
+    # ----- photos of it, for an AI to work out where things are ------------------------
+    def _photo(self, photo_id: str) -> Path:
+        return self.m.scenes.pictures / "room" / f"{photo_id}.jpg"
+
+    def photo(self, photo_id: str) -> Path | None:
+        kept = any(photo_id in r["photos"] for r in self._kept()["rooms"])
+        return path if kept and (path := self._photo(photo_id)).is_file() else None
+
+    async def add_photo(self, room_id: str, jpeg: bytes) -> str:
+        """Not something that Undo on the map takes back: only the person removes a photo."""
+        room, new = self._one(self._kept()["rooms"], room_id, "room"), uuid.uuid4().hex[:12]
+        if not jpeg.startswith(b"\xff\xd8") or len(jpeg) > MOST_BYTES:
+            raise LightError("That photo can't be used")
+        if len(room["photos"]) >= MOST_PHOTOS:
+            raise LightError(f"Up to {MOST_PHOTOS} photos of a room")
+
+        def write() -> None:
+            self._photo(new).parent.mkdir(parents=True, exist_ok=True)
+            self._photo(new).write_bytes(jpeg)
+        try:
+            await asyncio.to_thread(write)
+        except OSError as exc:
+            raise LightError("Couldn't save the photo on this computer. Is its disk full?") from exc
+        kept = self._kept()      # as it is by now
+        self._one(kept["rooms"], room_id, "room")["photos"].append(new)
+        self._keep(kept)
+        self.changed()
+        return new
+
+    async def remove_photo(self, photo_id: str) -> None:
+        """For good, and from every earlier map too."""
+        path = self.photo(photo_id)
+        if not path:
+            raise LightError("There is no such photo")
+        kept = self._kept()
+        for r in kept["rooms"]:
+            r["photos"] = [p for p in r["photos"] if p != photo_id]
+        self._keep(kept)
+        await asyncio.to_thread(path.unlink, missing_ok=True)
+        self.changed()
 
     def _put(self, kept: dict[str, Any], thing: str, given: Any) -> None:
         known = self._one(self._known(kept), thing, "thing in the room")

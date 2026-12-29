@@ -194,3 +194,26 @@ async def test_the_live_camera_goes_there_too(there):
     mgr.switcher.on = False
     assert (await mgr.room.go(table))["live"] == "" and len(cut) == 1
     mgr.cameras, mgr.switcher = real
+
+
+async def test_photos_and_words_for_an_ai(there):
+    """They are kept with their room, an undo of the map leaves them alone, and a removed one is gone for good."""
+    mgr, client, send, key = there
+    jpeg = b"\xff\xd8 a room"
+    await send({"room": {"about": " The window is on the left. ", "w": 5}})
+    first = (await (await client.post("/api/room/room/photos", data=jpeg)).json())["photo"]
+    room = lambda: mgr.room.to_dict()["rooms"][0]
+    assert room()["photos"] == [first] and room()["about"] == "The window is on the left."
+    got = await client.get(f"/api/room/photos/{first}.jpg")
+    assert got.status == 200 and await got.read() == jpeg
+    await client.post("/api/room/back")
+    assert room()["photos"] == [first] and room()["w"] == 4.2 and room()["about"] == ""
+    for path, body in (("room", b"GIF89a"), ("none", jpeg)):
+        assert (await client.post(f"/api/room/{path}/photos", data=body)).status == 400
+    for _ in range(5):
+        assert (await client.post("/api/room/room/photos", data=jpeg)).status == 200
+    assert (await client.post("/api/room/room/photos", data=jpeg)).status == 400      # six at most
+    kept = mgr.room.photo(first)
+    assert (await client.delete(f"/api/room/photos/{first}")).status == 200 and not kept.exists() and len(room()["photos"]) == 5
+    assert (await client.get(f"/api/room/photos/{first}.jpg")).status == 404 and (await client.delete(f"/api/room/photos/{first}")).status == 400
+    await send({"room": {"about": "x" * 2001}}, 400)
