@@ -2,7 +2,7 @@
 // The computer that runs Multicam talks to the lights (lights.py); this only shows and asks.
 "use strict";
 
-const studio = { lights: [], looks: [], batteries: [], low: null, doing: "", pretend: false, plugins: [], found: null, adding: null, withPlugin: "", naming: false, setup: false, dragging: "",
+const studio = { lights: [], looks: [], batteries: [], air: [], low: null, doing: "", pretend: false, plugins: [], found: null, adding: null, withPlugin: "", naming: false, setup: false, dragging: "",
   animations: [], animation: null, places: {}, back: 0,      // what shows.js draws
   home: null, homeOpen: false, homeKey: false, homeFound: null, homeBusy: "" };      // Home Assistant: {linked, url, problem}, and what is open of its part
 const lightsOpen = () => !$("#lightSheet").classList.contains("hidden");
@@ -22,7 +22,7 @@ function closeLights() {
 }
 function takeLights(msg) {
   const known = studio.batteries.map((b) => b.id);      // one that is added while it is low says so on its card
-  Object.assign(studio, { lights: msg.lights, looks: msg.looks, batteries: msg.batteries, doing: msg.doing, pretend: msg.pretend, plugins: msg.plugins || [], home: msg.home || null,
+  Object.assign(studio, { lights: msg.lights, looks: msg.looks, batteries: msg.batteries, air: msg.air || [], doing: msg.doing, pretend: msg.pretend, plugins: msg.plugins || [], home: msg.home || null,
     animations: msg.animations || [], animation: msg.animation || null, places: msg.places || {}, back: msg.back || 0 });
   // Said once when a battery gets low, on every page, and which battery that is: it may be on a shelf, far from any screen.
   // Those already low when the page opens only show here. One that isn't heard for a while and comes back as low was said already
@@ -103,7 +103,7 @@ function lookRows() {
   const projects = [...new Set(studio.looks.map((l) => l.project))].sort((a, b) => a.localeCompare(b));
   return projects.map((project) => el("div", { class: "look-group" }, el("span", { class: "hint" }, project || (projects.length > 1 ? "For any project" : "")),
     el("div", { class: changingLooks() ? "light-cards" : "choices" }, studio.looks.filter((l) => l.project === project).map((look) => changingLooks() ? lookCard(look)
-      : el("button", { class: "btn", onclick: () => lightsApi("POST", `/api/looks/${look.id}/use`, { seconds: lookSeconds() }) }, look.name)))));
+      : el("button", { class: "btn", onclick: async () => airNotes(await lightsApi("POST", `/api/looks/${look.id}/use`, { seconds: lookSeconds() })) }, look.name)))));
 }
 // How slowly a look comes when it is pressed here: this screen's own choice
 const LOOK_TIMES = [["0", "At once"], ["1", "Over 1 second"], ["3", "Over 3 seconds"], ["5", "Over 5 seconds"], ["10", "Over 10 seconds"], ["30", "Over 30 seconds"]];
@@ -132,7 +132,7 @@ async function lookAgain(look) {
 async function saveLook(form, replace = false) {
   const name = form.elements.look.value, project = form.elements.project.value;
   try {
-    await api("POST", "/api/looks", { name, project, replace });
+    await api("POST", "/api/looks", { name, project, replace, air: airTicked(form) });
   } catch (e) {
     if (e.data?.exists && await ask(`${e.message}. Replace it with how the lights are now?`, "Replace")) return saveLook(form, true);
     if (!e.data?.exists) toast(e.message, "error");
@@ -154,6 +154,7 @@ function lookForm() {
     el("label", {}, "Name of this look", el("input", { name: "look", maxlength: 40, required: "", placeholder: "e.g. Interview, Product" })),
     el("label", {}, "Project, if it is for one", el("input", { name: "project", maxlength: 40, list: "lookProjects" })),
     el("datalist", { id: "lookProjects" }, [...new Set(studio.looks.map((l) => l.project))].filter(Boolean).map((p) => el("option", { value: p }))),
+    studio.air.length ? el("fieldset", { class: "scene-keeps" }, el("legend", {}, "What this look sets, beside the lights"), airTicks()) : null,
     el("div", { class: "form-actions" }, el("button", { class: "btn quiet", type: "button", onclick: () => { studio.naming = false; renderLights(); } }, "Cancel"),
       el("button", { class: "btn primary", type: "submit" }, "Save look")));
 }
@@ -201,7 +202,7 @@ async function removeLight(light) {
 
 // ----- Home Assistant: connected once, then only what is picked here is ever used -----
 const HOME_ADDRESS = "http://homeassistant.local:8123";
-const HOME_CAN = { colour: "White and colour", white: "White, warm to cool", dim: "Brightness only", switch: "On and off only" };
+const HOME_CAN = { colour: "White and colour", white: "White, warm to cool", dim: "Brightness only", switch: "On and off only", blind: "Blind or curtain", fan: "Fan", air: "Air conditioning" };
 async function homeDo(busy, method, path, body) {
   Object.assign(studio, { homeBusy: busy });
   renderLights();
@@ -233,8 +234,8 @@ async function addFromHome(f) {
   renderLights();
 }
 async function unlinkHome() {
-  const its = studio.lights.filter((l) => l.home).length;
-  if (!await ask(`Disconnect Home Assistant? Its access key is deleted from this computer${its ? `, and its ${its === 1 ? "light leaves" : `${its} lights leave`} this page, your looks and your scenes` : ""}. Nothing changes in Home Assistant.`, "Disconnect")) return;
+  const its = studio.lights.filter((l) => l.home).length + studio.air.length;
+  if (!await ask(`Disconnect Home Assistant? Its access key is deleted from this computer${its ? `, and ${its === 1 ? "what you added from it leaves" : `the ${its} things you added from it leave`} this page, your looks and your scenes` : ""}. Nothing changes in Home Assistant.`, "Disconnect")) return;
   if (await homeDo("leaving", "DELETE", "")) Object.assign(studio, { homeOpen: false, homeFound: null });
   renderLights();
 }
@@ -263,11 +264,13 @@ function homePart() {
   f.added ? el("span", { class: "hint home-added" }, "Added") : el("button", { class: "btn", ...(studio.homeBusy ? { disabled: "" } : {}), "aria-label": `Add ${f.name}`, onclick: () => addFromHome(f) }, "Add"));
   const found = studio.homeFound || [];
   const rooms = (list) => [...new Set(list.map((f) => f.area))].flatMap((area) => [el("h4", {}, area || "No room"), ...list.filter((f) => f.area === area).map(row)]);
-  const lamps = found.filter((f) => !f.plug), plugs = found.filter((f) => f.plug);
+  const lamps = found.filter((f) => !f.plug && !f.air), air = found.filter((f) => f.air), plugs = found.filter((f) => f.plug);
   return [el("section", { class: "home-pick" }, el("h3", {}, "From Home Assistant"),
     el("p", { class: "hint" }, studio.homeBusy === "finding" ? "Looking…" : "Only what you add can be used here, in your scenes, or by an AI you've connected. The rest of your home is left alone."),
-    studio.homeFound && !found.length ? el("p", { class: "empty-note" }, "Home Assistant has no lights or plugs") : null,
+    studio.homeFound && !found.length ? el("p", { class: "empty-note" }, "Home Assistant has no lights, plugs, blinds or fans") : null,
     ...rooms(lamps),
+    air.length ? el("details", { ...(studio.homeAir ? { open: "" } : {}), ontoggle: (e) => { studio.homeAir = e.target.open; } }, el("summary", {}, "Blinds, fans and air conditioning"),
+      el("p", { class: "hint" }, "Garage doors, gates and doors are never listed. If a blind is missing, open it in Home Assistant and set Show as to Blind."), ...rooms(air)) : null,
     plugs.length ? el("details", { ...(studio.homePlugs ? { open: "" } : {}), ontoggle: (e) => { studio.homePlugs = e.target.open; } }, el("summary", {}, "Plugs and switches"),
       el("p", { class: "hint" }, "For a lamp on a smart plug. All off, and your scenes, switch it off too, so never add one that a computer or a drive is on."), ...rooms(plugs)) : null,
     el("div", { class: "choices" }, el("button", { class: "btn", onclick: () => { Object.assign(studio, { homeOpen: false, homeFound: null }); renderLights(); } }, "Done"),

@@ -11,6 +11,9 @@ const ROOM_PICS = {
   strip: '<path fill-rule="evenodd" d="M3.5 8h17A1.5 1.5 0 0 1 22 9.5v5a1.5 1.5 0 0 1-1.5 1.5h-17A1.5 1.5 0 0 1 2 14.5v-5A1.5 1.5 0 0 1 3.5 8zM5 10.5v3h3v-3zm5.5 0v3h3v-3zm5.5 0v3h3v-3z"/>',
   camera: '<path d="M8 2.5h8v6H8z"/><path d="M5 10h14a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2z"/>',
   person: '<path d="M12 3.200 14.200 6H9.800z"/><circle cx="12" cy="10.5" r="4.600"/><path d="M6 11.200C3 12.3 1.5 14.200 1.5 16.5 1.5 18.5 3 19.5 5 19.5h14c2 0 3.5-1 3.5-3 0-2.3-1.5-4.200-4.5-5.3-.3 3.100-2.900 5.5-6 5.5s-5.700-2.400-6-5.5z"/>',
+  blind: '<path d="M3 3h18v2.500H3zM4 7h16v2H4zM4 10.500h16v2H4zM4 14h16v2H4zM3 18h18v3H3z"/>',
+  fan: '<path d="M11 10.500C8 9 7 3 11.500 2.500 15 2.200 15 7 13 10.500zM13.500 11c1.500-3 7.500-4 8 .5.300 3.500-4.500 3.500-8 1.500zM13 13.500c3 1.500 4 7.500-.5 8-3.500.300-3.500-4.500-1.500-8zM10.500 13c-1.500 3-7.500 4-8-.5-.300-3.500 4.500-3.500 8-1.500z"/>',
+  air: '<path fill-rule="evenodd" d="M4 4h16a2 2 0 0 1 2 2v6H2V6a2 2 0 0 1 2-2zm1 5v1.500h14V9z"/><path d="M6 14h2v5H6zM11 14h2v7h-2zM16 14h2v5h-2z"/>',
   stand: '<circle cx="12" cy="7.5" r="4.5"/><path d="M3 21.5c0-5 3.5-8 9-8s9 3 9 8z"/>',
 };
 function roomPic(name, cls = "room-pic") {
@@ -56,6 +59,8 @@ class Solid {
     }
   }
   ball(p, r, c) { this.items.push({ faint: this.faint, near: this.depth(...p) + r, ball: p, r, c }); }
+  /** A flat spot on a ball whose middle is mid: only seen from its own side. */
+  dot(p, mid, r, c) { const n = Solid.unit(Solid.add(p, mid, -1)); if (Solid.dot(n, this.view) > 0.12) this.items.push({ faint: this.faint, near: this.depth(...mid) + 0.24, ps: [Solid.add(p, [0, 0, 1], -r), Solid.add(p, [0, 0, 1], r)], c, wide: r * 1.7, rod: true }); }
   rod(a, b, c, wide, glow) { this.items.push({ faint: this.faint, near: Math.max(this.depth(...a), this.depth(...b)) - 0.02, ps: [a, b], c, wide, rod: true, glow }); }
   stand(x, y, top, c) {
     const from = Math.min(0.42, top * 0.4);
@@ -88,14 +93,26 @@ class Solid {
 }
 
 // What the things are made of. These are drawings of real things, so they are the same in every theme
-const STUFF = { metal: "#8e89ab", dark: "#57526f", body: "#6d6788", skin: "#d9a383", cloth: "#7b6cf0", legs: "#4b4670", hair: "#4a3428", glass: "#241f36", unlit: "#3b3750" };
-/** One thing, standing where it is and pointing where it points (dir). lit: the colours it shows, or none when it is off. */
-function buildThing(S, t, height, dir, lit) {
-  const { metal, dark, body, skin, cloth, legs, hair, glass, unlit } = STUFF, A = Solid.add, up0 = [0, 0, 1];
+const STUFF = { metal: "#8e89ab", dark: "#57526f", body: "#6d6788", cloth: "#7b6cf0", soft: "#d8d2f5", glass: "#241f36", unlit: "#3b3750", white: "#edeaf8", frame: "#cfc9e8", day: "#a9cdf2", night: "#4a5570" };
+/** One thing, standing where it is and pointing where it points (dir). lit: the colours it shows, or none when it is off. open: of a blind, in 100. */
+function buildThing(S, t, height, dir, lit, open = 0) {
+  const { metal, dark, body, cloth, soft, glass, unlit, white, frame, day, night } = STUFF, A = Solid.add, up0 = [0, 0, 1];
   const p = [t.x, t.y, t.z], side = Solid.unit(Solid.cross(dir, Math.abs(dir[2]) > 0.95 ? [1, 0, 0] : up0)), up = Solid.cross(side, dir), cap = lit[0] || unlit;
   if (t.kind === "strip") {
     const along = Math.abs(dir[0]) > 0.7 ? 1 : 0, n = 26, at = (i) => { const q = [...p]; q[along] += (i / n - 0.5) * t.len; return q; };
     for (let i = 0; i < n; i++) S.rod(at(i + 0.12), at(i + 0.88), lit.length ? lit[Math.floor(i / n * lit.length)] : unlit, 0.035, lit.length > 0);
+  } else if (t.kind === "blind") {      // a window, with as many slats down as it is closed
+    const along = Math.abs(dir[0]) > 0.7 ? 1 : 0, h = Math.min(1.2, 2 * Math.min(t.z, height - t.z)), n = 14, at = (s, z) => { const q = [...p]; q[along] += s * t.len / 2; q[2] += z; return q; };
+    S.face([at(-1, -h / 2), at(1, -h / 2), at(1, h / 2), at(-1, h / 2)], A(p, dir, -1), open > 0 ? day : night);
+    for (let i = 0; i < n * (1 - open / 100); i++) S.rod(at(-0.97, h / 2 - (i + 0.5) * h / n), at(0.97, h / 2 - (i + 0.5) * h / n), white, 0.055);
+    for (const [a, b, c, d] of [[-1, -1, 1, -1], [1, -1, 1, 1], [1, 1, -1, 1], [-1, 1, -1, -1]]) S.rod(at(a, b * h / 2), at(c, d * h / 2), frame, 0.04);
+  } else if (t.kind === "fan") {
+    S.tube([t.x, t.y, 0], [t.x, t.y, 0.04], 0.17, 0.16, dark, { sides: 14 });
+    S.tube([t.x, t.y, 0.04], p, 0.018, 0.018, metal, { sides: 6 });
+    S.tube(A(p, dir, -0.06), A(p, dir, 0.05), 0.2, 0.22, body, { sides: 16 });
+    S.tube(A(p, dir, 0.05), A(p, dir, 0.07), 0.05, 0.05, white, { sides: 8 });
+  } else if (t.kind === "air") {
+    S.box(p, Solid.unit([dir[0], dir[1], 0]), side, up0, 0.2, 0.85, 0.28, white);
   } else if (t.pic === "light" || t.pic === "softbox") {
     S.stand(t.x, t.y, t.z - 0.05, metal);
     S.tube(A(p, dir, -0.2), A(p, dir, 0.02), 0.075, 0.075, body);
@@ -116,13 +133,13 @@ function buildThing(S, t, height, dir, lit) {
     S.box(p, dir, side, up, 0.12, 0.19, 0.14, dark);
     S.box(A(p, up, 0.085), dir, side, up, 0.08, 0.08, 0.04, dark);
     S.tube(A(p, dir, 0.05), A(p, dir, 0.2), 0.055, 0.06, body, { cap: glass, sides: 12 });
-  } else if (t.kind === "person") {
+  } else if (t.kind === "person") {      // nobody in particular: a round head, a body like a bean, and hands that float beside it
     const q = (s, f, z) => [t.x + side[0] * s + dir[0] * f, t.y + side[1] * s + dir[1] * f, z];
-    for (const s of [-0.09, 0.09]) { S.tube(q(s, 0, 0.03), q(s, 0, 0.86), 0.06, 0.085, legs, { sides: 8 }); S.box(q(s, 0.05, 0.03), dir, side, up0, 0.25, 0.1, 0.07, dark); }
-    for (const [from, to, r0, r1] of [[0.82, 1.16, 0.155, 0.17], [1.16, 1.42, 0.17, 0.2], [1.42, 1.47, 0.2, 0.08]]) S.tube(q(0, 0, from), q(0, 0, to), r0, r1, cloth, { sides: 12 });
-    for (const s of [-1, 1]) { S.tube(q(s * 0.22, 0, 1.38), q(s * 0.27, 0.03, 1.12), 0.05, 0.045, cloth, { sides: 7 }); S.tube(q(s * 0.27, 0.03, 1.12), q(s * 0.2, 0.24, 1.06), 0.042, 0.035, skin, { sides: 7 }); }
-    S.tube(q(0, 0, 1.46), q(0, 0, 1.53), 0.05, 0.05, skin, { sides: 8 });
-    S.ball(q(0, 0, 1.63), 0.115, skin);
-    S.ball(q(0, -0.025, 1.665), 0.112, hair);
+    for (const s of [-0.1, 0.1]) { S.tube(q(s, 0, 0.06), q(s, 0, 0.6), 0.062, 0.08, soft, { sides: 14 }); S.tube(q(s, -0.05, 0.045), q(s, 0.13, 0.045), 0.05, 0.045, soft, { sides: 10 }); }
+    const bean = [[0.54, 0.1], [0.57, 0.145], [0.63, 0.168], [0.74, 0.175], [0.88, 0.174], [1.02, 0.17], [1.13, 0.158], [1.21, 0.132], [1.27, 0.09], [1.3, 0.04]];
+    bean.slice(1).forEach(([z, r], i) => S.tube(q(0, 0, bean[i][0]), q(0, 0, z), bean[i][1], r, cloth, { sides: 28 }));
+    for (const s of [-1, 1]) S.ball(q(s * 0.27, 0.07, 0.84), 0.062, soft);
+    S.ball(q(0, 0, 1.52), 0.215, soft);
+    for (const s of [-0.075, 0.075]) S.dot(q(s, 0.2, 1.55), q(0, 0, 1.52), 0.024, dark);      // which way they look
   }
 }

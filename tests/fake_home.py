@@ -22,6 +22,14 @@ class FakeHome:
             "switch.softbox": ["off", {"friendly_name": "Softbox plug"}],
             "switch.drive": ["on", {"friendly_name": "Backup drive"}],
             "switch.strip_freeze": ["off", {"friendly_name": "LED strip Freeze"}],
+            "cover.window": ["open", {"friendly_name": "Window blind", "device_class": "blind", "current_position": 100, "supported_features": 15}],
+            "cover.curtain": ["open", {"friendly_name": "Curtain", "device_class": "curtain", "supported_features": 3}],
+            "cover.garage": ["closed", {"friendly_name": "Garage door", "device_class": "garage", "current_position": 0, "supported_features": 15}],
+            "cover.who_knows": ["closed", {"friendly_name": "Something that opens", "supported_features": 3}],
+            "fan.studio": ["off", {"friendly_name": "Studio fan", "percentage": 0, "percentage_step": 33.333333, "supported_features": 49}],
+            "climate.studio": ["off", {"friendly_name": "Air conditioning", "hvac_modes": ["off", "cool", "fan_only"], "min_temp": 16, "max_temp": 30, "target_temp_step": 0.5, "temperature": 21,
+                                       "current_temperature": 24.5, "supported_features": 385}],
+            "climate.heating": ["heat", {"friendly_name": "Heating", "hvac_modes": ["off", "heat"], "min_temp": 5, "max_temp": 30, "temperature": 19, "supported_features": 385}],
             "lock.front_door": ["locked", {"friendly_name": "Front door"}],
         }
         self.calls = []            # (service, entity, data) in the order they came
@@ -29,6 +37,8 @@ class FakeHome:
         self.asked_for = []        # what each subscription named
         self.tries = 0             # keys that were sent
         self.slow = 0.0
+        self.stuck = set()         # blinds that take the command and don't move
+        self.travel = 0.05         # seconds a blind takes
         self.wled = ""             # where a WLED controller is, for its strip: light.wled_1 and the light for all of its strips together
 
     def with_wled(self, url):
@@ -96,6 +106,21 @@ class FakeHome:
             await ws.send_json({"id": m["id"], "type": "result", "success": False, "error": {"code": "unknown_command", "message": "Unknown command."}})
 
     async def obey(self, entity, service, data):
+        domain = entity.split(".")[0]
+        if domain == "cover":
+            if entity in self.stuck or service == "stop_cover":
+                return
+            has, was = "current_position" in self.states[entity][1], self.states[entity][1].get("current_position", 0)
+            to = {"open_cover": 100, "close_cover": 0}.get(service, data.get("position"))
+            await self.now(entity, "opening" if to > was else "closing", {})
+            await asyncio.sleep(self.travel)
+            return await self.now(entity, "open" if to else "closed", {"current_position": to} if has else {})
+        if domain == "fan":
+            speed = data.get("percentage", 33) if service != "turn_off" else 0
+            return await self.now(entity, "on" if speed else "off", {"percentage": speed})
+        if domain == "climate":
+            state = {"set_hvac_mode": data.get("hvac_mode"), "turn_on": "cool", "turn_off": "off"}.get(service, self.states[entity][0])
+            return await self.now(entity, state, {"temperature": data["temperature"]} if "temperature" in data else {})
         if service == "turn_off":
             return await self.now(entity, "off", OFF if entity.startswith("light.") else {})
         new = {}
@@ -134,4 +159,5 @@ if __name__ == "__main__":
     home = FakeHome()
     if len(sys.argv) > 2:
         home.with_wled(sys.argv[2])
+    home.travel = 1.5
     web.run_app(home.app(), host="127.0.0.1", port=int(sys.argv[1]) if len(sys.argv) > 1 else 8124)

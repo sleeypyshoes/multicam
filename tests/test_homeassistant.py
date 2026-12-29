@@ -83,6 +83,8 @@ async def test_the_list_to_pick_from(house, tmp_path):
     assert [(f["name"], f["area"], f["kind"], f["plug"], f["away"], f["added"]) for f in found] == [
         ("Hall", "Hallway", "dim", False, False, True), ("LED strip", "Studio", "colour", False, False, False),
         ("Desk lamp", "", "colour", False, False, False), ("Old lamp", "", "dim", False, True, False),
+        ("Air conditioning", "", "air", False, False, False), ("Curtain", "", "blind", False, False, False), ("Studio fan", "", "fan", False, False, False),
+        ("Window blind", "", "blind", False, False, False),
         ("Backup drive", "", "switch", True, False, False), ("Softbox plug", "", "switch", True, False, False)]
     with pytest.raises(LightError, match="already"):
         await lights.add_home("light.hall")

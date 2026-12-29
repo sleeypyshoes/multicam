@@ -121,7 +121,7 @@ def from_another_website(request: web.Request) -> bool:
     return not theirs or not (theirs in ours or (theirs in LOCAL_NAMES and ours & LOCAL_NAMES))
 
 
-CARRIED = re.compile(r"/api/(lights|looks|animations|removed|batteries|kit|moves|scenes|room)(/|$)|/api/cameras$")
+CARRIED = re.compile(r"/api/(lights|air|looks|animations|removed|batteries|kit|moves|scenes|room)(/|$)|/api/cameras$")
 
 
 @web.middleware
@@ -1159,6 +1159,23 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
             await lights.put_places(given)
             await manager.room.from_places(list(given))
 
+        @routes.post("/api/air/{air_id}/state")
+        @light_errors
+        async def air_state(request: web.Request):
+            """A blind: {open: 0 to 100} or {stop: true}. A fan: {on, speed}. Air conditioning: {on, mode, temp}. {type: "lights"} on /ws says how it went."""
+            lights.air.set(request.match_info["air_id"], await fields(request))
+
+        @routes.patch("/api/air/{air_id}")
+        @light_errors
+        async def air_rename(request: web.Request):
+            await lights.air.rename(request.match_info["air_id"], (await fields(request)).get("name"))
+
+        @routes.delete("/api/air/{air_id}")
+        @light_errors
+        async def air_remove(request: web.Request):
+            """It stays in Home Assistant, and as it is."""
+            await lights.air.remove(request.match_info["air_id"])
+
         # The room (room.py): where the lights, cameras and people are, in metres
         @routes.get("/api/room")
         async def room_state(_request):
@@ -1274,18 +1291,18 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
         @routes.post("/api/looks")
         @light_errors
         async def looks_save(request: web.Request):
-            """{name, project?, replace?}: how every light is set now. 409 with exists: true if there is one of that name. {scene, name?}: the lights of a scene."""
+            """{name, project?, replace?, air?: the ids of the blinds, fans and air conditioners in it}: how every light is set now. 409 with exists: true if there is one of that name. {scene, name?}: the lights of a scene."""
             data = await fields(request)
             if data.get("scene") and manager.scenes:
                 return {"id": (await lights.look_from(manager.scenes.get(data["scene"]), data.get("name")))["id"]}
-            return {"id": (await lights.save_look(data.get("name"), data.get("project"), data.get("replace") is True))["id"]}
+            return {"id": (await lights.save_look(data.get("name"), data.get("project"), data.get("replace") is True, air=data.get("air")))["id"]}
 
         @routes.post("/api/looks/{look_id}/use")
         @light_errors
         async def looks_use(request: web.Request):
             data = await request.json() if request.can_read_body else {}
             data = data if isinstance(data, dict) else {}
-            lights.use_look(request.match_info["look_id"], data.get("seconds") or 0, data.get("only", False))
+            return {"notes": lights.use_look(request.match_info["look_id"], data.get("seconds") or 0, data.get("only", False))}
 
         @routes.post("/api/looks/{look_id}/copy")
         @light_errors

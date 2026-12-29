@@ -11,7 +11,8 @@ const thingOf = (id) => room.things.find((t) => t.id === id);
 const lightOf = (id) => studio.lights.find((l) => l.id === id);
 const roomView = () => (room.el > 84 ? "top" : room.el < 10 ? "side" : "turned");
 const pointing = (yaw, tilt) => { const c = Math.cos(tilt * RAD); return [Math.sin(yaw * RAD) * c, -Math.cos(yaw * RAD) * c, Math.sin(tilt * RAD)]; };
-const heading = (t) => pointing(t.yaw, t.kind === "person" || t.kind === "strip" ? 0 : t.tilt);
+const heading = (t) => pointing(t.yaw, t.kind === "person" || flat(t) ? 0 : t.tilt);
+const flat = (t) => t.kind === "strip" || t.kind === "blind";      // along a wall: a line on the map, with no icon
 
 function takeRoom(msg) {
   if (!msg || room.held) return;      // nothing jumps under a finger; what it does is sent when it lets go
@@ -43,12 +44,14 @@ const warmHex = (k) => `#${warmth(k).match(/\d+/g).map((v) => hex2(Number(v))).j
 const shownLook = () => studio.looks.find((l) => l.id === room.look);
 const onMapNow = (light) => shownLook()?.lights[light.id] || light.state;
 function shines(t, now = false) {      // the colours it gives on the map, or really: none when it is off
+  if (t.kind === "blind") return blindAt(t, now) > 0 ? [warmHex(8000)] : [];      // daylight
   const light = lightOf(t.id), s = light && (now ? light.state : onMapNow(light));
   if (!s?.on) return [];
   const effect = s.effect;
   return [lightHex(light, s), ...(t.kind === "strip" && effect?.name && effect.name !== "Solid" ? effect.colours.filter((c) => c !== "#000000") : [])];
 }
-const strength = (light) => (light.kind === "switch" ? 100 : onMapNow(light).brightness);
+const blindAt = (t, now = false) => (!now && shownLook()?.air?.[t.id] || airOf(t.id)?.state)?.open || 0;
+const strength = (t, light = lightOf(t.id)) => (t.kind === "blind" ? blindAt(t) * 0.35 : light.kind === "switch" ? 100 : onMapNow(light).brightness);
 
 // ---- Room and screen. x goes right, y from the back wall to the front, z up, in metres. az turns the room, el is how far up it is seen from
 function roomFrame() {
@@ -82,7 +85,7 @@ function turnRoom(az, el) {      // goes there by turning, the short way round
 /** Where the light of t ends: on the first wall, floor or ceiling it meets, as an outline on the screen. */
 function beamOf(t, f) {
   const r = f.r, n = heading(t), u = Solid.unit(Solid.cross(n, Math.abs(n[2]) > 0.95 ? [1, 0, 0] : [0, 0, 1])), w = Solid.cross(u, n), half = (t.spread / 2) * RAD, points = [];
-  const along = Math.abs(n[0]) > 0.7 ? "y" : "x", from = t.kind === "strip" ? [-1, 1].map((s) => ({ ...t, [along]: t[along] + s * t.len / 2 })) : [t];
+  const along = Math.abs(n[0]) > 0.7 ? "y" : "x", from = flat(t) ? [-1, 1].map((s) => ({ ...t, [along]: t[along] + s * t.len / 2 })) : [t];
   for (const o of from) {
     const p = [o.x, o.y, o.z];
     points.push(p);
@@ -135,7 +138,7 @@ function paintRoom() {
   for (const t of things) {
     const lit = shines(t);
     if (!lit.length) continue;
-    const [x, y] = at(t.x, t.y, t.z), strong = (0.16 + strength(lightOf(t.id)) / 200) * (chosen && chosen !== t ? 0.65 : 1), far = (t.kind === "strip" ? 0.34 : 0.62) * ROOM_W, glow = g.createRadialGradient(x, y, 0, x, y, far);
+    const [x, y] = at(t.x, t.y, t.z), strong = (0.16 + strength(t) / 200) * (chosen && chosen !== t ? 0.65 : 1), far = (flat(t) ? 0.34 : 0.62) * ROOM_W, glow = g.createRadialGradient(x, y, 0, x, y, far);
     for (const [where, part] of [[0, strong], [0.55, strong * 0.38], [1, 0.03]]) glow.addColorStop(where, lit[0] + hex2(part * 255));
     path(beamOf(t, f));
     g.fillStyle = glow;
@@ -144,7 +147,7 @@ function paintRoom() {
   line(floor, "--line", 6);
   for (const t of things) if (t.kind === "camera" && !t.worn && (t === chosen || view === "top")) line(beamOf(t, f), "--muted", 2, [3, 8]);
   if (view === "top") {
-    for (const t of things.filter((o) => o.kind === "strip")) {
+    for (const t of things.filter(flat)) {
       const a = Math.abs(heading(t)[0]) > 0.7 ? [0, 1] : [1, 0], end = (s) => at(t.x + a[0] * s * t.len / 2, t.y + a[1] * s * t.len / 2, t.z);
       path([end(-1), end(1)], false);
       Object.assign(g, { strokeStyle: shines(t)[0] || colour("--muted"), lineWidth: 9, lineCap: "round" });
@@ -153,11 +156,11 @@ function paintRoom() {
     }
   } else {
     const S = new Solid(at, (x, y, z) => nearness(x, y, z, f), [-f.sa * f.ce, f.ca * f.ce, f.se], Solid.unit([0.35 - f.sa * 0.5, 0.2 + f.ca * 0.5, 0.9]));
-    for (const t of things) buildThing(S, t, r.h, heading(t), shines(t));
+    for (const t of things) buildThing(S, t, r.h, heading(t), shines(t), t.kind === "blind" ? blindAt(t) : 0);
     S.draw(g, f.k);
   }
   if (chosen && chosen.kind !== "person") {
-    if (chosen.kind !== "camera") line(beamOf(chosen, f), "--accent-text", 2);
+    if (!["camera", "fan", "air"].includes(chosen.kind)) line(beamOf(chosen, f), "--accent-text", 2);
     if (view !== "top") line([at(chosen.x, chosen.y, chosen.z), at(chosen.x, chosen.y)], "--accent-text", 2, [4, 6], false);
     if (canAim(chosen)) line([at(chosen.x, chosen.y, chosen.z), aimTip(chosen, f)], "--accent-text", 3, [], false);
   }
@@ -169,7 +172,7 @@ function paintRoom() {
   }
 }
 const areasHere = () => room.areas.filter((a) => a.room === room.now);
-const canAim = (t) => t.kind !== "strip" && t.kind !== "person" && t.pic !== "ceiling" && !t.worn;
+const canAim = (t) => !flat(t) && t.kind !== "air" && t.kind !== "person" && t.pic !== "ceiling" && !t.worn;
 function aimTip(t, f) {
   const side = roomView() === "side", n = pointing(t.yaw, side ? t.tilt : 0), far = side ? 0.6 / Math.max(0.35, Math.hypot(n[1], n[2])) : 0.72;
   return onScreen(t.x + n[0] * far, t.y + n[1] * far, t.z + n[2] * far, f);
@@ -219,7 +222,7 @@ function holdRoom(e, held) {
       else if (held.does === "aim") t.yaw = Math.round((Math.atan2(q.x - t.x, t.y - q.y) / RAD + 360) % 360);
       else {
         Object.assign(t, { x: within(q.x, 0.04, r.w - 0.04), y: within(q.y, 0.04, r.d - 0.04), ...(side && t.kind !== "person" ? { z: within(q.z, 0.05, r.h - 0.05) } : {}) });
-        if (t.kind === "strip" && !side) Object.assign(t, [[q.x, { x: 0.04, yaw: 90 }], [r.w - q.x, { x: r.w - 0.04, yaw: 270 }], [q.y, { y: 0.05, yaw: 180 }], [r.d - q.y, { y: r.d - 0.05, yaw: 0 }]].sort((a, b) => a[0] - b[0])[0][1]);
+        if (flat(t) && !side) Object.assign(t, [[q.x, { x: 0.04, yaw: 90 }], [r.w - q.x, { x: r.w - 0.04, yaw: 270 }], [q.y, { y: 0.05, yaw: 180 }], [r.d - q.y, { y: r.d - 0.05, yaw: 0 }]].sort((a, b) => a[0] - b[0])[0][1]);
       }
     }
     drawRoom();
@@ -236,7 +239,7 @@ function holdRoom(e, held) {
     if (held.does === "aim") { putThing(t.id, roomView() === "side" ? { tilt: t.tilt } : { yaw: t.yaw }, `${t.name} is turned on the map`); return; }
     const who = t.kind === "camera" && roomWearer(t), round = (v) => Math.round(v * 100) / 100;
     if (who) { putThing(t.id, { worn: who.id }, `${who.name} wears ${t.name} now. It goes where they go`); return; }
-    putThing(t.id, { room: room.now, x: round(t.x), y: round(t.y), ...(t.kind === "person" ? {} : { z: round(t.z) }), ...(t.kind === "strip" ? { yaw: t.yaw } : {}), ...(held.off ? { worn: "", tilt: 0 } : {}) },
+    putThing(t.id, { room: room.now, x: round(t.x), y: round(t.y), ...(t.kind === "person" ? {} : { z: round(t.z) }), ...(flat(t) ? { yaw: t.yaw } : {}), ...(held.off ? { worn: "", tilt: 0 } : {}) },
       held.off ? `${t.name} is off again` : `${t.name}: ${t.y.toFixed(1)} m from the back wall${t.kind === "person" ? "" : `, ${t.z.toFixed(1)} m up`}`);
   };
   for (const [type, does] of [["pointermove", move], ["pointerup", end], ["pointercancel", end]]) window.addEventListener(type, does);
@@ -270,12 +273,12 @@ function openThing(id) {
 function mapPart() {
   const view = (name, words, az, height) => el("button", { class: "btn toggle", "data-view-is": name, "aria-pressed": "false", onclick: () => turnRoom(az, height) }, words);
   const pin = (t) => {
-    const lit = shines(t), node = el("button", { class: `room-pin${t.id === room.open ? " on" : ""}${t.worn ? " worn" : ""}${t.kind === "strip" ? " bare" : ""}${t.placed || t.kind === "person" ? "" : " unplaced"}`, "data-pin": t.id, "aria-pressed": String(t.id === room.open), "aria-label": t.name,
+    const lit = shines(t), node = el("button", { class: `room-pin${t.id === room.open ? " on" : ""}${t.worn ? " worn" : ""}${flat(t) ? " bare" : ""}${t.placed || t.kind === "person" ? "" : " unplaced"}`, "data-pin": t.id, "aria-pressed": String(t.id === room.open), "aria-label": t.name,
       onclick: () => { if (!room.dragged) openThing(t.id); }, onpointerdown: (e) => holdRoom(e, { does: "move", id: t.id }), onkeydown: (e) => nudge(e, t) }, roomPic(t.pic), el("span", {}, t.name));
     if (lit.length) node.style.color = lit[0];
     return node;
   };
-  const chosen = onMap().find((t) => t.id === room.open), waiting = room.things.filter((t) => !t.placed && t.kind !== "person" && t.room === room.now);
+  const chosen = onMap().find((t) => t.id === room.open), waiting = room.things.filter((t) => !t.placed && t.shown && t.kind !== "person" && t.room === room.now);
   const canvas = el("canvas", { id: "roomCanvas", "aria-hidden": "true" });
   const map = el("div", { class: `room-map${room.names ? " names" : ""}`, role: "group", "aria-label": "Map of the room. Drag it to spin round", onpointerdown: (e) => holdRoom(e, { does: "turn" }) }, canvas,
     areasHere().map((a) => el("button", { class: `room-area${a.id === room.at ? " on" : ""}`, "data-area": a.id, "aria-label": `${a.name}, an area. Press to change it`, "aria-expanded": String(a.id === room.area), onpointerdown: (e) => holdRoom(e, { does: "area", id: a.id }),
@@ -322,13 +325,15 @@ function roomForm(r) {
 function smallSays(t) {
   const light = lightOf(t.id);
   if (light) return !light.state.on ? "Off" : light.kind === "switch" ? "On" : `${light.state.brightness}%`;
+  const air = airOf(t.id);
+  if (air) return airSays(air);
   return t.worn ? "Worn" : "";
 }
 function smallCard(t) {
-  const light = lightOf(t.id), lit = shines(t, true), battery = batteryOn(t.id), pic = roomPic(t.pic === "person" ? "stand" : t.pic);
+  const light = lightOf(t.id), air = airOf(t.id), lit = shines(t, true), battery = batteryOn(t.id), pic = roomPic(t.pic === "person" ? "stand" : t.pic);
   if (lit.length) pic.style.color = lit[0];
-  return el("button", { class: `room-card${light && !light.state.on ? " off" : ""}`, "data-thing": t.id, "aria-expanded": "false", onclick: () => openThing(t.id) }, pic, smallSays(t) ? el("b", {}, smallSays(t)) : null, el("span", {}, t.name),
-    battery?.at ? el("small", { class: battery.low ? "light-problem" : "" }, `Battery ${battery.percent}%`) : null, light?.problem ? el("small", { class: "light-problem" }, "Not answering") : null);
+  return el("button", { class: `room-card${light && !light.state.on || air && !airOn(air) ? " off" : ""}`, "data-thing": t.id, "aria-expanded": "false", onclick: () => openThing(t.id) }, pic, smallSays(t) ? el("b", {}, smallSays(t)) : null, el("span", {}, t.name),
+    battery?.at ? el("small", { class: battery.low ? "light-problem" : "" }, `Battery ${battery.percent}%`) : null, light?.problem || air?.problem ? el("small", { class: "light-problem" }, air?.state ? "Look at this" : "Not answering") : air && airMoves(air) ? el("small", {}, airMoves(air)) : null);
 }
 function wherePart(t) {
   const send = (key) => (v) => { t[key] = v; room.held = room.held || { does: "slide" }; drawRoom(); };
@@ -341,8 +346,8 @@ function wherePart(t) {
   const away = t.room !== room.now ? el("button", { class: "btn", onclick: () => putThing(t.id, { room: room.now, x: r.w / 2, y: r.d / 2 }, `${t.name} is in ${r.name} now`) }, `Bring to ${r.name}`) : null;
   return el("details", { class: "light-more room-where", ...(room.where ? { open: "" } : {}) }, el("summary", { onclick: (e) => { room.where = !e.target.closest("details").open; } }, "Where it is"),
     t.worn || t.kind === "person" ? null : slide("z", "Height", 0, r.h, 0.05, " m"), t.kind === "person" || aimed ? slide("yaw", "Turned", 0, 360, 1, "°") : null,
-    aimed ? slide("tilt", "Tilted", -90, 60, 1, "°") : null, t.kind === "person" || t.worn ? null : slide("spread", t.kind === "camera" ? "How wide it sees" : "Spread", 5, 170, 1, "°"),
-    t.kind === "strip" ? slide("len", "Length", 0.2, Math.max(r.w, r.d), 0.05, " m") : null,
+    aimed ? slide("tilt", "Tilted", -90, 60, 1, "°") : null, t.kind === "person" || t.worn || t.kind === "fan" || t.kind === "air" ? null : slide("spread", t.kind === "camera" ? "How wide it sees" : "Spread", 5, 170, 1, "°"),
+    flat(t) ? slide("len", t.kind === "blind" ? "Width" : "Length", 0.2, Math.max(r.w, r.d), 0.05, " m") : null,
     light && t.kind === "light" ? choiceOf("Drawn as", [["light", "Studio light"], ["softbox", "Softbox"], ["lamp", "Lamp"], ["ceiling", "Ceiling light"]], t.pic, (pic) => putThing(t.id, { pic })) : null,
     choiceOf("Group", room.groups.map((g) => [g.id, g.name]), t.group, (group) => putThing(t.id, { group })),
     el("div", { class: "choices" }, ...(aimed ? who.map((p) => el("button", { class: "btn", onclick: () => putThing(t.id, { point_at: p.id }, `${t.name} points at ${p.name} on the map. Turn the real one to match`) }, `Point at ${p.name}`)) : []),
@@ -352,7 +357,7 @@ function wherePart(t) {
       own ? el("button", { class: "btn", onclick: () => { room.open = ""; roomChange({ remove: t.id }, `${t.name} is removed`); } }, "Remove") : null));
 }
 function openCard(t) {
-  const light = lightOf(t.id), card = light ? lightCard(light) : el("section", { class: "light-card" }, el("div", { class: "light-head" }, el("div", {}, el("b", {}, t.name), chargeOf(t.id))));
+  const light = lightOf(t.id), air = airOf(t.id), card = light ? lightCard(light) : air ? airCard(air) : el("section", { class: "light-card" }, el("div", { class: "light-head" }, el("div", {}, el("b", {}, t.name), chargeOf(t.id))));
   if (t.own) card.append(el("form", { class: "scene-rename", autocomplete: "off", onsubmit: (e) => { e.preventDefault(); putThing(t.id, { name: e.target.elements.name.value }, "Renamed"); } },
     el("input", { name: "name", maxlength: 40, required: "", value: t.name, "aria-label": `Name of ${t.name}` }), el("button", { class: "btn", type: "submit" }, "Rename")));
   card.classList.add("room-open");
@@ -361,6 +366,7 @@ function openCard(t) {
   const pic = card.querySelector(".room-shut");
   if (shines(t, true).length) pic.style.color = shines(t, true)[0];
   if (light && studio.lights.length > 1) card.append(el("div", { class: "choices" }, el("button", { class: "btn", onclick: () => lightsApi("POST", "/api/lights/all", { only: [light.id] }) }, "All off except this")));
+  if (air) card.append(airNameForm(air));
   if (t.says) card.append(el("p", { class: "hint room-says" }, t.says));
   card.append(wherePart(t));
   return card;
@@ -424,10 +430,12 @@ function lookPart() {
   if (!look) return [pick];
   const inIt = studio.lights.filter((l) => look.lights[l.id]), others = studio.lights.filter((l) => !look.lights[l.id] && l.state.on);
   const other = inIt.filter((l) => howLit(l, look.lights[l.id]) !== howLit(l, l.state) || (l.state.on && lightHex(l, look.lights[l.id]) !== lightHex(l))), same = inIt.length - other.length;
-  const go = async (only) => { if (await lightsApi("POST", `/api/looks/${look.id}/use`, { seconds: lookSeconds(), ...(only ? { only } : {}) })) { show(""); toast(only ? `${look.name}, and nothing else` : look.name, "ok"); } };
+  const air = studio.air.filter((x) => look.air?.[x.id] && !sameAir(x, look.air[x.id]));
+  const go = async (only) => { const done = await lightsApi("POST", `/api/looks/${look.id}/use`, { seconds: lookSeconds(), ...(only ? { only } : {}) }); if (done) { airNotes(done); show(""); toast(only ? `${look.name}, and nothing else` : look.name, "ok"); } };
   return [pick, el("section", { class: "light-card room-look", "aria-label": `What ${look.name} would change` }, el("b", {}, `${look.name}, before you go to it`),
     el("p", { class: "hint" }, "Only the map shows it. Nothing in the room has changed."),
-    el("ul", {}, other.map((l) => { const to = look.lights[l.id], dot = el("i", { "aria-hidden": "true" }); if (to.on) dot.style.background = lightHex(l, to); return el("li", {}, dot, el("span", {}, el("b", {}, l.name), `: ${howLit(l, to)}`), el("small", { class: "hint" }, `Now ${howLit(l, l.state)}`)); })),
+    el("ul", {}, other.map((l) => { const to = look.lights[l.id], dot = el("i", { "aria-hidden": "true" }); if (to.on) dot.style.background = lightHex(l, to); return el("li", {}, dot, el("span", {}, el("b", {}, l.name), `: ${howLit(l, to)}`), el("small", { class: "hint" }, `Now ${howLit(l, l.state)}`)); }),
+      air.map((x) => el("li", {}, el("i", { "aria-hidden": "true" }), el("span", {}, el("b", {}, x.name), `: ${airSays(x, true, look.air[x.id])}`), el("small", { class: "hint" }, x.state ? `Now ${airSays(x, true)}` : "Not answering")))),
     same ? el("p", { class: "hint" }, !other.length ? "The lights in it are like this already." : `${same === 1 ? "1 light stays" : `${same} lights stay`} as ${same === 1 ? "it is" : "they are"}.`) : null,
     look.animation ? el("p", { class: "hint" }, "Its animation starts when you go to it. The map doesn't show that.") : null,
     others.length ? el("p", { class: "hint" }, `Not in this look, and on now: ${others.map((l) => l.name).join(", ")}.`) : null,
@@ -435,7 +443,7 @@ function lookPart() {
       el("button", { class: "btn quiet", onclick: () => show("") }, "Stop showing it")))];
 }
 /** What the cards show, so that they are only drawn again when that changes. */
-const roomShows = () => [room.things, room.groups, room.now, room.open, room.shut, room.names, room.size, room.rooms, room.back, room.areas, room.at, room.area, (scenes.all || []).map((s) => [s.id, s.name]), room.look, studio.looks, studio.lights.map((l) => [l.id, l.state, l.kind])];
+const roomShows = () => [room.things, room.groups, room.now, room.open, room.shut, room.names, room.size, room.rooms, room.back, room.areas, room.at, room.area, (scenes.all || []).map((s) => [s.id, s.name]), room.look, studio.looks, studio.air, studio.lights.map((l) => [l.id, l.state, l.kind])];
 function renderRoom() {
   const there = !studio.setup && room.things.some((t) => t.kind !== "person");
   $("#roomMap").classList.toggle("hidden", !there);

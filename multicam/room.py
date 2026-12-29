@@ -24,7 +24,7 @@ MOST_BACK, MOST = 30, 60       # changes that can be put back; rooms, people or 
 ROOM = {"w": (1.0, 40.0, 4.2), "d": (1.0, 40.0, 3.6), "h": (1.8, 12.0, 2.4)}       # least, most, to begin with
 PLACE = {"x": (0, 40), "y": (0, 40), "z": (0, 12), "yaw": (0, 360), "tilt": (-90, 90), "spread": (5, 170), "len": (0.1, 20)}
 PICTURES = ("light", "softbox", "lamp", "ceiling", "strip")
-GROUPS = [{"id": "lights", "name": "Lights"}, {"id": "strips", "name": "LED strips"}, {"id": "cams", "name": "Cameras"}, {"id": "people", "name": "People"}]
+GROUPS = [{"id": "lights", "name": "Lights"}, {"id": "strips", "name": "LED strips"}, {"id": "air", "name": "Blinds and air"}, {"id": "cams", "name": "Cameras"}, {"id": "people", "name": "People"}]
 AREA = {"w": (0.3, 40.0, 1.2), "d": (0.3, 40.0, 0.8)}      # least, most, to begin with
 MOST_PHOTOS, MOST_BYTES, MOST_WORDS = 6, 6_000_000, 2000      # of a room
 EYES = 1.45      # how high a light is meant to look at a person
@@ -135,6 +135,7 @@ class Room:
         """Everything that can be in a room: what it is, before where."""
         out = [{"id": x["id"], "name": x["name"], "kind": "strip" if x.get("strip") else "light", "pic": "strip" if x.get("strip") else self._picture(x), "group": "strips" if x.get("strip") else "lights"}
                for x in self.m.lights.lights]
+        out += [{"id": x["id"], "name": x["name"], "kind": x["kind"], "pic": x["kind"], "group": "air"} for x in self.m.lights.air.all]
         out += [{"id": c.id, "name": c.name, "kind": "camera", "pic": "camera", "group": "cams"} for c in self.m.cameras]
         out += [{**o, "pic": o["kind"], "group": "people" if o["kind"] == "person" else "cams", "own": True} for o in kept["own"]]
         return out
@@ -162,12 +163,18 @@ class Room:
             elif k["kind"] == "camera":
                 i = cams.index(k["id"])
                 start = {"x": w * (i + 1) / (len(cams) + 1), "y": d - 0.35, "z": 1.3, "spread": 45}
+            elif k["kind"] == "blind":      # along the left wall, as a strip is along the back one
+                start = {"x": 0.04, "y": d / 2, "z": min(1.5, h), "yaw": 90, "tilt": 0, "spread": 80, "len": min(1.0, d)}
+            elif k["kind"] == "fan":
+                start = {"x": w - 0.4, "y": d - 0.4, "z": 1.0, "spread": 30}
+            elif k["kind"] == "air":
+                start = {"x": w / 2, "y": 0.1, "z": h - 0.3, "yaw": 180, "tilt": -25, "spread": 70}
             else:
                 px, py, *end = likely.get(k["id"]) or [0.5, 0.3]
                 start = {"x": px * w, "y": 0.35, "z": (1 - py) * h, "spread": {"light": 55, "softbox": 90, "ceiling": 110, "strip": 130}.get(at.get("pic") or k["pic"], 120)}
                 if k["kind"] == "strip":
                     start.update(x=(px + end[0]) / 2 * w if end else px * w, y=0.05, yaw=180, tilt=0, len=round(max(0.3, abs(end[0] - px) * w), 2) if end else 1.0)
-            given = {f: at[f] for f, (low, high) in PLACE.items() if isinstance(at.get(f), (int, float)) and not isinstance(at[f], bool) and low <= at[f] <= high and (f != "len" or k["kind"] == "strip")}
+            given = {f: at[f] for f, (low, high) in PLACE.items() if isinstance(at.get(f), (int, float)) and not isinstance(at[f], bool) and low <= at[f] <= high and (f != "len" or k["kind"] in ("strip", "blind"))}
             one = {**k, "placed": "x" in given and "y" in given, "room": room["id"], **start, **given}
             one.update(x=round(min(one["x"], w), 2), y=round(min(one["y"], d), 2), z=round(min(one["z"], h), 2))
             if one.get("pic") == "ceiling" and "tilt" not in given:
@@ -181,7 +188,7 @@ class Room:
                 one["pic"] = at["pic"]
             if at.get("group") in [g["id"] for g in kept["groups"]]:
                 one["group"] = at["group"]
-            one["shown"] = at.get("shown") is not False
+            one["shown"] = at.get("shown", k["kind"] not in ("fan", "air")) is not False
             out.append(one)
         order = {i: n for n, i in enumerate(kept["order"])}
         place = {k["id"]: n for n, k in enumerate(known)}
@@ -197,7 +204,9 @@ class Room:
             return f"Worn by {next(t['name'] for t in things if t['id'] == one['worn'])}, so it goes where they go"
         if one["kind"] == "strip":
             return "A glow along the wall"
-        if not who:
+        if one["kind"] == "blind":
+            return "Daylight comes in here when it's open"
+        if not who or one["kind"] in ("fan", "air"):
             return ""
         name = "the presenter" if who["name"] == "Presenter" else who["name"]
         on = off_by(one, who["x"], who["y"], EYES) <= one["spread"] / 2 + 4
@@ -246,7 +255,7 @@ class Room:
         """Something else was told to every screen: a light or a camera may be new, gone or called otherwise."""
         if msg.get("type") == "room":
             return
-        now = [(x["id"], x["name"], bool(x.get("strip"))) for x in self.m.lights.lights] + [(c.id, c.name, False) for c in self.m.cameras]
+        now = [(x["id"], x["name"], bool(x.get("strip"))) for x in self.m.lights.lights] + [(x["id"], x["name"], False) for x in self.m.lights.air.all] + [(c.id, c.name, False) for c in self.m.cameras]
         if self._shown is not None and now != self._shown:
             self._shown = now
             self.changed()
@@ -393,7 +402,7 @@ class Room:
         if scene:
             await self.m.scenes.go(scene["id"])      # first, as it may have to ask about the live camera
         elif look:
-            lights.use_look(look["id"])
+            notes += lights.use_look(look["id"])
         else:
             its = self._for(area, things, "light")
             state = {x["id"]: x["state"]["on"] for x in lights.lights}
