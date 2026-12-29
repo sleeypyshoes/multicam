@@ -21,10 +21,11 @@ function closeLights() {
 function takeLights(msg) {
   Object.assign(studio, { lights: msg.lights, looks: msg.looks, batteries: msg.batteries, doing: msg.doing, pretend: msg.pretend, plugins: msg.plugins || [], home: msg.home || null,
     animations: msg.animations || [], animation: msg.animation || null, places: msg.places || {}, back: msg.back || 0 });
-  // Said once when a battery gets low, on every page. Those already low when the page opens only show here
-  const low = studio.batteries.filter((b) => b.low), was = studio.low;
-  if (was) for (const b of low) if (!was.includes(b.id)) toast(`${b.name} is low: ${b.percent}%`, "error");
-  studio.low = low.map((b) => b.id);
+  // Said once when a battery gets low, on every page, and which battery that is: it may be on a shelf, far from any screen.
+  // Those already low when the page opens only show here. One that isn't heard for a while and comes back as low was said already
+  const was = studio.low;
+  if (was) for (const b of studio.batteries) if (b.low && !was.includes(b.id)) toast(`${b.name}, a SmallRig V-lock battery, is low: ${b.percent}%. This isn't the battery of this device or of a camera`, "error");
+  studio.low = studio.batteries.filter((b) => b.low || b.missed && was?.includes(b.id)).map((b) => b.id);
   if (lightsOpen()) renderLights();
 }
 async function lightsApi(method, path, body) {
