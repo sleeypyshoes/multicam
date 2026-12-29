@@ -110,6 +110,41 @@ async def pi_battery() -> dict[str, Any] | None:
     return {"percent": round(said["battery"]), "plugged": said.get("plugged") is True, "low": said.get("low") is True, "minutes_left": left if isinstance(left, (int, float)) else None}
 
 
+SOUND_KEPT = 0.1        # seconds: several pages looking are one question to the prompter
+_sound: dict[str, Any] = {"at": 0.0, "said": None, "asking": None}
+
+
+async def sound() -> dict[str, Any] | None:
+    """How loud the microphone of the PiPrompter on this computer is, in dB below the loudest it can take:
+    {now, peak, clipping, open, missing, state}. None: no prompter here says. Asking keeps that microphone open for a few seconds."""
+    if _sound["asking"] is None:
+        if time.monotonic() - _sound["at"] < SOUND_KEPT:
+            return _sound["said"]
+        _sound["asking"] = asyncio.ensure_future(_ask_sound())
+    return await asyncio.shield(_sound["asking"])
+
+
+async def _ask_sound() -> dict[str, Any] | None:
+    said = None
+    try:
+        port = _read(shared_folder() / "running" / "piprompter.json").get("port")
+        if isinstance(port, int) and 0 < port < 65536:
+            async with (aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=2)) as http,
+                        http.get(f"http://127.0.0.1:{port}/level", allow_redirects=False) as r):
+                said = await r.json(content_type=None) if r.status == 200 else None
+    except (aiohttp.ClientError, asyncio.TimeoutError, OSError, ValueError):
+        said = None
+    finally:
+        _sound["asking"] = None
+    if isinstance(said, dict) and all(isinstance(said.get(k), (int, float)) for k in ("now", "peak")):
+        said = {"now": said["now"], "peak": said["peak"], **{k: said.get(k) is True for k in ("clipping", "open", "missing")},
+                "state": str(said.get("state") or "")[:40]}
+    else:
+        said = None
+    _sound.update(at=time.monotonic(), said=said)
+    return said
+
+
 async def studio(show: bool = False) -> dict[str, Any]:
     """{port, open} of GORILLAGEAR Studio if it is running on this computer, or {}. ``open``: other devices may use it too.
     ``show``: also ask it to bring its own window forward, and say in ``shown`` whether it did."""
