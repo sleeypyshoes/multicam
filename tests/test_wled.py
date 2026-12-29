@@ -3,7 +3,7 @@ import asyncio
 
 import pytest
 
-from multicam import animate, homeassistant as H, lights as L, shows, wled
+from multicam import animate, cues, homeassistant as H, lights as L, shows, wled
 from multicam.animate import AnimationError, Picture
 from multicam.lights import LightError, Lights, LookThere
 from multicam.manager import CameraManager
@@ -337,6 +337,100 @@ async def test_a_look_that_comes_slowly_by_its_name(row, tmp_path):
     await lights.close()
 
 
+def lamp(light_id, name, kind="colour"):
+    return {"id": light_id, "name": name, "kind": kind}
+
+
+LAMPS = [lamp("a", "Desk lamp"), lamp("b", "Shelf"), lamp("c", "Salt and pepper"), lamp("d", "Lamp on the left")]
+
+
+@pytest.mark.parametrize("said, what", [
+    ("Blue", {"on": True, "mode": "colour", "hue": 240, "saturation": 100}), ("  sky   blue, 40% ", {"on": True, "brightness": 40, "mode": "colour", "hue": 200, "saturation": 80}),
+    ("#FF8800", {"on": True, "mode": "colour", "hue": 32, "saturation": 100}), ("3200K", {"on": True, "mode": "white", "kelvin": 3200}),
+    ("warm white 10%", {"on": True, "brightness": 10, "mode": "white", "kelvin": 2700}), ("30%", {"on": True, "brightness": 30}), ("off", {"on": False})])
+def test_a_cue_that_is_a_colour(said, what):
+    cue = cues.read(said, [], [], LAMPS, [])
+    assert cue.change == what and cue.lights is None and not (cue.look or cue.animation or cue.motion or cue.effect)
+
+
+def test_what_a_cue_can_say():
+    """Names first, then colours, then animations, and the lights it is for."""
+    def read(said):
+        return cues.read(said, [{"name": "Blue"}, {"name": "Blue on Shelf"}], [{"name": "My waves"}], LAMPS, ["Candle", "Candle Multi", "Breathe"])
+    assert read("blue").look["name"] == "Blue" and read("blue on shelf").look and read("my waves, 50%").animation["name"] == "My waves"
+    assert read("blue on desk lamp").change["hue"] == 240
+    for said, ids in (("Desk lamp", ["a"]), ("shelf and desk lamp", ["b", "a"]), ("Shelf, Salt and pepper, and Desk Lamp", ["b", "c", "a"]), ("lamp on the left", ["d"])):
+        assert read(f"red on {said}").lights == ids
+    moving = read("Breathe, red and #0000FF, 20% on Shelf")
+    assert (moving.motion, moving.colours, moving.change, moving.lights) == ("breathe", ["#ff0000", "#0000ff"], {"on": True, "brightness": 20}, ["b"])
+    assert read("travelling glow").motion == "glow" and read("candle multi red").effect == "Candle Multi" and read("candle").colours == []
+    for wrong, why in (("Bleu", "called Bleu"), ("red on Desk", "no light called Desk"), ("red on shelf and Nothing", "shelf and Nothing"), ("breathe, bleu", "called"), ("blue 140%", "called"), ("", "called"), (None, "called"), ({}, "called")):
+        with pytest.raises(cues.CueError, match=why):
+            read(wrong)
+
+
+async def test_a_cue_sets_a_colour_or_an_animation(row, tmp_path):
+    lights, one, two = await strips(row, tmp_path, 0, 1)
+    await lights.rename(one, "Shelf")
+    await lights.rename(two, "Window")
+    lights.set(one, {"on": True, "brightness": 60, "effect": {"name": "Candle"}})
+    lights.set(two, {"on": False})
+    lights.cue({"look": "red"})
+    state = lights.get(one)["state"]
+    assert (state["mode"], state["hue"], state["brightness"], state["effect"]["name"]) == ("colour", 0, 60, "Solid") and not lights.get(two)["state"]["on"]
+    lights.cue({"look": "blue, 30% on Window"})
+    assert lights.get(one)["state"]["hue"] == 0 and (lights.get(two)["state"]["on"], lights.get(two)["state"]["brightness"]) == (True, 30)
+    await idle(lights)
+    assert row.state["seg"][1]["col"][0] == [0, 0, 255] and row.state["seg"][1]["fx"] == 0
+    # An animation on both, and one of them leaves it for a colour of its own
+    lights.cue({"look": "breathe, green"})
+    assert set(lights.show.now["lights"]) == {one, two} and lights.show.now["colours"] == ["#00ff00"]
+    lights.cue({"look": "40%"})
+    assert lights.show.now and lights.get(one)["state"]["brightness"] == 40
+    lights.cue({"look": "purple on Shelf"})
+    assert lights.show.now["lights"] == [two] and lights.get(one)["state"]["hue"] == 277
+    lights.cue({"look": "amber"})
+    assert lights.show.now is None
+    lights.cue({"look": "Candle, red and blue on Window"})
+    assert lights.get(two)["state"]["effect"]["name"] == "Candle" and lights.get(two)["state"]["effect"]["colours"][0] == "#0000ff" and lights.get(two)["state"]["hue"] == 0
+    # Slowly, on one, while the other goes its own way
+    lights.cue({"look": "red on Shelf"})
+    lights.cue({"look": "green on Shelf", "seconds": 0.4})
+    lights.cue({"look": "10% on Window", "seconds": 0.4})
+    await asyncio.sleep(0.2)
+    assert 0 < lights.get(one)["state"]["hue"] < 120
+    await until(lambda: lights.get(one)["state"]["hue"] == 120 and lights.get(two)["state"]["brightness"] == 10, "both to have come")
+    lights.cue({"look": "flicker, orange", "seconds": 0.2})
+    assert not lights.show.now
+    await until(lambda: lights.show.now, "the animation")
+    lights.cue({"look": "off"})
+    assert lights.show.now is None and not any(x["state"]["on"] for x in lights.lights)
+    for wrong in ("blue", "breathe", "Candle"):
+        with pytest.raises(LightError):
+            lights.cue({"look": wrong})
+    await lights.close()
+
+
+async def test_a_colour_cue_that_was_jumped_to_stands_on_its_look(row, tmp_path):
+    lights, one, two = await strips(row, tmp_path, 0, 1)
+    await lights.rename(two, "Window")
+    for i in (one, two):
+        lights.set(i, {"on": True, "mode": "colour", "hue": 100, "saturation": 100, "brightness": 50})
+    await lights.save_look("Calm")
+    lights.set(one, {"hue": 300})
+    now, undo = lights.get(one)["state"]["hue"], len(lights._back)
+    lights.cue({"look": "red on Window", "before": ["Nothing", "blue", "Calm", "20% on Window"]})
+    assert lights.get(one)["state"]["hue"] == 100 and (lights.get(two)["state"]["hue"], lights.get(two)["state"]["brightness"]) == (0, 20)
+    assert len(lights._back) == undo + 1
+    await lights.put_back()
+    assert lights.get(one)["state"]["hue"] == now
+    with pytest.raises(LightError):
+        lights.cue({"look": "red", "before": "Calm"})
+    said = lights.check_cues(["calm", "Bleu", "red on Window", "Candle"])
+    assert list(said["unknown"]) == ["Bleu"] and said["looks"] == ["Calm"] and "Warm white" in said["colours"] and "Breathe" in said["animations"] and "Window" in said["lights"]
+    await lights.close()
+
+
 async def test_another_program_that_colours_the_strips_is_named(row, tmp_path):
     lights, one = await strips(row, tmp_path, 0)
     assert not lights.to_dict()["lights"][0]["strip"]["taken_over"]
@@ -485,6 +579,8 @@ async def test_the_web_api(row, tmp_path, aiohttp_client):
     await do("POST", "/api/looks", {"name": "Storm"})
     await do("POST", "/api/lights/cue", {"look": "storm", "seconds": 0.1})
     await do("POST", "/api/lights/cue", {"look": "nope"}, 400)
+    assert list((await do("POST", "/api/lights/cue/check", {"names": ["storm", "nope"]}))["unknown"]) == ["nope"]
+    await do("POST", "/api/lights/cue/check", {"names": "storm"}, 400)
     await do("POST", "/api/lights/cue", {"flash": True})
     await until(lambda: manager.lights.show.now, "the look")
     kept = (await do("POST", "/api/animations", {"name": "Glow"}))["id"]

@@ -61,6 +61,21 @@ one a second and glides there, which a Zigbee network can keep up with. A smart 
 on, and then back to how they were. The prompter can do both at a word of the script: `[lights: Thunderstorm, 3 seconds]` and `[flash]`. There is never
 more than one flash a second, as quick flashing can harm people with epilepsy.
 
+A mark needn't name a look. It can say what the lights should do:
+
+| | |
+|---|---|
+| `[lights: blue]` | a colour, on the lights that are on and can show colours. By its name (red, orange, amber, gold, yellow, lime, green, teal, turquoise, cyan, sky blue, blue, indigo, violet, purple, lavender, magenta, pink, hot pink) or as `#ff8800` |
+| `[lights: warm white]` | a white: candlelight, warm white, tungsten, neutral white, daylight, cool white, or as `3200K` |
+| `[lights: blue, 40%]` | how bright too. `[lights: 40%]` is only that |
+| `[lights: breathe, red and blue]` | an animation, with colours if you like: flicker, travelling glow, flowing colours, swap colours, take turns, breathe, or one of your own by its name. Colours that follow stop it |
+| `[lights: Candle]` | an effect of the LED strips' own |
+| `[lights: off]` | |
+| `[lights: purple on Shelf strip and Desk lamp]` | any of these, on the lights you name, which come on for it. The others stay as they are |
+| `[lights: blue, 4 seconds]` | any of these, coming slowly. The seconds are always last |
+
+A look, or an animation, that is called the same as one of these comes first.
+
 **Put it back** undoes the last change to how the lights are set, up to 20 times. Changes to the same light within 3 seconds are one.
 
 ## Batteries
@@ -115,7 +130,8 @@ over and gives each computer an address of its own ([carry.md](carry.md)).
 | `PATCH`, `DELETE /api/batteries/{id}` | `{name, powers}`, either or both. `POST /api/batteries/{id}/restore` undoes a removal |
 | `POST /api/looks` | `{name, project, replace}`; 409 if there is one of that name. `{scene, name}`: the lights of a scene |
 | `POST /api/looks/{id}/use` | `{seconds}`: how slowly it comes, up to 60. Without it, at once |
-| `POST /api/lights/cue` | what a mark in a script asks for: `{look: its name, seconds}` or `{flash: true}`. 400 if there is no look of that name, or no light is on |
+| `POST /api/lights/cue` | what a mark in a script asks for: `{look: its name, or a colour or an animation as above, seconds}` or `{flash: true}`. 400 if it is none of these, or no light is on. `before`: the marks before it, when the reader didn't come past them, so that a colour on one light stands on the look it belongs with |
+| `POST /api/lights/cue/check` | `{names}`: `{unknown: {name: why}, looks, colours, animations, lights}`, which marks can't be done, and what to offer |
 | `POST /api/looks/{id}/copy` | `{project}`: another of it, there or in its own project. Answers with its `id` and `name` |
 | `PATCH /api/looks/{id}` | `{name, project}`, or `{again: true}`: it is how the lights are now, which answers with `undo` |
 | `DELETE /api/looks/{id}` | answers with `undo`: see `/api/removed` in [scenes.md](scenes.md) |

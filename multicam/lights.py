@@ -24,7 +24,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Callable
 
-from . import animate, homeassistant, wled
+from . import animate, cues, homeassistant, wled
 from .batteries import PI, Batteries
 from .gone import CHANGED, DELETED, LOOK, Gone, free_name
 from .homeassistant import Home, HomeError
@@ -404,6 +404,7 @@ STRIP = "wled:"
 CONNECTS = 10.0      # seconds that a setting waits for a plug-in's light that is still connecting
 FADE = 0.1             # seconds between two steps of a fade
 FLASHES = shows.FLASH_AGAIN
+MOST_BEFORE, MOST_CHECKED = 100, 300      # marks of a script
 SLOWEST = 60           # seconds a look can take to come
 
 
@@ -472,6 +473,7 @@ class Lights:
         self._flash: asyncio.Task | None = None
         self._flashed = -FLASHES
         self._coming: asyncio.Task | None = None      # a look that comes slowly
+        self._part_coming: set[asyncio.Task] = set()  # what a cue for some of the lights brings slowly, meanwhile
         self.batteries = Batteries(folder, self.changed, radio)
         self.other_kit: Callable[[], set[str]] = set      # the ids of what else a battery can be on: cameras, and what plug-ins control
         self._load()
@@ -1402,6 +1404,8 @@ class Lights:
         if task and task is not now:
             task.cancel()
             self._coming = None
+        for part in self._part_coming - {now}:
+            part.cancel()
 
     async def _end_cues(self) -> None:
         self._no_more_coming()
@@ -1417,13 +1421,151 @@ class Lights:
         return found[-1]
 
     def cue(self, data: Any) -> None:
-        """What a mark in a script asks for: {look: its name, seconds} or {flash: true}."""
+        """What a mark in a script asks for: {look: a look's name or what cues.py can read, seconds, before} or {flash: true}.
+
+        ``before``: the marks before this one, when the reader didn't come past them. A colour on one strip then stands on the look that it
+        would have stood on."""
         if not isinstance(data, dict) or (data.get("flash") is True) == ("look" in data):
-            raise LightError("A cue is a look by its name, or a flash")
+            raise LightError("A cue is a look by its name, a colour or an animation, or a flash")
         if data.get("flash") is True:
             self.flash()
-        else:
-            self.use_look(self.look_called(data["look"])["id"], data.get("seconds") or 0)
+            return
+        seconds, before = data.get("seconds") or 0, data.get("before") or []
+        if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or not 0 <= seconds <= SLOWEST:
+            raise LightError(f"The lights can take from 0 to {SLOWEST} seconds")
+        if not isinstance(before, list) or len(before) > MOST_BEFORE:
+            raise LightError(f"before is up to {MOST_BEFORE} marks")
+        cue = self.read_cue(data["look"])
+        known = [] if cue.look else [x for x in map(self._cue_or_none, before) if x]
+        start = max((n for n, x in enumerate(known) if x.look), default=0)
+        if not known:
+            self._do_cue(cue, seconds)
+            return
+        self._remember("")
+        back = list(self._back)
+        for earlier in known[start:]:
+            try:
+                self._do_cue(earlier, 0)
+            except LightError as exc:
+                log.info("a cue before this one: %s", exc)
+        try:
+            self._do_cue(cue, seconds)
+        finally:
+            self._back[:] = back      # all of it is one change to put back
+
+    def read_cue(self, said: Any) -> cues.Cue:
+        effects = {e["name"]: None for x in self.lights if (on := self.strip(x)) for e in on.effects}
+        try:
+            return cues.read(said, self.looks, self.animations, self.lights, list(effects))
+        except cues.CueError as exc:
+            raise LightError(str(exc)) from exc
+
+    def _cue_or_none(self, said: Any) -> cues.Cue | None:
+        try:
+            return self.read_cue(said)
+        except LightError:
+            return None
+
+    def check_cues(self, names: Any) -> dict[str, Any]:
+        """Which of these a mark can't say, and why, and what there is to offer for one."""
+        if not isinstance(names, list) or len(names) > MOST_CHECKED:
+            raise LightError(f"Send up to {MOST_CHECKED} names")
+        unknown = {}
+        for name in names:
+            try:
+                self.read_cue(name)
+            except LightError as exc:
+                unknown[str(name)[:200]] = str(exc)
+        return {"unknown": unknown, "looks": [x["name"] for x in self.looks], "colours": [x.capitalize() for x in (*cues.COLOURS, *cues.WHITES)],
+                "animations": [*(x["name"] for x in self.animations), *cues.OFFERED], "lights": [x["name"] for x in self.lights if x["kind"] != "switch"]}
+
+    def _do_cue(self, cue: cues.Cue, seconds: float) -> None:
+        if cue.look:
+            self.use_look(cue.look["id"], seconds)
+            return
+        lights = [x for x in self.lights if x["id"] in cue.lights] if cue.lights else list(self.lights)
+        if cue.animation or cue.motion:
+            self._cue_animation(cue, lights, seconds)
+            return
+        if cue.effect:
+            lights = [x for x in lights if (on := self.strip(x)) and any(e["name"] == cue.effect for e in on.effects)]
+            if not lights:
+                raise LightError(f"{cue.effect} is an effect of an LED strip")
+        elif cue.change.get("mode") == "colour":
+            able = [x for x in lights if x["kind"] == "colour"]
+            if not able:
+                raise LightError(f"{lights[0]['name']} can't show colours" if cue.lights else "There is no light here that can show colours")
+            lights = able
+        if "brightness" in cue.change or "mode" in cue.change:      # a plug has neither
+            lights = [x for x in lights if x["kind"] != "switch"] or lights
+        if not cue.lights and (cue.effect or cue.change != {"on": True}):
+            lights = [x for x in lights if x["state"]["on"]]
+            if not lights and cue.change["on"]:
+                raise LightError("Turn on the lights that should change first, or name them: blue on Desk lamp")
+        to = {x["id"]: self._cue_state(x, cue) for x in lights}
+        self._remember("")
+        if not cue.lights:
+            self._no_more_coming()
+            if set(cue.change) - {"on", "brightness"} or cue.effect or not cue.change["on"]:
+                self._halt()
+        for light_id in to:
+            if self.show.has(light_id) and set(to[light_id]) - {"on", "brightness"}:      # its own colour now, not the animation's
+                self.show.leave(light_id)
+                self._sent.pop(light_id, None)
+        if seconds:
+            task = asyncio.get_running_loop().create_task(self._fade(to, seconds), name="cue")
+            self._part_coming.add(task)
+            task.add_done_callback(self._part_coming.discard)
+            return
+        for light in lights:
+            self._set(light, to[light["id"]])
+        self.changed()
+
+    def _cue_state(self, light: dict[str, Any], cue: cues.Cue) -> dict[str, Any]:
+        """What changes about a light. A plain colour on a strip is one without an effect."""
+        out, effect = dict(cue.change), cue.effect or ("Solid" if "mode" in cue.change else "")
+        if out["on"] and not light["state"]["brightness"]:
+            out.setdefault("brightness", START["brightness"])
+        on = self.strip(light)
+        if not effect or not on:
+            return out
+        now, change = light["state"].get("effect"), {"name": effect}
+        if len(cue.colours) > 1:
+            change["colours"] = cue.colours[1:]
+        if cue.colours:
+            out.update(cues.read(cue.colours[0], [], [], [], []).change)
+        if effect != "Solid" or (now or {}).get("name") != effect:
+            try:
+                out["effect"] = on.known(change, now)
+            except StripError as exc:
+                raise LightError(str(exc)) from exc
+        return out
+
+    def _cue_animation(self, cue: cues.Cue, lights: list[dict[str, Any]], seconds: float) -> None:
+        saved = {k: v for k, v in cue.animation.items() if k != "id"} if cue.animation else {
+            "motion": cue.motion, "colours": cue.colours, **({"seconds": 3.0} if cue.motion == "flicker" else {})}
+        if cue.animation and not cue.lights:
+            theirs = [x for x in lights if x["id"] in saved["lights"]]
+            lights = theirs or [x for x in lights if x["state"]["on"]]
+        elif not cue.lights:
+            lights = [x for x in lights if x["state"]["on"]]
+        lights = [x for x in lights if x["kind"] != "switch"]
+        if not lights:
+            raise LightError("Turn on the lights that should take part first" if not cue.lights else "A plug can only be on or off, so it can't take part")
+        animation = animate.checked({**saved, "lights": [x["id"] for x in lights]})
+        to = {x["id"]: self._cue_state(x, cues.Cue(change={"on": True, **cue.change})) for x in lights}
+        if seconds and animation["colours"]:      # it goes to the first colour, and moves from there
+            first = cues.read(animation["colours"][0], [], [], [], []).change
+            to = {i: {**change, **first} for i, change in to.items()}
+        self._no_more_coming()
+        if seconds:
+            self._coming = asyncio.get_running_loop().create_task(self.fade(to, seconds, animation), name="cue")
+            return
+        self._remember("")
+        for light in lights:
+            self._put(light, to[light["id"]])
+        self._play(animation)
+        self.changed()
 
     def flash(self) -> None:
         """The lights that are on go to full white at once, and back to how they were. One more within a second does nothing."""
