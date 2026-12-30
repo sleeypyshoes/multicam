@@ -15,7 +15,7 @@ import re
 import signal
 import sys
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
@@ -143,6 +143,24 @@ async def _ask_sound() -> dict[str, Any] | None:
         said = None
     _sound.update(at=time.monotonic(), said=said)
     return said
+
+
+async def listen() -> AsyncIterator[tuple[str, bytes]]:
+    """The microphone of the PiPrompter on this computer, live: its rate and a piece of its bare sound (16-bit mono), again and
+    again until it stops coming. Ends at once if no prompter here has it. Listening keeps that microphone open."""
+    port = _read(shared_folder() / "running" / "piprompter.json").get("port")
+    if not isinstance(port, int) or not 0 < port < 65536:
+        return
+    try:
+        async with (aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=None, sock_connect=2, sock_read=10)) as http,
+                    http.get(f"http://127.0.0.1:{port}/listen.pcm", allow_redirects=False) as r):
+            rate = r.headers.get("X-Rate", "")
+            if r.status != 200 or not re.fullmatch(r"\d{4,6}", rate):
+                return
+            async for piece in r.content.iter_any():
+                yield rate, piece
+    except (aiohttp.ClientError, asyncio.TimeoutError, OSError):
+        return
 
 
 async def studio(show: bool = False) -> dict[str, Any]:

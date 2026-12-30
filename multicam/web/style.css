@@ -1675,10 +1675,14 @@ img.sideways { position: absolute; left: 50%; top: 50%; width: 100cqh !important
   .in-frame.side.clean #app .tile .top-right { right: 50px !important; max-width: none; }
 }
 
-.sound-bar { position: absolute; top: var(--top); left: 0; right: 0; height: 20px; z-index: 2; display: flex; align-items: center; gap: 8px; padding: 0 14px;
+.sound-bar { position: absolute; top: var(--top); left: 0; right: 0; height: 32px; z-index: 2; display: flex; align-items: center; gap: 10px; padding: 0 8px 0 14px;
   color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
 .sound-bar.hidden { display: none; }
-#app.sound-on .grid { top: calc(var(--top) + 22px); }
+#app.sound-on .grid { top: calc(var(--top) + 34px); }
+.sound-meter { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; }
+.sound-bar .btn { flex: none; position: relative; width: auto; min-width: 0; min-height: 0; height: 28px; padding: 0 12px; gap: 6px; font-size: 13px; background: var(--raised); color: var(--text); white-space: nowrap; }
+.sound-bar .btn::after { content: ""; position: absolute; inset: -8px 0; }      /* a finger's worth of room */
+.sound-bar .btn.on { background: var(--accent); color: var(--on-accent); } .sound-bar .btn.ask { background: var(--warn); color: var(--on-warn); }
 .sound-bar .icon { width: 15px; height: 15px; flex: none; }
 .sound-track { position: relative; flex: 1; height: 8px; border-radius: 4px; background: var(--raised); }
 /* The whole scale is drawn, and as much of it shown as is heard: green, amber from -12 dB, red from -3 */

@@ -1,7 +1,8 @@
 // Two things for whoever watches the pictures while somebody films:
 // - beside the script in the PiPrompter's remote, where only the pictures fit, a slim row turns live switching, and Auto, on and
 //   off, and every picture has a button to that camera's own settings. The page around the frame asks for it (docs/prompter.md);
-// - how loud the prompter's microphone is, always in sight. Inside the prompter its own page shows that.
+// - how loud the prompter's microphone is, always in sight, and a button to hear it in this device's headphones (listen.js).
+//   Inside the prompter its own page has both.
 "use strict";
 
 const settingsButton = (id) => el("button", { class: "btn cam-set", "data-key": "cam-set", title: "This camera's settings", "aria-label": "This camera's settings",
@@ -50,7 +51,7 @@ function showSound(s) {
   bar.classList.toggle("hidden", !s);
   $("#app").classList.toggle("sound-on", !!s);
   if (was !== !s) renderGrid();          // the pictures have a little less room, or have it back
-  if (!s) { sound.drop = 0; return; }
+  if (!s) { sound.drop = 0; if (listening.on) listening.stop(); return; }
   const hears = s.open && !s.missing;
   sound.drop = hears ? Math.max(soundAt(s.now), sound.drop - 0.05) : 0;       // up at once, down gently
   const [fill, peak] = bar.querySelectorAll(".sound-track > *");
@@ -62,7 +63,17 @@ function showSound(s) {
   bar.classList.toggle("low", !bad && low);
   setText(bar.querySelector(".sound-say"), say);
   const label = `Microphone: ${bad || low || !s.open ? say.toLowerCase() : "working"}`;
-  if (bar.getAttribute("aria-label") !== label) { bar.setAttribute("aria-label", label); bar.title = label; }
+  const meter = bar.querySelector(".sound-meter");
+  if (meter.getAttribute("aria-label") !== label) { meter.setAttribute("aria-label", label); meter.title = label; }
+}
+const listening = Listening({ url: "/api/sound/listen", changed: showListening, say: (text) => toast(text, "warning") });
+function showListening() {
+  const b = $("#listenBtn"), { on, asking, waiting } = listening;
+  setText(b.querySelector("span"), asking ? "Headphones in?" : waiting ? "No sound yet" : on ? "Listening" : "Listen");
+  b.classList.toggle("on", on);
+  b.classList.toggle("ask", asking);
+  b.setAttribute("aria-pressed", on ? "true" : "false");
+  b.title = on ? "The microphone is in your headphones. Press to stop" : asking ? "Press again if your headphones are in. A loudspeaker would be heard by the microphone" : "Hear the microphone in your headphones, on this device";
 }
 async function askSound() {
   clearTimeout(sound.timer);
@@ -79,5 +90,7 @@ document.addEventListener("visibilitychange", askSound);
 addEventListener("DOMContentLoaded", () => {
   $("#sideLive").addEventListener("click", toggleLive);
   $("#sideAuto").addEventListener("click", toggleAuto);
+  $("#listenBtn").addEventListener("click", () => listening.press());
+  showListening();
   askSound();
 });

@@ -525,6 +525,10 @@ open and `false` when they close, so that page can make the frame larger meanwhi
 on the same computer is, from its `GET /level`, or null where there is none. Multicam's own page draws it under its top row. Inside the
 prompter's frame it doesn't: that page shows it. Asking keeps the microphone open for a few seconds, so pages ask only while looked at.
 
+`GET /api/sound/listen` is that microphone live, passed on from the prompter's `GET /listen.pcm`: bare 16-bit mono sound, its rate in
+`X-Rate`, or 404 where there is none. The Listen button beside the level plays it in the headphones of the device in front of you
+(`listen.js`, the same file as in the PiPrompter). It changes nothing in what is recorded.
+
 ## Guides
 
 `guides` of a camera, in the snapshot, `/api/state` and each `camera` message, are the lines every screen draws over its preview:

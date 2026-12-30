@@ -105,9 +105,20 @@ def sound(browser, name, width, height):
     for more in ({}, {"clipping": True}, {"missing": True, "open": False}, {"state": "Too quiet"}, {"state": "Waiting for a mic"}, {"state": "Level at zero"}):
         said["now"] = SAYS | more
         page.wait_for_timeout(2300 if told[-1:] == ["No microphone"] else 500)
-        told.append(page.inner_text("#soundBar").strip())
+        told.append(page.inner_text("#soundBar .sound-say").strip())
     check(f"{name}: the level", told == ["-12 dB", "Too loud", "No microphone", "Too quiet", "Waiting for a mic", "Level at zero"], told)
     check(f"{name}: over no picture", page.evaluate("document.querySelector('#soundBar').getBoundingClientRect().bottom <= document.querySelector('#grid').getBoundingClientRect().top"))
+    page.route("**/api/sound/listen*", lambda r: r.fulfill(headers={"X-Rate": "16000"}, body=b"\0\x10" * 8000))
+    said["now"] = SAYS
+    words = []
+    for _ in range(3):
+        page.click("#listenBtn")
+        page.wait_for_timeout(400)
+        words.append(page.inner_text("#listenBtn").strip())
+        if SHOTS:
+            page.screenshot(path=str(SHOTS / f"listen-{name}-{len(words)}.png"))
+    check(f"{name}: listens, once headphones are in, and stops", words == ["Headphones in?", "Listening", "Listen"], words)
+    page.click("#listenBtn")
     said["now"] = None
     page.wait_for_timeout(600)
     check(f"{name}: nothing without a prompter", not page.is_visible("#soundBar"))
