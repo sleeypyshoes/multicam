@@ -652,6 +652,8 @@ function syncPlayers() {
   if (state.focusId && !shown.includes(focusCam())) shown.push(focusCam());
   const waiting = liveOn() && (IN_FRAME || streamLight)
     ? shown.filter((c) => c && c.id !== liveCam().id && c.id !== state.focusId).map((c) => c.id) : [];
+  // The Room page's own pictures (room-cams.js). A camera that only shows there comes at the slower rate
+  for (const c of roomCamsShown()) if (!shown.includes(c)) { shown.push(c); waiting.push(c.id); }
   playOnly(shown.filter((c) => c && hasPicture(c)).map((c) => c.id), waiting);
   for (const tile of document.querySelectorAll(".tile[data-id]")) {
     const cam = state.cameras.find((c) => c.id === tile.dataset.id);
@@ -663,6 +665,7 @@ function syncPlayers() {
     const canvas = card.querySelector("canvas");
     if (cam && hasPicture(cam)) attachView(canvas, cam.id); else detachView(canvas);
   }
+  renderRoomCams();
 }
 
 // Say clearly when the picture on screen isn't live.
@@ -721,6 +724,8 @@ function markAllFrozen() {
     const tile = document.querySelector(`.tile[data-id="${cam.id}"] .pic`);
     if (tile) markFrozen(tile, cam);
     if (state.focusId === cam.id) markFrozen($(".focus-view"), cam);
+    const inRoom = document.querySelector(`.room-cam[data-cam="${cam.id}"] .room-cam-pic`);
+    if (inRoom) markFrozen(inRoom, cam);
   }
 }
 
@@ -899,6 +904,7 @@ function renderTop() {
   mark.disabled = !rolling;
   setText($("#recAllTime"), recAllTimer());
   setText($("#layoutLabel"), { auto: "Auto", "1": "1", "2": "1×2", "4": "2×2" }[state.layout] || "Auto");
+  renderCharge();
   fitTopbar();
   renderRecFloat();
 }
@@ -909,7 +915,7 @@ let fittedFor = "";
 function fitTopbar() {
   const bar = $(".topbar"), brand = $(".brand"), hidden = (id) => $(id).classList.contains("hidden");
   const what = [bar.clientWidth, getComputedStyle(bar).height, hidden("#homeBtn"), hidden("#fullBtn"), hidden("#layoutBtn"), hidden("#recAllBtn"),
-    hidden("#lightsBtn"), hidden("#kitBtn"), hidden("#scenesBtn"), hidden("#addBtn"), hidden("#showMeBtn"), hidden("#updateBtn"), $("#updateBtn").textContent, state.version].join("|");
+    hidden("#lightsBtn"), hidden("#kitBtn"), hidden("#scenesBtn"), hidden("#addBtn"), hidden("#showMeBtn"), hidden("#chargeBtn"), hidden("#updateBtn"), $("#updateBtn").textContent, state.version].join("|");
   if (what === fittedFor || !bar.clientWidth) return;
   fittedFor = what;
   const summary = $("#summary");
@@ -924,7 +930,7 @@ function fitTopbar() {
 }
 
 const MORE = [["#homeBtn", () => "Back to Studio"], ["#layoutBtn", () => `Layout: ${$("#layoutLabel").textContent}`], ["#toolsBtn", () => "Tools"],
-  ["#lightsBtn", () => "Room"], ["#kitBtn", () => "Kit"], ["#scenesBtn", () => "Scenes"], ["#addBtn", () => "Add a device"], ["#showMeBtn", () => "Show me how"], ["#camerasBtn", () => "Cameras"], ["#fullBtn", () => $("#fullBtn").title || "Full screen"]];
+  ["#chargeBtn", () => ($("#chargeBtn").querySelector(".charge-say").textContent === "–" ? "Batteries" : `Batteries, lowest ${$("#chargeBtn").querySelector(".charge-say").textContent}`)], ["#lightsBtn", () => "Room"], ["#kitBtn", () => "Kit"], ["#scenesBtn", () => "Scenes"], ["#addBtn", () => "Add a device"], ["#showMeBtn", () => "Show me how"], ["#camerasBtn", () => "Cameras"], ["#fullBtn", () => $("#fullBtn").title || "Full screen"]];
 function openMore() {
   $("#moreMenu").replaceChildren(...MORE.filter(([id]) => !(IN_STUDIO && id === "#fullBtn") && !$(id).classList.contains("hidden")).map(([id, label]) => {
     const text = el("span", {}, label());
@@ -1363,7 +1369,7 @@ function buildPane() {
         onclick: toggleLive }, icon("grid"), "Back to grid")),
     el("button", { class: "btn cut-pending hidden", id: "livePending", onclick: () => cutTo({ step: 1 }) }),   // asking again cancels
     el("div", { class: "switch-cards", id: "switchCards" }),
-    el("div", { class: "pane-section" }, el("small", {}, "Who chooses the camera"), el("div", { class: "count-row", id: "autoRow" })),
+    el("div", { class: "pane-section who-chooses" }, el("small", {}, "Who chooses the camera"), el("div", { class: "count-row", id: "autoRow" })),
     el("div", { class: "pane-section auto-rules hidden", id: "autoRules" }),
     el("div", { class: "pane-section" }, el("small", {}, "Countdown before a cut"), el("div", { class: "count-row", id: "countRow" })),
     el("div", { class: "pane-section pane-recent" }, el("small", {}, "Last cuts"), el("ol", { class: "recent-cuts", id: "recentCuts" })),
@@ -2938,6 +2944,7 @@ async function init() {
   $("#askYes").onclick = () => answer?.(true);
   $("#askNo").onclick = () => answer?.(false);
   $("#ask").onclick = (e) => { if (e.target.id === "ask") answer?.(false); };
+  initCharge();
   $("#moreBtn").onclick = () => (moreOpen() ? closeMore() : openMore());
   document.addEventListener("pointerdown", (e) => { if (moreOpen() && !e.target.closest("#moreMenu, #moreBtn")) closeMore(); });
   $("#liveBtn").onclick = toggleLive;
@@ -3000,6 +3007,7 @@ async function init() {
     if (e.key === "Escape") {   // close whatever is on top
       if (answer) { answer(false); return; }
       if (moreOpen()) { closeMore(); return; }
+      if (chargeOpen()) { closeCharge(); return; }
       if (state.quick) { e.preventDefault(); closeQuick(true); return; }
       if (focusBar.on && !document.querySelector(".sheet-backdrop:not(.hidden), #focus:not(.hidden)")) { e.preventDefault(); closeFocusBar(true); return; }
       const open = [["#guideSheet", closeGuides], ["#copySheet", closeCopy], ["#logSheet", closeLog], ["#lightSheet", closeLights], ["#kitSheet", closeKit], ["#sceneSheet", closeScenes], ["#toolSheet", closeTools],

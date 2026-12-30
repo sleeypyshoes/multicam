@@ -44,6 +44,18 @@ it comes from, a slider and its switch. It stays the way you left it.
 **Add a device**, beside it, is the one place to add anything: from Home Assistant, a light nearby, or an LED strip. Set up and Studio's
 Settings rename, change and remove what is there, and add nothing.
 
+### The cameras, while you change a light
+
+The cameras' live pictures are along the top of the Room page, so that you see what a light does as you change it. They stay there while the
+lights below scroll, and the map makes room for them.
+
+- **Press a picture** to make it large, and again for all of them.
+- **Cameras**, at the top right, puts them away and brings them back. It stays the way you left it.
+- A screen too low for the pictures and the map together, such as the Pi's own, starts with them away.
+- Up to six cameras that are on and have a picture are shown. One that isn't on the Cameras page's grid comes at ten pictures a second.
+
+Tried with pretend cameras in a browser only, not yet on real ones.
+
 ## Adding a light
 
 1. A light works with one app at a time. Close that app, then reset the light's Bluetooth. SmallRig: hold RESET for 5 seconds (removing it in the
@@ -162,6 +174,11 @@ there too, only to see. One battery is on one thing, so when you put another on 
 Each is read again every 5 minutes, and every page says so once when one falls to 15% or less, with its name and what it is on. A level from before, of
 one that isn't heard now, warns of nothing. A light shows the charge of its battery on its card. It only reads, and holds a battery for a second or so each
 time, so SmallRig's app can still use it.
+
+**The battery button** (`charge.js`) is at the top of the Cameras page and of the Room page, and beside the script in the PiPrompter's remote. It
+says the lowest level among the lights and whatever else is on a V-lock, not a spare's, nor one that wasn't heard lately. A press lists every battery,
+the cameras' own too. Press a light there to say which battery it is on now, or that it is on the mains. Beside the script each camera's own level is
+always in view as well, in the order of the pictures, also while they record. On a phone the button is in the More menu.
 
 ## What was tried
 

@@ -514,7 +514,7 @@ the settings.
 
 A page that shows the clean view in a narrow column or strip next to something else posts `{"type": "multicam-host", "side": true}`
 (and `false` when the pictures have the page to themselves). While the clean view is on, Multicam then has a slim row that turns
-live switching on and off, and every picture has a button to that camera's settings, which stay where they always are.
+live switching and Auto on and off (Auto on turns live switching on too, Auto off leaves it on), and every picture has a button to that camera's settings, which stay where they always are.
 
 Settings need more room than a row of pictures. Multicam posts `{"type": "multicam-settings", "on": true}` when a camera's settings
 open and `false` when they close, so that page can make the frame larger meanwhile.
@@ -524,6 +524,10 @@ open and `false` when they close, so that page can make the frame larger meanwhi
 `GET /api/sound` answers `{"sound": {"now", "peak", "clipping", "open", "missing", "state"}}`: how loud the microphone of the PiPrompter
 on the same computer is, from its `GET /level`, or null where there is none. Multicam's own page draws it under its top row. Inside the
 prompter's frame it doesn't: that page shows it. Asking keeps the microphone open for a few seconds, so pages ask only while looked at.
+
+`GET /api/sound/listen` is that microphone live, passed on from the prompter's `GET /listen.pcm`: bare 16-bit mono sound, its rate in
+`X-Rate`, or 404 where there is none. The Listen button beside the level plays it in the headphones of the device in front of you
+(`listen.js`, the same file as in the PiPrompter). It changes nothing in what is recorded.
 
 ## Guides
 

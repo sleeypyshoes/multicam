@@ -181,7 +181,7 @@ function listRow(t) {
       el("button", { class: "room-row-name", "aria-expanded": String(open), "data-key": "row-name", onclick: () => openRow(t.id), onpointerdown: (e) => holdRow(e, t) }, roomArrow(), pic, el("strong", {}, t.name),
         problem ? el("span", { class: "light-problem" }, problem) : says ? el("span", { class: "room-says-now" }, light || air ? dot : null, says) : null),
       el("span", { class: "room-from" }, from), rowSlider(t) || el("span", { class: "room-quick none" }),
-      el("span", { class: `room-battery${battery?.low ? " light-problem" : ""}` }, battery?.at ? `${battery.percent}%` : ""), rowSwitch(t),
+      el("span", { class: `room-battery${battery?.low ? " light-problem" : ""}` }, battery?.at ? [chargePic(battery.percent, chargeHow(battery)), `${battery.percent}%`] : null), rowSwitch(t),
       el("button", { class: "room-dots", "aria-label": `More for ${t.name}`, "aria-haspopup": "menu", "data-key": "row-more", onclick: (e) => openRoomMenu(e, t.name, rowMenu(t)) }, el("span", { "aria-hidden": "true" }, "···"))),
     open ? el("div", { class: `room-row-body${room.opening === t.id ? " opens" : ""}` }, openCard(t)) : null);
 }
