@@ -210,7 +210,9 @@
   <!-- Studio lights (lights.js) -->
   <div id="lightSheet" class="sheet-backdrop hidden">
     <div class="sheet wide lights">
-      <div class="sheet-head"><span>Room <small class="app-version hidden" id="lightPretend">Pretend lights, to try it</small></span><button class="btn quiet" id="lightClose">Done</button></div>
+      <div class="sheet-head"><span>Room <small class="app-version hidden" id="lightPretend">Pretend lights, to try it</small></span><span class="choices"><button class="btn toggle hidden" id="roomCamsBtn" aria-pressed="true" aria-label="Cameras" title="The cameras' live pictures, above the lights"><svg class="icon"><use href="#i-camera"/></svg><span class="room-cams-word">Cameras</span></button><button class="btn quiet" id="lightClose">Done</button></span></div>
+      <!-- The cameras' live pictures, to judge a light by while it is changed (room-cams.js) -->
+      <div id="roomCams" class="room-cams hidden" role="group" aria-label="Cameras"></div>
       <div class="sheet-body light-body">
         <div id="lightTop"></div>
         <!-- The room (room.js): its map, with small cards beside it. In Set up the cards are plain ones -->
@@ -351,6 +353,7 @@
 <script src="/static/room-solid.js"></script>
 <script src="/static/room.js"></script>
 <script src="/static/room-list.js"></script>
+<script src="/static/room-cams.js"></script>
 <script src="/static/scenes.js"></script>
 <script src="/static/settings-page.js"></script>
 <script src="/static/add-device.js"></script>

@@ -10,6 +10,7 @@ const lightsOpen = () => !$("#lightSheet").classList.contains("hidden");
 function openLights() {
   $("#lightSheet").classList.remove("hidden");
   renderLights();
+  syncPlayers();      // the cameras' pictures above the lights (room-cams.js)
   if (studio.lights.length) api("POST", "/api/lights/check").catch((e) => toast(e.message, "error"));
   askPiBattery();
   if (studio.batteries.length) api("POST", "/api/batteries/check").catch((e) => toast(e.message, "error"));
@@ -19,6 +20,7 @@ function closeLights() {
   $("#lightSheet").classList.add("hidden");
   Object.assign(studio, { found: null, adding: null, nearProblem: "", addProblem: "", added: [], withPlugin: "", naming: false, setup: false, dragging: "", homeOpen: false, homeKey: false, homeFound: null });
   Object.assign(batteries, { open: "", found: null, draft: {} });
+  syncPlayers();
 }
 function takeLights(msg) {
   const known = studio.batteries.map((b) => b.id);      // one that is added while it is low says so on its card
@@ -321,6 +323,7 @@ function initLights() {
   $("#lightsBtn").classList.toggle("hidden", PRACTICE || IN_STUDIO);
   $("#lightsBtn").onclick = openLights;
   $("#lightClose").onclick = closeLights;
+  initRoomCams();
   // Studio's menu has Lights and Cameras: what it asks for is what shows, and the sheet is then a whole page (style.css)
   document.addEventListener("studio-shows", (e) => { if (e.detail === "lights") { if (!lightsOpen()) openLights(); } else if (lightsOpen()) closeLights(); });
   $("#lightSheet").onclick = (e) => { if (e.target.id === "lightSheet") closeLights(); };
