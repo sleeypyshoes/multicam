@@ -90,7 +90,7 @@
   <div id="chargePanel" class="charge-panel hidden" role="dialog" aria-label="Batteries"></div>
 
   <!-- How loud the prompter's microphone is (side.js) -->
-  <div id="soundBar" class="sound-bar hidden" role="img"><svg class="icon"><use href="#i-mic"/></svg><span class="sound-track"><i></i><b></b></span><span class="sound-say"></span></div>
+  <div id="soundBar" class="sound-bar hidden"><span class="sound-meter" role="img"><svg class="icon"><use href="#i-mic"/></svg><span class="sound-track"><i></i><b></b></span><span class="sound-say"></span></span><button class="btn quiet" id="listenBtn" aria-pressed="false"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 15v-3a8 8 0 0 1 16 0v3"/><rect x="3" y="14" width="4" height="6" rx="1.5"/><rect x="17" y="14" width="4" height="6" rx="1.5"/></svg><span>Listen</span></button></div>
   <!-- Beside a script in the PiPrompter's remote: what the hidden top row would have (side.js) -->
   <div id="sideBar" class="side-bar"><button class="btn quiet" id="sideLive" aria-pressed="false"><svg class="icon"><use href="#i-live"/></svg><span>Live<span class="more"> switching</span></span></button><button class="btn quiet" id="sideAuto" aria-pressed="false"><span>Auto off</span></button><button class="btn quiet charge-btn hidden" id="sideCharge" aria-haspopup="dialog" aria-expanded="false"><svg class="icon"><use href="#i-light"/></svg><span class="charge-now"></span><span class="charge-say"></span></button></div>
   <!-- And each camera's battery, always in view there (charge.js) -->
@@ -367,6 +367,7 @@
 <script src="/static/app.js"></script>
 <script src="/static/focuspoint.js"></script>
 <script src="/static/clean.js"></script>
+<script src="/static/listen.js"></script>
 <script src="/static/side.js"></script>
 <script src="/static/show-me.js"></script>
 <script src="/static/pad.js"></script>
