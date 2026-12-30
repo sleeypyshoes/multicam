@@ -1686,8 +1686,11 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
         return web.json_response({"ok": True, "found": found})
 
     @routes.get("/api/wifi")
-    async def wifi(_request):
-        return web.json_response({"ok": True, **await asyncio.to_thread(wifi_networks), "remembered": list(manager.known_wifi())})      # names, never passwords
+    async def wifi(request):
+        look = request.query.get("look") == "1"
+        if look and any(c.state.recording or c.state.recording_unsure for c in manager.cameras):
+            return json_error("The cameras are recording. Look for networks when they have stopped", status=409)
+        return web.json_response({"ok": True, **await asyncio.to_thread(wifi_networks, look), "remembered": list(manager.known_wifi())})      # names, never passwords
 
     # ----- show me how (practice.py) -----------------------------------------------
     @routes.get("/api/show_me")
