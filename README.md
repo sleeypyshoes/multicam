@@ -31,7 +31,7 @@ for a slim Raspberry Pi touchscreen monitor (Pi 5 / CM5 with a ~7" screen).
   tried on a real light: see [docs/lights.md](docs/lights.md). Lights in your Home Assistant can join them, with its blinds, fans and air conditioning,
   and LED strips on a WLED controller, with their effects and slow animations that every light shares
 - **Room**: a map of your room, from above, in 3D and from the side, with each light facing where it points, and the cameras
-  and people in it: see [docs/lights.md](docs/lights.md)
+  and people in it. The cameras' live pictures are along its top, to judge a light by as you change it: see [docs/lights.md](docs/lights.md)
 - **Scenes**: lights, gimbals, sliders and the live camera saved under one name, and brought back with one press. New, and tried
   with pretend kit only: see [docs/scenes.md](docs/scenes.md)
 - **One set-up on two computers**, with GORILLAGEAR Studio: your cameras, lights and scenes come along. Tried with pretend kit only: see [docs/carry.md](docs/carry.md)

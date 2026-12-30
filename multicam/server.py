@@ -19,6 +19,7 @@ import signal
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import aclosing
 from html import escape as html_escape
 from pathlib import Path
 
@@ -1282,6 +1283,22 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
         async def sound(_request):
             """{sound: {now, peak, clipping, open, missing, state}}: how loud the prompter's microphone here is. Null if there is none, and in a demo."""
             return web.json_response({"sound": await suite.sound() if manager.config_path else None}, headers={"Cache-Control": "no-store"})
+
+        @routes.get("/api/sound/listen")
+        async def sound_listen(request: web.Request):
+            """That microphone, live, for this page's headphones: bare 16-bit mono sound, its rate in X-Rate. 404 if there is none, and in a demo."""
+            resp = None
+            async with aclosing(suite.listen()) as sounds:
+                if manager.config_path:
+                    async for rate, piece in sounds:
+                        try:
+                            if resp is None:
+                                resp = web.StreamResponse(headers={"Content-Type": "application/octet-stream", "Cache-Control": "no-store", "X-Rate": rate})
+                                await resp.prepare(request)
+                            await resp.write(piece)
+                        except ConnectionError:         # the page has gone
+                            break
+            return resp or json_error("No microphone to listen to", 404)
 
         @routes.get("/api/batteries/pi")
         async def batteries_pi(_request):
