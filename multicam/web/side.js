@@ -1,6 +1,6 @@
 // Two things for whoever watches the pictures while somebody films:
-// - beside the script in the PiPrompter's remote, where only the pictures fit, a slim row turns live switching on and off and
-//   every picture has a button to that camera's own settings. The page around the frame asks for it (docs/prompter.md);
+// - beside the script in the PiPrompter's remote, where only the pictures fit, a slim row turns live switching, and Auto, on and
+//   off, and every picture has a button to that camera's own settings. The page around the frame asks for it (docs/prompter.md);
 // - how loud the prompter's microphone is, always in sight. Inside the prompter its own page shows that.
 "use strict";
 
@@ -13,6 +13,18 @@ function renderSide() {
   b.setAttribute("aria-pressed", on ? "true" : "false");
   b.title = on ? "Live switching is on: press a camera to cut to it. Press here to turn it off" : "Live switching: press a camera to cut to it";
   b.disabled = !camsOn().length;
+  const a = $("#sideAuto"), auto = autoRuns(), several = camsOn().length > 1;
+  a.classList.toggle("on", auto);
+  a.setAttribute("aria-pressed", auto ? "true" : "false");
+  setText(a.firstElementChild, auto ? "Auto on" : "Auto off");
+  a.title = auto ? "Multicam chooses the camera. Press here to choose yourself" : several ? "Let Multicam choose the camera, as set on the Cameras page" : "Auto needs two cameras or more";
+  a.disabled = !auto && !several;
+}
+// Auto chooses only while live switching is on, so one press turns on both. Off leaves live switching on, for you to choose
+const autoRuns = () => liveOn() && !!state.switcher.auto;
+async function toggleAuto() {
+  try { setSwitcher((await api("POST", "/api/switcher", autoRuns() ? { auto: false } : { on: true, auto: true })).switcher); renderLive(); }
+  catch (e) { toast(e.message, "error"); }
 }
 // A camera's settings need more room than a row of pictures: the page around the frame can give it
 let toldSettings = false;
@@ -66,5 +78,6 @@ async function askSound() {
 document.addEventListener("visibilitychange", askSound);
 addEventListener("DOMContentLoaded", () => {
   $("#sideLive").addEventListener("click", toggleLive);
+  $("#sideAuto").addEventListener("click", toggleAuto);
   askSound();
 });

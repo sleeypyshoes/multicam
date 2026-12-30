@@ -56,6 +56,7 @@ def beside(browser, name, width, height, recording):
     frame.evaluate("closeFocus()")
     page.wait_for_timeout(300)
     check(f"{name}: and when they are closed", page.evaluate("msgs.filter(m => m.type === 'multicam-settings').map(m => m.on)") == [True, False])
+    auto(page, frame, name)
     frame.click("#sideLive")
     page.wait_for_timeout(500)
     check(f"{name}: live off again", not frame.evaluate("liveOn()"))
@@ -64,6 +65,34 @@ def beside(browser, name, width, height, recording):
     page.wait_for_timeout(200)
     check(f"{name}: only beside a script", not frame.is_visible("#sideLive"))
     page.close()
+
+
+def auto(page, frame, name):
+    """Auto in one press, from live switching on or off, and off again."""
+    def now():
+        page.wait_for_timeout(500)
+        return frame.evaluate("[liveOn(), !!state.switcher.auto]") + [frame.inner_text("#sideAuto").strip(), frame.get_attribute("#sideAuto", "aria-pressed")]
+
+    rules = frame.evaluate("JSON.stringify(state.switcher.auto_rules)")
+    check(f"{name}: Auto starts off", (was := now()) == [True, False, "Auto off", "false"], was)
+    frame.click("#sideAuto")
+    check(f"{name}: Auto on", (was := now()) == [True, True, "Auto on", "true"], was)
+    check(f"{name}: said once", not frame.is_visible("#autoRow"))
+    if SHOTS:
+        page.screenshot(path=str(SHOTS / f"side-{name}-auto.png"))
+    frame.click("#sideAuto")
+    check(f"{name}: Auto off, still live", (was := now()) == [True, False, "Auto off", "false"], was)
+    frame.click("#sideLive")
+    page.wait_for_timeout(500)
+    frame.click("#sideAuto")
+    check(f"{name}: Auto turns live switching on too", (was := now()) == [True, True, "Auto on", "true"], was)
+    frame.click("#sideLive")
+    check(f"{name}: not on while live switching is off", (was := now())[0::2] == [False, "Auto off"], was)
+    frame.evaluate("api('POST', '/api/switcher', {on: true, auto: false})")
+    page.wait_for_timeout(500)
+    check(f"{name}: how it chooses is as it was", frame.evaluate("JSON.stringify(state.switcher.auto_rules)") == rules)
+    fits = "[...document.querySelectorAll('.side-bar .btn')].every(b => b.scrollWidth <= b.clientWidth + 1)"
+    check(f"{name}: the words fit", frame.evaluate(fits))
 
 
 def sound(browser, name, width, height):

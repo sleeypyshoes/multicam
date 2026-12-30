@@ -514,7 +514,7 @@ the settings.
 
 A page that shows the clean view in a narrow column or strip next to something else posts `{"type": "multicam-host", "side": true}`
 (and `false` when the pictures have the page to themselves). While the clean view is on, Multicam then has a slim row that turns
-live switching on and off, and every picture has a button to that camera's settings, which stay where they always are.
+live switching and Auto on and off (Auto on turns live switching on too, Auto off leaves it on), and every picture has a button to that camera's settings, which stay where they always are.
 
 Settings need more room than a row of pictures. Multicam posts `{"type": "multicam-settings", "on": true}` when a camera's settings
 open and `false` when they close, so that page can make the frame larger meanwhile.
