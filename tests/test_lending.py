@@ -245,6 +245,28 @@ async def test_a_clip_comes_over_by_itself(two):
     assert len(kept["got"]) == 1
 
 
+@pytest.mark.parametrize("answer_first", [True, False])
+async def test_a_film_is_looked_for_whichever_says_first_that_it_ended(two, monkeypatch, answer_first):
+    """The answer to Stop can come before the camera itself says that it has stopped, or after it (30 Dec 2026: then a clip stayed there)."""
+    cam = await allowed(two)
+    looked = []
+    monkeypatch.setattr(two.desk.clips, "look", lambda cam_id, late=0: looked.append(cam_id))
+    said = {"connected": True, "recording": True, "recording_unsure": None, "recording_known": True}
+    cam._mirror({"id": "a", "state": said})
+    cam.rolling.told(True)
+    assert cam.state.recording and not looked
+
+    async def answered(path, data):
+        return {"ok": True}
+    monkeypatch.setattr(cam, "_post", answered)
+    stopped = {"id": "a", "state": {**said, "recording": False}}
+    if not answer_first:
+        cam._mirror(stopped)
+    await cam.set_recording(False)
+    cam._mirror(stopped)
+    assert not cam.state.recording and looked == [cam.id]
+
+
 async def test_the_clock_of_the_other_device_is_allowed_for(two, monkeypatch):
     """A clip gets its time by this machine's clock, by which its recordings are known."""
     cam = await allowed(two)

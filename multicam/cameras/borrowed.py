@@ -63,6 +63,7 @@ class BorrowedCamera(RelayCamera):
 
     def __init__(self, cam_id: str, name: str, options: dict[str, Any] | None = None) -> None:
         super().__init__(cam_id, name, options)
+        self._filming = False
         self._call_it()
         self.first = False              # somebody has just added it or turned it on: the other device may ask its question
         self.clips: BorrowedClips | None = None
@@ -126,13 +127,21 @@ class BorrowedCamera(RelayCamera):
                 raise CameraError(str(said.get("error") or "").rstrip(".") or f"{self.box} didn't say why it can't")
 
     def _mirror(self, cam: dict[str, Any]) -> None:
-        was = self.state.recording
         # Where the films are there is of no use here, and neither is the version of a box
         state = {**cam.get("state", {})}
         state["extra"] = [e for e in state.get("extra") or [] if e.get("key") != "films"]
         super()._mirror({**cam, "state": state})
         self.state.box_version = None
-        if was and not self.state.recording and self.clips:
+        self._film_ended()
+
+    async def set_recording(self, recording: bool) -> None:
+        await super().set_recording(recording)
+        self._film_ended()
+
+    def _film_ended(self) -> None:
+        """Looks for the film once a recording is over. The answer to Stop and what the camera says of itself come in either order."""
+        was, self._filming = self._filming, bool(self.state.recording)
+        if was and not self._filming and self.clips:
             self.clips.look(self.id)
 
     def secret_options(self) -> set[str]:
