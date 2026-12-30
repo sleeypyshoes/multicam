@@ -904,6 +904,7 @@ function renderTop() {
   mark.disabled = !rolling;
   setText($("#recAllTime"), recAllTimer());
   setText($("#layoutLabel"), { auto: "Auto", "1": "1", "2": "1×2", "4": "2×2" }[state.layout] || "Auto");
+  renderCharge();
   fitTopbar();
   renderRecFloat();
 }
@@ -914,7 +915,7 @@ let fittedFor = "";
 function fitTopbar() {
   const bar = $(".topbar"), brand = $(".brand"), hidden = (id) => $(id).classList.contains("hidden");
   const what = [bar.clientWidth, getComputedStyle(bar).height, hidden("#homeBtn"), hidden("#fullBtn"), hidden("#layoutBtn"), hidden("#recAllBtn"),
-    hidden("#lightsBtn"), hidden("#kitBtn"), hidden("#scenesBtn"), hidden("#addBtn"), hidden("#showMeBtn"), hidden("#updateBtn"), $("#updateBtn").textContent, state.version].join("|");
+    hidden("#lightsBtn"), hidden("#kitBtn"), hidden("#scenesBtn"), hidden("#addBtn"), hidden("#showMeBtn"), hidden("#chargeBtn"), hidden("#updateBtn"), $("#updateBtn").textContent, state.version].join("|");
   if (what === fittedFor || !bar.clientWidth) return;
   fittedFor = what;
   const summary = $("#summary");
@@ -929,7 +930,7 @@ function fitTopbar() {
 }
 
 const MORE = [["#homeBtn", () => "Back to Studio"], ["#layoutBtn", () => `Layout: ${$("#layoutLabel").textContent}`], ["#toolsBtn", () => "Tools"],
-  ["#lightsBtn", () => "Room"], ["#kitBtn", () => "Kit"], ["#scenesBtn", () => "Scenes"], ["#addBtn", () => "Add a device"], ["#showMeBtn", () => "Show me how"], ["#camerasBtn", () => "Cameras"], ["#fullBtn", () => $("#fullBtn").title || "Full screen"]];
+  ["#chargeBtn", () => ($("#chargeBtn").querySelector(".charge-say").textContent === "–" ? "Batteries" : `Batteries, lowest ${$("#chargeBtn").querySelector(".charge-say").textContent}`)], ["#lightsBtn", () => "Room"], ["#kitBtn", () => "Kit"], ["#scenesBtn", () => "Scenes"], ["#addBtn", () => "Add a device"], ["#showMeBtn", () => "Show me how"], ["#camerasBtn", () => "Cameras"], ["#fullBtn", () => $("#fullBtn").title || "Full screen"]];
 function openMore() {
   $("#moreMenu").replaceChildren(...MORE.filter(([id]) => !(IN_STUDIO && id === "#fullBtn") && !$(id).classList.contains("hidden")).map(([id, label]) => {
     const text = el("span", {}, label());
@@ -2914,6 +2915,7 @@ async function init() {
   $("#askYes").onclick = () => answer?.(true);
   $("#askNo").onclick = () => answer?.(false);
   $("#ask").onclick = (e) => { if (e.target.id === "ask") answer?.(false); };
+  initCharge();
   $("#moreBtn").onclick = () => (moreOpen() ? closeMore() : openMore());
   document.addEventListener("pointerdown", (e) => { if (moreOpen() && !e.target.closest("#moreMenu, #moreBtn")) closeMore(); });
   $("#liveBtn").onclick = toggleLive;
@@ -2976,6 +2978,7 @@ async function init() {
     if (e.key === "Escape") {   // close whatever is on top
       if (answer) { answer(false); return; }
       if (moreOpen()) { closeMore(); return; }
+      if (chargeOpen()) { closeCharge(); return; }
       if (state.quick) { e.preventDefault(); closeQuick(true); return; }
       if (focusBar.on && !document.querySelector(".sheet-backdrop:not(.hidden), #focus:not(.hidden)")) { e.preventDefault(); closeFocusBar(true); return; }
       const open = [["#guideSheet", closeGuides], ["#copySheet", closeCopy], ["#logSheet", closeLog], ["#lightSheet", closeLights], ["#kitSheet", closeKit], ["#sceneSheet", closeScenes], ["#toolSheet", closeTools],

@@ -37,6 +37,8 @@ function takeLights(msg) {
   const was = studio.low;
   if (was) for (const b of studio.batteries) if (b.low && known.includes(b.id) && !was.includes(b.id)) lowBattery(b);
   studio.low = studio.batteries.filter((b) => b.low || b.missed && was?.includes(b.id)).map((b) => b.id);
+  renderCharge();
+  fitTopbar();
   if (lightsOpen()) renderLights();
 }
 async function lightsApi(method, path, body) {

@@ -175,6 +175,11 @@ Each is read again every 5 minutes, and every page says so once when one falls t
 one that isn't heard now, warns of nothing. A light shows the charge of its battery on its card. It only reads, and holds a battery for a second or so each
 time, so SmallRig's app can still use it.
 
+**The battery button** (`charge.js`) is at the top of the Cameras page and of the Room page, and beside the script in the PiPrompter's remote. It
+says the lowest level among the lights and whatever else is on a V-lock, not a spare's, nor one that wasn't heard lately. A press lists every battery,
+the cameras' own too. Press a light there to say which battery it is on now, or that it is on the mains. Beside the script each camera's own level is
+always in view as well, in the order of the pictures, also while they record. On a phone the button is in the More menu.
+
 ## What was tried
 
 | Light | |
