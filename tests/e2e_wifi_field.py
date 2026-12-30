@@ -48,11 +48,20 @@ def main():
             page.wait_for_function("(s) => !document.querySelector(s)?.disabled", arg="#driverFields .webcam-field button")
         page.route("**/api/wifi*", wifi)
         page.goto(BASE)
+        late = []
+        page.route("**/api/drivers", late.append)       # a slow machine: Edit is pressed before the types of camera are in
+        page.reload()
         page.evaluate("document.querySelector('#manager').classList.contains('hidden') && openManager()")
         editing = "(o) => editCamera({ id: 'x', name: 'Action', driver: 'dji_osmo', options: o })"
 
         page.evaluate(editing, {"network": "Old hotspot"})
+        while not late:
+            page.wait_for_timeout(50)
+        page.unroute("**/api/drivers")
+        for each in late:
+            each.continue_()
         page.wait_for_selector(SELECT)
+        check("the type is right when the types come in late", page.input_value("#driverSelect") == "dji_osmo", page.input_value("#driverSelect"))
         check("it says it is looking", "Looking" in page.inner_text(HINT), page.inner_text(HINT))
         check("another network can be chosen before the list is in", page.locator(SELECT + " option", has_text="Another network").count() == 1)
         page.select_option(SELECT, "")

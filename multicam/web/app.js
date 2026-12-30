@@ -2366,6 +2366,7 @@ async function loadDrivers() {
     state.drivers = d.drivers;
     sel.replaceChildren(...d.drivers.map((drv) => el("option", { value: drv.id }, drv.label)));
     if (d.drivers.some((drv) => drv.id === was)) sel.value = was;
+    if (state.editing && sel.value !== state.editing.driver) editCamera(state.editing);      // Edit was pressed before the types were in
   } catch (e) { toast("Could not load camera types", "error"); }
 }
 function openManager() {
@@ -2687,7 +2688,7 @@ function wifiField(field, values) {
 }
 
 function resetForm() {
-  state.editingId = null;
+  state.editingId = state.editing = null;
   const f = $("#camForm");
   f.reset();
   $("#formTitle").textContent = "Add a camera";
@@ -2700,6 +2701,7 @@ function resetForm() {
 
 function editCamera(cam) {
   state.editingId = cam.id;
+  state.editing = cam;
   const f = $("#camForm");
   $("#formTitle").textContent = `Edit ${cam.name}`;
   $("#saveCamBtn").textContent = "Save";
