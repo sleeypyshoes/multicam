@@ -652,6 +652,8 @@ function syncPlayers() {
   if (state.focusId && !shown.includes(focusCam())) shown.push(focusCam());
   const waiting = liveOn() && (IN_FRAME || streamLight)
     ? shown.filter((c) => c && c.id !== liveCam().id && c.id !== state.focusId).map((c) => c.id) : [];
+  // The Room page's own pictures (room-cams.js). A camera that only shows there comes at the slower rate
+  for (const c of roomCamsShown()) if (!shown.includes(c)) { shown.push(c); waiting.push(c.id); }
   playOnly(shown.filter((c) => c && hasPicture(c)).map((c) => c.id), waiting);
   for (const tile of document.querySelectorAll(".tile[data-id]")) {
     const cam = state.cameras.find((c) => c.id === tile.dataset.id);
@@ -663,6 +665,7 @@ function syncPlayers() {
     const canvas = card.querySelector("canvas");
     if (cam && hasPicture(cam)) attachView(canvas, cam.id); else detachView(canvas);
   }
+  renderRoomCams();
 }
 
 // Say clearly when the picture on screen isn't live.
@@ -721,6 +724,8 @@ function markAllFrozen() {
     const tile = document.querySelector(`.tile[data-id="${cam.id}"] .pic`);
     if (tile) markFrozen(tile, cam);
     if (state.focusId === cam.id) markFrozen($(".focus-view"), cam);
+    const inRoom = document.querySelector(`.room-cam[data-cam="${cam.id}"] .room-cam-pic`);
+    if (inRoom) markFrozen(inRoom, cam);
   }
 }
 
