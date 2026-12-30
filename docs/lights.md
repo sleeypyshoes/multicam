@@ -44,6 +44,18 @@ it comes from, a slider and its switch. It stays the way you left it.
 **Add a device**, beside it, is the one place to add anything: from Home Assistant, a light nearby, or an LED strip. Set up and Studio's
 Settings rename, change and remove what is there, and add nothing.
 
+### The cameras, while you change a light
+
+The cameras' live pictures are along the top of the Room page, so that you see what a light does as you change it. They stay there while the
+lights below scroll, and the map makes room for them.
+
+- **Press a picture** to make it large, and again for all of them.
+- **Cameras**, at the top right, puts them away and brings them back. It stays the way you left it.
+- A screen too low for the pictures and the map together, such as the Pi's own, starts with them away.
+- Up to six cameras that are on and have a picture are shown. One that isn't on the Cameras page's grid comes at ten pictures a second.
+
+Tried with pretend cameras in a browser only, not yet on real ones.
+
 ## Adding a light
 
 1. A light works with one app at a time. Close that app, then reset the light's Bluetooth. SmallRig: hold RESET for 5 seconds (removing it in the
