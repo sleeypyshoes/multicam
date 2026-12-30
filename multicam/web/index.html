@@ -54,6 +54,7 @@
   <symbol id="i-add" viewBox="0 0 24 24"><rect x="3" y="2.5" width="10" height="19" rx="2.5"/><path d="M7 18h2M19 8.5v7M15.5 12h7"/></symbol>
   <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.4 9.3a2.7 2.7 0 1 1 3.9 2.5c-.9.4-1.3 1-1.3 1.9M12 16.9h.01"/></symbol>
   <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></symbol>
+  <symbol id="i-battery" viewBox="0 0 24 24"><rect x="3" y="7.5" width="16" height="9" rx="2"/><path d="M21.5 10.5v3M6.5 10.5v3M9.5 10.5v3"/></symbol>
   <symbol id="i-more" viewBox="0 0 24 24"><path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="4"/></symbol>
   <symbol id="i-full-exit" viewBox="0 0 24 24"><path d="M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5"/></symbol>
 </svg>
@@ -71,6 +72,7 @@
       <button class="btn quiet" id="layoutBtn" title="Change layout"><svg class="icon"><use href="#i-grid"/></svg><span class="word" id="layoutLabel">Auto</span></button>
       <button class="btn quiet live-btn" id="liveBtn" title="Live switching: pick the live camera as you record" aria-pressed="false"><svg class="icon"><use href="#i-live"/></svg><span class="word">Live</span></button>
       <button class="btn quiet" id="toolsBtn" title="Monitoring tools"><svg class="icon"><use href="#i-tools"/></svg><span class="word">Tools</span></button>
+      <button class="btn quiet charge-btn hidden" id="chargeBtn" aria-haspopup="dialog" aria-expanded="false"><svg class="icon"><use href="#i-battery"/></svg><span class="charge-now"></span><span class="charge-say"></span></button>
       <button class="btn quiet" id="lightsBtn" title="Your room: lights, cameras and where they are"><svg class="icon"><use href="#i-light"/></svg><span class="word">Room</span></button>
       <button class="btn quiet hidden" id="kitBtn" title="Sliders and other kit"><svg class="icon"><use href="#i-kit"/></svg><span class="word">Kit</span></button>
       <button class="btn quiet hidden" id="scenesBtn" title="Scenes: lights, moving kit and the live camera in one press" aria-pressed="false"><svg class="icon"><use href="#i-scene"/></svg><span class="word">Scenes</span></button>
@@ -84,11 +86,15 @@
   </header>
   <!-- What the top bar has no room for (fitTopbar in app.js) -->
   <div id="moreMenu" class="more-menu hidden" role="menu"></div>
+  <!-- Every battery, from the buttons that say the lowest (charge.js) -->
+  <div id="chargePanel" class="charge-panel hidden" role="dialog" aria-label="Batteries"></div>
 
   <!-- How loud the prompter's microphone is (side.js) -->
   <div id="soundBar" class="sound-bar hidden"><span class="sound-meter" role="img"><svg class="icon"><use href="#i-mic"/></svg><span class="sound-track"><i></i><b></b></span><span class="sound-say"></span></span><button class="btn quiet" id="listenBtn" aria-pressed="false"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 15v-3a8 8 0 0 1 16 0v3"/><rect x="3" y="14" width="4" height="6" rx="1.5"/><rect x="17" y="14" width="4" height="6" rx="1.5"/></svg><span>Listen</span></button></div>
   <!-- Beside a script in the PiPrompter's remote: what the hidden top row would have (side.js) -->
-  <div id="sideBar" class="side-bar"><button class="btn quiet" id="sideLive" aria-pressed="false"><svg class="icon"><use href="#i-live"/></svg><span>Live<span class="more"> switching</span></span></button><button class="btn quiet" id="sideAuto" aria-pressed="false"><span>Auto off</span></button></div>
+  <div id="sideBar" class="side-bar"><button class="btn quiet" id="sideLive" aria-pressed="false"><svg class="icon"><use href="#i-live"/></svg><span>Live<span class="more"> switching</span></span></button><button class="btn quiet" id="sideAuto" aria-pressed="false"><span>Auto off</span></button><button class="btn quiet charge-btn hidden" id="sideCharge" aria-haspopup="dialog" aria-expanded="false"><svg class="icon"><use href="#i-light"/></svg><span class="charge-now"></span><span class="charge-say"></span></button></div>
+  <!-- And each camera's battery, always in view there (charge.js) -->
+  <button id="sideCams" class="side-cams" title="Every battery"></button>
 
   <!-- Grid of live views -->
   <main id="grid" class="grid"></main>
@@ -210,7 +216,7 @@
   <!-- Studio lights (lights.js) -->
   <div id="lightSheet" class="sheet-backdrop hidden">
     <div class="sheet wide lights">
-      <div class="sheet-head"><span>Room <small class="app-version hidden" id="lightPretend">Pretend lights, to try it</small></span><span class="choices"><button class="btn toggle hidden" id="roomCamsBtn" aria-pressed="true" aria-label="Cameras" title="The cameras' live pictures, above the lights"><svg class="icon"><use href="#i-camera"/></svg><span class="room-cams-word">Cameras</span></button><button class="btn quiet" id="lightClose">Done</button></span></div>
+      <div class="sheet-head"><span>Room <small class="app-version hidden" id="lightPretend">Pretend lights, to try it</small></span><span class="choices"><button class="btn quiet charge-btn hidden" id="roomCharge" aria-haspopup="dialog" aria-expanded="false"><span class="charge-now"></span><span class="charge-say"></span></button><button class="btn toggle hidden" id="roomCamsBtn" aria-pressed="true" aria-label="Cameras" title="The cameras' live pictures, above the lights"><svg class="icon"><use href="#i-camera"/></svg><span class="room-cams-word">Cameras</span></button><button class="btn quiet" id="lightClose">Done</button></span></div>
       <!-- The cameras' live pictures, to judge a light by while it is changed (room-cams.js) -->
       <div id="roomCams" class="room-cams hidden" role="group" aria-label="Cameras"></div>
       <div class="sheet-body light-body">
@@ -348,6 +354,7 @@
 <script src="/static/stick.js"></script>
 <script src="/static/lights.js"></script>
 <script src="/static/batteries.js"></script>
+<script src="/static/charge.js"></script>
 <script src="/static/air.js"></script>
 <script src="/static/shows.js"></script>
 <script src="/static/room-solid.js"></script>
