@@ -24,6 +24,7 @@ addEventListener("message", (e) => { const d = e.data;
   if (d.type === "multicam-pad" && d.ready) { state(); full(); }
   if (d.type === "multicam-pad" && d.action === "record" && d.press) { presses++; if (rolling) { rolling = false; state(); } else pick.hidden = false; }
   if (d.type === "multicam-fullscreen" && WHOLE) (d.on ? document.documentElement.requestFullscreen() : document.exitFullscreen()).catch((x) => { window.refused = String(x); }); });
+addEventListener("message", (e) => { if (e.data.type === "multicam-full-key") (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch((x) => { window.refused = String(x); }); });
 document.addEventListener("fullscreenchange", full);
 </script>"""
 failures = []
@@ -94,8 +95,25 @@ with sync_playwright() as p:
         page.wait_for_function("() => !document.fullscreenElement")
         page.wait_for_timeout(200)
         check(f"{kind}: and the button ends it", f.locator("html.is-fullscreen").count() == 0)
+        # Alt+Enter in the frame: the whole page, whether or not the prompter said how it stands, and the button chosen isn't pressed
+        pressed = page.evaluate("presses")
+        f.locator("#recAllBtn").focus()
+        page.keyboard.press("Alt+Enter")
+        page.wait_for_function(shows)
+        check(f"{kind}: Alt+Enter makes the whole page full screen", page.evaluate("document.fullscreenElement === document.documentElement"))
+        page.keyboard.press("Alt+Enter")
+        page.wait_for_function("() => !document.fullscreenElement")
+        page.wait_for_timeout(200)
+        check(f"{kind}: and presses no button", page.evaluate("presses") == pressed, page.evaluate("presses"))
         check(f"{kind}: no errors", not errors and not page.evaluate("window.refused"), errors)
         page.close()
+    page = browser.new_page(viewport={"width": 1280, "height": 720})
+    page.goto(BASE)
+    page.locator("#recAllBtn:not(.hidden)").wait_for()
+    for on in (True, False):
+        page.keyboard.press("Alt+Enter")
+        page.wait_for_function(f"() => !!document.fullscreenElement === {str(on).lower()}")
+        check(f"on its own page: Alt+Enter {'in' if on else 'out'}", True)
     browser.close()
 print("ALL PASSED" if not failures else f"{len(failures)} FAILED")
 sys.exit(bool(failures))

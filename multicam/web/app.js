@@ -2819,12 +2819,22 @@ function toggleFullscreen() {
   else { localStorage.setItem(FS_KEY, "1"); enterFullscreen(); }
 }
 
+// Alt+Enter, on any page and whatever has the focus: it comes first and presses nothing else. As a section of Studio, all of
+// Studio goes (in-studio.js); inside the prompter the prompter's page does, which may be in Studio itself.
+addEventListener("keydown", (e) => {
+  if (e.key !== "Enter" || !e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  if (e.repeat || LOCKED) return;
+  if (IN_FRAME) window.parent.postMessage({ type: "multicam-full-key" }, "*"); else toggleFullscreen();
+}, true);
+
 function renderFullscreen() {
   const on = !!fsElement() || hostFs.on || ownWindow.on || windowIsFull();
   document.documentElement.classList.toggle("is-fullscreen", on);
   for (const b of document.querySelectorAll(".full-btn")) {
     b.classList.toggle("hidden", LOCKED || (!ownWindow.is && !hostFs.known && (!fsSupported() || (onPhoneHome() && !on))));
-    const label = (on ? "Exit full screen" : "Full screen") + (ownWindow.is ? " (F11)" : "");
+    const label = (on ? "Exit full screen" : "Full screen") + (ownWindow.is ? " (F11 or Alt+Enter)" : "");
     b.setAttribute("aria-label", label);
     b.title = label;
     b.querySelector("use").setAttribute("href", on ? "#i-full-exit" : "#i-full");
