@@ -15,10 +15,10 @@ from typing import Any
 CAMERA_HOTSPOT = re.compile(r"^(DIRECT-|Osmo|OSMO|DJI)")
 
 
-def _run(*command: str) -> str:
+def _run(*command: str, wait: float = 12) -> str:
     flags = {"creationflags": subprocess.CREATE_NO_WINDOW} if sys.platform == "win32" else {}
     try:
-        done = subprocess.run(command, capture_output=True, timeout=12, stdin=subprocess.DEVNULL, **flags)
+        done = subprocess.run(command, capture_output=True, timeout=wait, stdin=subprocess.DEVNULL, **flags)
     except (OSError, subprocess.TimeoutExpired):
         return ""
     return done.stdout.decode("utf-8", "replace") if done.returncode == 0 else ""
@@ -68,10 +68,31 @@ def _hotspots() -> list[str]:
     return found
 
 
+def _radios() -> list[str]:
+    """This computer's Wi-Fi adapters (Linux)."""
+    rows = [line.split(":", 1) for line in _run("nmcli", "-t", "-f", "DEVICE,TYPE", "device").splitlines()]
+    return [row[0] for row in rows if len(row) == 2 and row[1] == "wifi"]
+
+
+def _makes_a_network(device: str) -> bool:
+    connection = _run("nmcli", "-e", "no", "-g", "GENERAL.CONNECTION", "device", "show", device).strip("\n")
+    return bool(connection) and _run("nmcli", "-g", "802-11-wireless.mode", "connection", "show", connection).strip() == "ap"
+
+
+def _search() -> bool:
+    """Has each adapter look for networks, but one that runs a hotspot. False if one of them didn't finish."""
+    return all([bool(_run("nmcli", "device", "wifi", "list", "ifname", device, "--rescan", "yes", wait=30))
+                for device in _radios() if not _makes_a_network(device)])
+
+
 def _linux() -> tuple[str, dict[str, int], list[str], bool]:
+    """
+    What NetworkManager already knows, at once. nmcli searches by itself if that is old, which took so long on a Pi that
+    nothing was listed at all, and an adapter leaves its network to listen: the cameras' pictures stop meanwhile (_search).
+    """
     nearby: dict[str, int] = {}
     current = ""
-    for line in _run("nmcli", "-t", "-f", "IN-USE,SIGNAL,SSID", "device", "wifi", "list").splitlines():
+    for line in _run("nmcli", "-t", "-f", "IN-USE,SIGNAL,SSID", "device", "wifi", "list", "--rescan", "no").splitlines():
         used, signal, name = (line.split(":", 2) + ["", ""])[:3]
         name = name.replace("\\:", ":")
         if name:
@@ -80,11 +101,12 @@ def _linux() -> tuple[str, dict[str, int], list[str], bool]:
     return current, nearby, [], False
 
 
-def networks() -> dict[str, Any]:
-    """{"networks": [{"name", "signal", "current", "nearby"}], "blocked": nearby search not allowed}."""
+def networks(look: bool = False) -> dict[str, Any]:
+    """{"networks": [{"name", "signal", "current", "nearby"}], "blocked": nearby search not allowed}. `look`: search for more first (Linux); "missed": it didn't finish."""
+    missed = look and sys.platform == "linux" and not _search()
     current, nearby, saved, blocked = _windows() if sys.platform == "win32" else _linux()
     own = _hotspots() if sys.platform == "linux" else []      # first: a camera there is always in reach
     names = own + ([current] if current else []) + sorted(nearby, key=lambda n: -nearby[n]) + sorted(saved, key=str.lower)
-    return {"blocked": blocked, "networks": [
+    return {"blocked": blocked, "missed": missed, "networks": [
         {"name": n, "signal": nearby.get(n), "current": n == current, "nearby": n in nearby or n in own, **({"own": True} if n in own else {})}
         for n in dict.fromkeys(names) if not CAMERA_HOTSPOT.match(n)]}
