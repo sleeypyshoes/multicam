@@ -59,7 +59,7 @@ def parse_lamp_advertisement(device, service_data, rssi=None) -> Optional[LampAd
 async def scan_for_lamp_advertisements(timeout_ms=6000, stop_when: Optional[Callable] = None) -> List[LampAdvertisement]:
     """Scanne les lampes à proximité (provisionnées ou non) en lisant les Service Data, sans se connecter.
     `stop_when(annonce)` vrai arrête le scan avant la fin de la fenêtre (qui n'est alors qu'un plafond)."""
-    from bleak import BleakScanner
+    from ...listening import BleakScanner
 
     found = {}
     stop = asyncio.Event()
@@ -148,7 +148,8 @@ def _is_device_gone(error):
 async def _connect_while_scanning(device, address):
     """BlueZ : une connexion LE vers un appareil qui n'est plus en cache n'aboutit que si une découverte est
     active. On garde donc un scan en cours pendant `connect()` (et on repart de l'objet frais qu'il remonte)."""
-    from bleak import BleakClient, BleakScanner
+    from bleak import BleakClient
+    from ...listening import BleakScanner
 
     seen = asyncio.Event()
     fresh = {"device": None}
@@ -177,7 +178,8 @@ async def _connect_while_scanning(device, address):
 
 async def _connect(device, attempts=3):
     """Connecte un client bleak (essais multiples ; sous Linux, scan actif pendant la connexion)."""
-    from bleak import BleakClient, BleakScanner
+    from bleak import BleakClient
+    from ...listening import BleakScanner
 
     target = device.device if isinstance(device, LampAdvertisement) else device
     address = getattr(target, "address", None)
