@@ -86,9 +86,9 @@
   <div id="moreMenu" class="more-menu hidden" role="menu"></div>
 
   <!-- How loud the prompter's microphone is (side.js) -->
-  <div id="soundBar" class="sound-bar hidden" role="img"><svg class="icon"><use href="#i-mic"/></svg><span class="sound-track"><i></i><b></b></span><span class="sound-say"></span></div>
+  <div id="soundBar" class="sound-bar hidden"><span class="sound-meter" role="img"><svg class="icon"><use href="#i-mic"/></svg><span class="sound-track"><i></i><b></b></span><span class="sound-say"></span></span><button class="btn quiet" id="listenBtn" aria-pressed="false"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 15v-3a8 8 0 0 1 16 0v3"/><rect x="3" y="14" width="4" height="6" rx="1.5"/><rect x="17" y="14" width="4" height="6" rx="1.5"/></svg><span>Listen</span></button></div>
   <!-- Beside a script in the PiPrompter's remote: what the hidden top row would have (side.js) -->
-  <div id="sideBar" class="side-bar"><button class="btn quiet" id="sideLive" aria-pressed="false"><svg class="icon"><use href="#i-live"/></svg><span>Live switching</span></button></div>
+  <div id="sideBar" class="side-bar"><button class="btn quiet" id="sideLive" aria-pressed="false"><svg class="icon"><use href="#i-live"/></svg><span>Live<span class="more"> switching</span></span></button><button class="btn quiet" id="sideAuto" aria-pressed="false"><span>Auto off</span></button></div>
 
   <!-- Grid of live views -->
   <main id="grid" class="grid"></main>
@@ -210,7 +210,9 @@
   <!-- Studio lights (lights.js) -->
   <div id="lightSheet" class="sheet-backdrop hidden">
     <div class="sheet wide lights">
-      <div class="sheet-head"><span>Room <small class="app-version hidden" id="lightPretend">Pretend lights, to try it</small></span><button class="btn quiet" id="lightClose">Done</button></div>
+      <div class="sheet-head"><span>Room <small class="app-version hidden" id="lightPretend">Pretend lights, to try it</small></span><span class="choices"><button class="btn toggle hidden" id="roomCamsBtn" aria-pressed="true" aria-label="Cameras" title="The cameras' live pictures, above the lights"><svg class="icon"><use href="#i-camera"/></svg><span class="room-cams-word">Cameras</span></button><button class="btn quiet" id="lightClose">Done</button></span></div>
+      <!-- The cameras' live pictures, to judge a light by while it is changed (room-cams.js) -->
+      <div id="roomCams" class="room-cams hidden" role="group" aria-label="Cameras"></div>
       <div class="sheet-body light-body">
         <div id="lightTop"></div>
         <!-- The room (room.js): its map, with small cards beside it. In Set up the cards are plain ones -->
@@ -351,12 +353,14 @@
 <script src="/static/room-solid.js"></script>
 <script src="/static/room.js"></script>
 <script src="/static/room-list.js"></script>
+<script src="/static/room-cams.js"></script>
 <script src="/static/scenes.js"></script>
 <script src="/static/settings-page.js"></script>
 <script src="/static/add-device.js"></script>
 <script src="/static/app.js"></script>
 <script src="/static/focuspoint.js"></script>
 <script src="/static/clean.js"></script>
+<script src="/static/listen.js"></script>
 <script src="/static/side.js"></script>
 <script src="/static/show-me.js"></script>
 <script src="/static/pad.js"></script>

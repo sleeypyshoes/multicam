@@ -595,9 +595,46 @@ async def test_no_sound_without_a_prompter_that_says(folder, quiet, aiohttp_serv
     assert await suite.sound() is None                       # something else is there
 
 
+async def test_the_microphone_is_passed_on_as_it_comes(folder, quiet, tmp_path, aiohttp_client, aiohttp_server):
+    """For the page's headphones: the prompter's own sound, each piece at once, and the prompter's end is let go when the page has gone."""
+    more, gone = asyncio.Event(), asyncio.Event()
+
+    async def listen(request):
+        resp = web.StreamResponse(headers={"X-Rate": "16000"})
+        await resp.prepare(request)
+        await resp.write(b"ab")
+        await more.wait()
+        try:
+            while True:
+                await resp.write(b"cd")
+                await asyncio.sleep(0.02)
+        except (ConnectionError, asyncio.CancelledError):
+            gone.set()
+        return resp
+    manager, lan = app_for(tmp_path)
+    client = await aiohttp_client(make_app(manager, lan=lan))
+    assert (await client.get("/api/sound/listen")).status == 404             # no prompter here
+    app = web.Application()
+    app.router.add_get("/listen.pcm", listen)
+    a_prompter(folder, (await aiohttp_server(app)).port)
+    r = await client.get("/api/sound/listen")
+    assert r.status == 200 and r.headers["X-Rate"] == "16000"
+    assert await asyncio.wait_for(r.content.readany(), 3) == b"ab"
+    more.set()
+    assert (await asyncio.wait_for(r.content.readany(), 3)).startswith(b"cd")
+    r.close()
+    await asyncio.wait_for(gone.wait(), 5)
+
+
 async def test_a_demo_asks_no_microphone(folder, quiet, aiohttp_client, monkeypatch):
     async def never():
         raise AssertionError("a demo opened the microphone")
     monkeypatch.setattr(suite, "sound", never)
+
+    async def never_live():
+        raise AssertionError("a demo listened")
+        yield
+    monkeypatch.setattr(suite, "listen", never_live)
     client = await aiohttp_client(make_app(CameraManager(None)))
     assert await (await client.get("/api/sound")).json() == {"sound": None}
+    assert (await client.get("/api/sound/listen")).status == 404
