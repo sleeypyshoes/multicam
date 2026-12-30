@@ -1669,15 +1669,17 @@ img.sideways { position: absolute; left: 50%; top: 50%; width: 100cqh !important
 .side-bar, .cam-set { display: none; }
 .in-frame.side.clean { --side: 48px; }
 .in-frame.side.clean .side-bar { display: flex; position: absolute; top: 0; left: 0; right: 0; height: var(--side); z-index: 3; align-items: center;
-  padding: 0 6px; background: var(--panel); }
+  gap: 6px; padding: 0 6px; background: var(--panel); }
 .in-frame.side.clean .grid { top: var(--side); }
 .side-bar .btn { flex: 1; min-width: 0; min-height: 40px; padding: 0 10px; font-size: 15px; white-space: nowrap; }
 #sideLive.on { background: var(--rec); color: #fff; }
+#sideAuto.on { background: var(--accent); color: var(--on-accent); }
+@media (max-width: 300px) { .side-bar .more, .side-bar .icon { display: none; } }
 .in-frame.side.clean .cam-set { display: inline-flex; align-items: center; justify-content: center; position: absolute; right: 4px; bottom: 4px; z-index: 1; width: 44px; min-height: 44px;
   padding: 0; background: color-mix(in srgb, var(--gg-picture) 72%, transparent); color: var(--text); }
 .cam-set .icon { width: 22px; height: 22px; }
 .side.clean .ctl > .cam-set, .side.clean .ctl .pic > .cam-set { visibility: hidden; }      /* its quick controls are out, over the same place */
-.in-frame.side.clean .tile .turn-off, .side.clean #gridBackBtn { display: none; }      /* off is among the settings here; the row above turns live off */
+.in-frame.side.clean .tile .turn-off, .side.clean #gridBackBtn, .in-frame.side.clean .who-chooses { display: none; }      /* off is among the settings here; the row above has live and Auto */
 .in-frame.side.clean .switch-item { position: relative; }
 .in-frame.side.clean .switch-item .card-label { padding-right: 46px; }
 @media (max-aspect-ratio: 1/1) {      /* a column: the live picture no higher than it is, and the rest for the switcher */
@@ -1694,10 +1696,14 @@ img.sideways { position: absolute; left: 50%; top: 50%; width: 100cqh !important
   .in-frame.side.clean #app .tile .top-right { right: 50px !important; max-width: none; }
 }
 
-.sound-bar { position: absolute; top: var(--top); left: 0; right: 0; height: 20px; z-index: 2; display: flex; align-items: center; gap: 8px; padding: 0 14px;
+.sound-bar { position: absolute; top: var(--top); left: 0; right: 0; height: 32px; z-index: 2; display: flex; align-items: center; gap: 10px; padding: 0 8px 0 14px;
   color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
 .sound-bar.hidden { display: none; }
-#app.sound-on .grid { top: calc(var(--top) + 22px); }
+#app.sound-on .grid { top: calc(var(--top) + 34px); }
+.sound-meter { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; }
+.sound-bar .btn { flex: none; position: relative; width: auto; min-width: 0; min-height: 0; height: 28px; padding: 0 12px; gap: 6px; font-size: 13px; background: var(--raised); color: var(--text); white-space: nowrap; }
+.sound-bar .btn::after { content: ""; position: absolute; inset: -8px 0; }      /* a finger's worth of room */
+.sound-bar .btn.on { background: var(--accent); color: var(--on-accent); } .sound-bar .btn.ask { background: var(--warn); color: var(--on-warn); }
 .sound-bar .icon { width: 15px; height: 15px; flex: none; }
 .sound-track { position: relative; flex: 1; height: 8px; border-radius: 4px; background: var(--raised); }
 /* The whole scale is drawn, and as much of it shown as is heard: green, amber from -12 dB, red from -3 */

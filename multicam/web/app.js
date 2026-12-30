@@ -1368,7 +1368,7 @@ function buildPane() {
         onclick: toggleLive }, icon("grid"), "Back to grid")),
     el("button", { class: "btn cut-pending hidden", id: "livePending", onclick: () => cutTo({ step: 1 }) }),   // asking again cancels
     el("div", { class: "switch-cards", id: "switchCards" }),
-    el("div", { class: "pane-section" }, el("small", {}, "Who chooses the camera"), el("div", { class: "count-row", id: "autoRow" })),
+    el("div", { class: "pane-section who-chooses" }, el("small", {}, "Who chooses the camera"), el("div", { class: "count-row", id: "autoRow" })),
     el("div", { class: "pane-section auto-rules hidden", id: "autoRules" }),
     el("div", { class: "pane-section" }, el("small", {}, "Countdown before a cut"), el("div", { class: "count-row", id: "countRow" })),
     el("div", { class: "pane-section pane-recent" }, el("small", {}, "Last cuts"), el("ol", { class: "recent-cuts", id: "recentCuts" })),
