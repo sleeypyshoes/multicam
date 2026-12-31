@@ -3,6 +3,7 @@ import asyncio
 import json
 import os
 import struct
+import sys
 import time
 
 import pytest
@@ -38,10 +39,11 @@ Supported modes:
 def usb(root, port, vendor, product, name):
     """A thing in a USB socket, as Linux's /sys has it. Gives the part that a video or sound device belongs to."""
     at = root / "devices" / port
-    (at / f"{port}:1.0").mkdir(parents=True, exist_ok=True)
+    part = at / f"{port}{'-' if sys.platform == 'win32' else ':'}1.0"      # Windows has no colon in a folder's name
+    part.mkdir(parents=True, exist_ok=True)
     for file, text in (("idVendor", vendor), ("idProduct", product), ("product", name)):
         (at / file).write_text(text + "\n")
-    return at / f"{port}:1.0"
+    return part
 
 
 def node(folder, called, part, **files):
