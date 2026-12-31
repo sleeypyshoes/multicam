@@ -2371,6 +2371,7 @@ async function loadDrivers() {
     state.drivers = d.drivers;
     sel.replaceChildren(...d.drivers.map((drv) => el("option", { value: drv.id }, drv.label)));
     if (d.drivers.some((drv) => drv.id === was)) sel.value = was;
+    if (state.editing && sel.value !== state.editing.driver) editCamera(state.editing);      // Edit was pressed before the types were in
   } catch (e) { toast("Could not load camera types", "error"); }
 }
 function openManager() {
@@ -2615,34 +2616,45 @@ function webcamField(field, values) {
   return el("div", { class: "webcam-field" }, el("label", {}, field.label, select, hint), el("button", { type: "button", class: "btn quiet", onclick: look }, "Look again"));
 }
 
-// Wi-Fi networks to choose from. "Another network" swaps the list for a box to type in (hidden networks).
+// Wi-Fi networks to choose from. "Another network" swaps the list for a box to type in (hidden networks), and is there from
+// the start: the list can take a while. What somebody has chosen by then stays chosen. The camera's own Wi-Fi takes this
+// device off its network, so it is never what a new camera gets for want of a choice.
+const NO_WIFI_YET = "/choose/";
 function wifiField(field, values) {
   const OWN = "", OTHER = "/other/";
   const saved = values[field.key];
   const select = el("select", { name: field.key });
   const hint = el("span", { class: "hint" });
-  let note = "", remembered = [];
+  let note = "", remembered = [], chosen = false, looking = true;
   const own = () => el("option", { value: OWN }, "None: use the camera's own Wi-Fi");
   const label = el("label", {}, field.label, select, hint);
   const explain = () => {
     const password = $("#driverFields").querySelector('input[name="password"]');
-    password?.closest("label").classList.toggle("hidden", select.value === OWN);
+    password?.closest("label").classList.toggle("hidden", [OWN, NO_WIFI_YET].includes(select.value));
     if (password) password.placeholder = remembered.includes(select.value) ? "Remembered. Leave empty to use it"
       : state.editingId && select.value === saved ? "Leave empty to keep the saved one" : "";
-    hint.textContent = select.value === OWN
-      ? "This device will leave your Wi-Fi and lose internet while the camera is connected." : note;
+    hint.textContent = select.value === OWN ? "This device will leave your Wi-Fi and lose internet while the camera is connected."
+      : looking ? "Looking for more networks. You can choose now." : note;
   };
-  select.append(el("option", { value: saved || OWN }, saved || "Looking for networks…"));
+  const none = (words) => el("option", { value: NO_WIFI_YET, disabled: "" }, words);
+  const other = () => el("option", { value: OTHER }, "Another network…");
+  if (saved || state.editingId) select.append(...(saved ? [el("option", { value: saved }, saved)] : []), other(), own());
+  else select.append(none("Looking for networks…"), other(), own());
+  select.value = saved || (state.editingId ? OWN : NO_WIFI_YET);
   select.onchange = () => {
+    chosen = true;
     if (select.value !== OTHER) return explain();
     explain();
     const input = el("input", { name: field.key, placeholder: "Network name", autocapitalize: "off", spellcheck: "false" });
     select.replaceWith(input);
+    again.remove();
     hint.textContent = "Type it exactly, including capitals.";
     input.focus();
   };
-  const list = (networks, blocked, known) => {
+  const list = (networks, blocked, known, missed) => {
+    const now = chosen ? select.value : null;
     remembered = known;
+    looking = false;
     networks = [...networks, ...known.filter((name) => !networks.some((n) => n.name === name)).map((name) => ({ name }))];
     const here = networks.find((n) => n.own) || networks.find((n) => n.current), last = networks.find((n) => n.name === known.at(-1));
     const likely = (here && known.includes(here.name)) || !(last && (last.nearby || !here)) ? here : last;      // what the last camera joined, where it can be here
@@ -2653,18 +2665,35 @@ function wifiField(field, values) {
       ...(saved && !networks.some((n) => n.name === saved) ? [el("option", { value: saved }, saved)] : []),
       ...group("Nearby", networks.filter((n) => n.current || n.nearby)),
       ...group("Saved on this device", networks.filter((n) => !n.current && !n.nearby)),
-      el("option", { value: OTHER }, "Another network…"), own());
+      other(), own());
     if (blocked) note = "Windows hides nearby networks from apps unless Location is on (Settings › Privacy & security › Location). Networks saved on this device are listed.";
-    select.value = saved ?? (state.editingId ? OWN : likely?.name ?? OWN);
+    else if (missed) note = "The search didn't finish. These are the networks this device knew already.";
+    else note = networks.length ? "" : "No networks were found. Choose Another network and type its name.";
+    if (!state.editingId && !likely) select.prepend(none("Choose a network"));
+    select.value = now ?? saved ?? (state.editingId ? OWN : likely?.name ?? NO_WIFI_YET);
+    if (now !== null && select.selectedIndex < 0) { select.prepend(el("option", { value: now }, now)); select.value = now; }
     explain();
   };
-  api("GET", "/api/wifi").then((r) => [r.networks, r.blocked, r.remembered || []], () => [[], false, []])
-    .then((found) => { if (select.isConnected) list(...found); });
-  return label;
+  const again = el("button", { type: "button", class: "btn quiet", onclick: () => ask(true) }, "Look again");
+  const ask = async (look) => {
+    looking = again.disabled = true;
+    explain();
+    if (look) hint.textContent = "Looking for networks. The cameras' pictures may stop for some seconds.";
+    let found = [[], false, []], wrong = "";
+    try {
+      const r = await api("GET", "/api/wifi" + (look ? "?look=1" : ""));
+      found = [r.networks, r.blocked, r.remembered || [], r.missed];
+    } catch (e) { wrong = e.message; }
+    again.disabled = looking = false;
+    if (!select.isConnected) return;            // the form is gone, or the name is being typed
+    if (look && wrong) hint.textContent = wrong; else list(...found);
+  };
+  ask(false);
+  return el("div", { class: "webcam-field" }, label, again);
 }
 
 function resetForm() {
-  state.editingId = null;
+  state.editingId = state.editing = null;
   const f = $("#camForm");
   f.reset();
   $("#formTitle").textContent = "Add a camera";
@@ -2679,6 +2708,7 @@ function resetForm() {
 
 function editCamera(cam) {
   state.editingId = cam.id;
+  state.editing = cam;
   const f = $("#camForm");
   $("#formTitle").textContent = `Edit ${cam.name}`;
   $("#saveCamBtn").textContent = "Save";
@@ -2700,6 +2730,7 @@ async function saveCamera(ev) {
   ev.preventDefault();
   const f = $("#camForm");
   const options = {};
+  if ($("#driverFields").querySelector(`select option[value="${NO_WIFI_YET}"]:checked`)) return toast("Choose the Wi-Fi for the camera to join", "error");
   $("#driverFields").querySelectorAll("input, select").forEach((i) => {
     const secret = "secret" in i.dataset, value = secret ? i.value : i.value.trim();
     // when editing, an emptied box clears the old value (a blank password keeps the saved one)
@@ -2828,12 +2859,22 @@ function toggleFullscreen() {
   else { localStorage.setItem(FS_KEY, "1"); enterFullscreen(); }
 }
 
+// Alt+Enter, on any page and whatever has the focus: it comes first and presses nothing else. As a section of Studio, all of
+// Studio goes (in-studio.js); inside the prompter the prompter's page does, which may be in Studio itself.
+addEventListener("keydown", (e) => {
+  if (e.key !== "Enter" || !e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  if (e.repeat || LOCKED) return;
+  if (IN_FRAME) window.parent.postMessage({ type: "multicam-full-key" }, "*"); else toggleFullscreen();
+}, true);
+
 function renderFullscreen() {
   const on = !!fsElement() || hostFs.on || ownWindow.on || windowIsFull();
   document.documentElement.classList.toggle("is-fullscreen", on);
   for (const b of document.querySelectorAll(".full-btn")) {
     b.classList.toggle("hidden", LOCKED || (!ownWindow.is && !hostFs.known && (!fsSupported() || (onPhoneHome() && !on))));
-    const label = (on ? "Exit full screen" : "Full screen") + (ownWindow.is ? " (F11)" : "");
+    const label = (on ? "Exit full screen" : "Full screen") + (ownWindow.is ? " (F11 or Alt+Enter)" : "");
     b.setAttribute("aria-label", label);
     b.title = label;
     b.querySelector("use").setAttribute("href", on ? "#i-full-exit" : "#i-full");

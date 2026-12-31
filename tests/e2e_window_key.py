@@ -1,4 +1,4 @@
-"""F11 in the desktop app's own window, with a stand-in for the window (headless, nothing on screen): quick presses count.
+"""F11 and Alt+Enter in the desktop app's own window, with a stand-in for the window (headless, nothing on screen): quick presses count.
 
     python tests/e2e_window_key.py [http://127.0.0.1:8093]
 """
@@ -36,7 +36,7 @@ with sync_playwright() as p:
     for presses in (1, 2, 3, 2):
         before = window["on"]
         for _ in range(presses):
-            page.keyboard.press("F11")
+            page.keyboard.press("F11" if presses != 3 else "Alt+Enter")
         page.wait_for_timeout(300)
         check(f"{presses} presses before any answer: each one asked", len(held) == presses, len(held))
         for route, body in held:

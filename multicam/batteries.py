@@ -33,7 +33,7 @@ class Radio:
 
     async def scan(self) -> dict[str, tuple[Any, str]]:
         """{address: (what to connect to, its name)} of the SmallRig batteries that are on and near."""
-        from bleak import BleakScanner
+        from .listening import BleakScanner
 
         found: dict[str, tuple[Any, str]] = {}
 

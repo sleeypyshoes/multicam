@@ -230,7 +230,7 @@ class Radio:
     async def scan(self, seconds: float, until: str = "") -> dict[str, tuple[Any, str, list[str], int]]:
         """{address: (what to connect to, its name, the services it says it has, how strong)}. Stops early once ``until`` is heard with a name."""
         try:
-            from bleak import BleakScanner
+            from ..listening import BleakScanner
         except ImportError as exc:
             raise KitError(NEEDS) from exc
         found: dict[str, tuple[Any, str, list[str], int]] = {}

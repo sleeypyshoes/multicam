@@ -590,6 +590,8 @@ prompter makes its own page full screen:
    `document.documentElement.requestFullscreen()` (or `document.exitFullscreen()`) straight from the message handler:
    the tap in the frame counts for the page around it. Make the whole page full screen, not the frame or the prompter
    part, or the menu is hidden again.
+4. Alt+Enter in the frame posts `{"type": "multicam-full-key"}`, whether or not the first message was sent. Turn full
+   screen on or off, for whatever page holds yours too.
 
 ## Fewer pictures a second
 

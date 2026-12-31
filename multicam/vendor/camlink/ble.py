@@ -19,7 +19,9 @@ import sys
 import time
 from collections.abc import Callable
 
-from bleak import BleakClient, BleakScanner
+from bleak import BleakClient
+
+from ...listening import BleakScanner
 
 from . import models
 from .duml import FLAG_REQUEST, FrameReader, Message
