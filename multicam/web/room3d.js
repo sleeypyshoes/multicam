@@ -163,9 +163,10 @@ async function matchTo(key, id) {
 function planButton() {
   if (roomTab() !== "3d" || !roomHere().model) return null;
   const save = el("button", { class: "btn", "data-key": "as-shot", title: "Keeps the room as it really stands as a set-up of its own. Your plan stays as you made it", onclick: () => room3d.frame?.contentWindow.postMessage({ type: "room3d-save" }, room3dAt()) }, "Save as shot");
-  if (!room3d.plan.length) return save;
+  const check = el("button", { class: "btn", "data-key": "check-cams", title: "For a copilot that may see through the cameras", onclick: () => toast("Ask your copilot to “check the room against the cameras”. It looks through each one, and shows faint in the room where it thinks things really stand. You take or leave each. See through the cameras has to be on in Settings.", "info", 15000) }, "Check against the cameras");
+  if (!room3d.plan.length) return [save, check];
   const all = planned().filter((q) => q.real !== ""), there = all.filter((q) => q.there).length, away = all.filter((q) => q.real && !q.there).length;
-  return [away ? el("button", { class: "btn", "data-key": "plan-all", onclick: () => putAll() }, "Put it all where planned") : null, save, el("button", { class: `btn toggle${room3d.planning ? " on" : ""}`, "aria-pressed": String(room3d.planning), "data-key": "plan", onclick: () => {
+  return [away ? el("button", { class: "btn", "data-key": "plan-all", onclick: () => putAll() }, "Put it all where planned") : null, save, check, el("button", { class: `btn toggle${room3d.planning ? " on" : ""}`, "aria-pressed": String(room3d.planning), "data-key": "plan", onclick: () => {
     room3d.planning = !room3d.planning;
     endLine();
     renderLights();
