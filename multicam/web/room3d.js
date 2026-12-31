@@ -131,8 +131,12 @@ function showThrough(m) {
     attachView(node, cam.id);
     syncPlayers();
   }
-  const f = room3d.frame, s = room3d.through.node.style;
-  Object.assign(s, { left: `${f.offsetLeft + f.clientLeft + at[0] * f.clientWidth}px`, top: `${f.offsetTop + f.clientTop + at[1] * f.clientHeight}px`, width: `${at[2] * f.clientWidth}px`, height: `${at[3] * f.clientHeight}px`, opacity: String(within(Number(m.mix) || 0, 0, 1)) });
+  const f = room3d.frame, s = room3d.through.node.style, W = f.clientWidth, H = f.clientHeight, x0 = at[0] * W, y0 = at[1] * H, w = at[2] * W, h = at[3] * H;
+  // Not over the 3D room's own buttons: the picture has a hole where each is
+  const holes = (Array.isArray(m.holes) ? m.holes : []).filter((r) => Array.isArray(r) && r.length === 4 && r.every(Number.isFinite)).slice(0, 4)
+    .map((r) => { const l = within(r[0] * W - x0, 0, w), t = within(r[1] * H - y0, 0, h), rt = within((r[0] + r[2]) * W - x0, 0, w), b = within((r[1] + r[3]) * H - y0, 0, h); return rt > l && b > t ? `M${l} ${t}H${rt}V${b}H${l}Z` : ""; }).join("");
+  Object.assign(s, { left: `${f.offsetLeft + f.clientLeft + x0}px`, top: `${f.offsetTop + f.clientTop + y0}px`, width: `${w}px`, height: `${h}px`, opacity: String(within(Number(m.mix) || 0, 0, 1)),
+    clipPath: holes ? `path(evenodd, "M0 0H${w}V${h}H0Z${holes}")` : "" });
 }
 /** In a thing's own card: which piece of the plan it is, and how far it stands from there. */
 function planCard(t) {
