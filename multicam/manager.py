@@ -15,12 +15,15 @@ from pathlib import Path
 from typing import Any, Callable, Iterator
 
 from . import __version__
+from .borrowed_clips import BorrowedClips
 from .carry import Carry
 from .cameras import DRIVER_FIELDS, DRIVERS, Camera, CameraError, device
 from .cameras import preview as pv
+from .cameras.borrowed import BorrowedCamera
 from .guides import saved as saved_guides
 from .kit import Kit, KitError
 from .kit.camera import KEPT as KIT_KEPT, PREFIX as KIT, KitCamera
+from .lending import Lending
 from .lights import Lights
 from .room import Room
 from .scenes import FRESH, Scenes
@@ -118,12 +121,15 @@ class CameraManager:
         self.lights.air.recording = lambda: bool(self.busy() or self.unsure())
         self.room = Room(self)
         self.scenes = Scenes(config_path.parent if config_path else None, self._emit, self, self.lights, self.kit) if self.kit else None
+        # Cameras of other devices here, and the ones here on other devices (lending.py)
+        self.lending = Lending(self, config_path.parent if config_path else None) if self.has_kit else None
+        self.clips = BorrowedClips(self, config_path.parent if config_path else None) if self.has_kit else None
         # The set-up on more than one computer (carry.py). A demo, the practice and a relay box have only their own
         self.carry = Carry(self, config_path.parent) if config_path and self.kit else None
 
     def no_kit(self) -> None:
         """A relay box: nothing that plug-ins control."""
-        self.kit = self.lights.kit = self.scenes = self.carry = None
+        self.kit = self.lights.kit = self.scenes = self.carry = self.lending = self.clips = None
 
     # ----- config ---------------------------------------------------------
     def load(self) -> None:
@@ -232,6 +238,8 @@ class CameraManager:
         cam.on_options_changed = self.save
         cam.on_boxes = self._on_boxes
         cam.on_words = self._on_words
+        if isinstance(cam, BorrowedCamera):
+            cam.clips = self.clips
         if hasattr(cam, "key_file") and self.config_path:
             cam.key_file = self.config_path.with_name("box-key")       # this monitor's own, for its relay boxes
         # A camera with no preview quality of its own starts with the one chosen for every camera
@@ -265,6 +273,9 @@ class CameraManager:
             self.kit.start()
         for c in self.cameras:
             c.start()
+        if self.lending and self.clips:
+            self.lending.start()
+            self.clips.start()
         self.pictures.launch()
         if self._ticker is None or self._ticker.done():
             self._ticker = asyncio.create_task(self._tick(), name="camera-ticker")
@@ -317,6 +328,9 @@ class CameraManager:
         self.switcher.auto.stop()
         if self.carry:
             await self.carry.close()
+        if self.lending and self.clips:
+            await self.lending.close()
+            await self.clips.close()
         await self.pictures.close()
         if self.scenes:
             await self.scenes.close()
@@ -363,7 +377,13 @@ class CameraManager:
         if entry.get("driver") == "simulated":
             entry["options"]["index"] = len(self.cameras)
         self._fill_in_wifi(str(entry.get("driver")), entry["options"])
+        if entry.get("driver") == BorrowedCamera.driver:
+            same = [c for c in self.cameras if c.driver == BorrowedCamera.driver and all(c.options.get(k) == entry["options"].get(k) for k in ("machine", "camera"))]
+            if same:
+                raise CameraError(f"It is in your list already, as {same[0].name}")
         cam = self._create(entry)
+        if isinstance(cam, BorrowedCamera):
+            cam.first = True
         cam.start()
         self.save()
         self._broadcast_list()
@@ -417,6 +437,8 @@ class CameraManager:
             cam.check_hold()
         was_live = self.switcher.live() is cam
         cam.enabled = on
+        if isinstance(cam, BorrowedCamera):
+            cam.first = on
         self.save()
         log.info("camera %s turned %s", cam.id, "on" if on else "off")
         if not on:
@@ -572,6 +594,15 @@ class CameraManager:
             raise
         self._emit(self.recording_event(recording, asked, [cam], {cam.id: time.time()}, {cam.id: None}, "camera"))
 
+    async def record_lent(self, cam: Camera, recording: bool) -> None:
+        """Another machine starts or stops a camera that it borrows. No ``recording`` event: the PiPrompter here would take a stop for
+        the end of what it is doing itself."""
+        if self.config.get("hold_rec"):
+            cam.check_hold()
+        cam.rolling.stop_due = False
+        with self._command(recording, "lent"):
+            await cam.record(recording)
+
     @contextmanager
     def _command(self, recording: bool, source: str) -> Iterator[None]:
         """While the cameras carry out a record command: a take that starts or ends now is ``source``'s."""
@@ -663,6 +694,7 @@ class CameraManager:
             "room": self.room.to_dict(),
             "kit": self.kit.to_dict() if self.kit else {"plugins": [], "devices": [], "moves": [], "pretend": False},
             "scenes": self.scenes.to_dict() if self.scenes else None,
+            "lending": self.lending.to_dict() if self.lending else None,
             "cameras": [c.to_dict() for c in self.cameras],
         }
 
@@ -683,6 +715,8 @@ class CameraManager:
 
     def _on_camera_change(self, cam: Camera) -> None:
         self._emit({"type": "camera", "camera": cam.to_dict()})
+        if self.lending:
+            self.lending.changed(cam)
         self._check_take()
         self._save_rolling()
         if cam.rolling.stop_due and cam.state.connected and (cam.id not in self._late or self._late[cam.id].done()):

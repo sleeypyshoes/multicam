@@ -23,13 +23,14 @@ from contextlib import aclosing
 from html import escape as html_escape
 from pathlib import Path
 
+import aiohttp
 from aiohttp import WSMsgType, web
 from yarl import URL
 
 from . import API_VERSION, __version__, boxkey, guides, practice, selfupdate, suite, viewlut
 from .cameras.base import CameraHeld
 from .carry import CarryError
-from .cameras import DRIVER_FIELDS, DRIVERS, SETTING_LABELS, CameraError, device, webcam
+from .cameras import DRIVER_FIELDS, DRIVERS, SETTING_LABELS, CameraError, borrowed, device, webcam
 from .cameras.dji_osmo import discover as dji_discover
 from .cameras.preview import LightFeed
 from .lan import LOCAL_NAMES, give, on_this_computer, own_host
@@ -41,6 +42,7 @@ from .copy_settings import COPY_KEYS, copy_settings
 from .grants import KEY_HEADER
 from .kit import KitError, LiveThere
 from .kit.camera import PREFIX as KIT
+from .lending import NotAllowed, asker
 from .lights import LightError, LookThere
 from .manager import ROTATIONS, CameraManager
 from .scenes import SceneThere
@@ -365,7 +367,7 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
     async def drivers(_request):
         return web.json_response({
             "drivers": [{"id": k, "label": v.driver_label, "fields": (device.fields() if k == "device" else DRIVER_FIELDS.get(k, [])) + COMMON_FIELDS}
-                        for k, v in DRIVERS.items() if (k != "device" or device.address()) and (k != "webcam" or webcam.system())] + [
+                        for k, v in DRIVERS.items() if k != "borrowed" and (k != "device" or device.address()) and (k != "webcam" or webcam.system())] + [
                 {"id": KIT + p.id, "label": p.name, "fields": p.all_fields() + COMMON_FIELDS, "find": p.how == "bluetooth",
                  "hint": f"{p.what}. From a plug-in".lstrip(". ")}
                 for p in (manager.kit.on.values() if manager.kit else []) if p.device == "camera"],
@@ -469,6 +471,8 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
             return json_error("Send on: true or false")
         try:
             await manager.set_enabled(cam.id, data["on"])
+            if manager.lending:
+                manager.lending.by_hand(cam.id)
         except CameraError as exc:
             return json_error(exc)
         return web.json_response({"ok": True, "camera": cam.to_dict()})
@@ -821,7 +825,8 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
             return json_error("Only Studio on this computer can do that", 403)
         busy = "recording" if manager.busy() or manager.unsure() else ""
         if request.method == "POST":
-            if not busy and request.app.get("desktop", {}).get("viewers") and (await body(request)).get("gently"):
+            if not busy and (request.app.get("desktop", {}).get("viewers") or (manager.lending and manager.lending.using)
+                             or (manager.clips and manager.clips.busy)) and (await body(request)).get("gently"):
                 busy = "in use"
             if busy:
                 return web.json_response({"error": "Multicam is busy", "busy": busy}, status=409)
@@ -1691,6 +1696,179 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
         if look and any(c.state.recording or c.state.recording_unsure for c in manager.cameras):
             return json_error("The cameras are recording. Look for networks when they have stopped", status=409)
         return web.json_response({"ok": True, **await asyncio.to_thread(wifi_networks, look), "remembered": list(manager.known_wifi())})      # names, never passwords
+
+    # ----- cameras of other devices, and the ones here on other devices (lending.py) -----
+    if manager.lending and not practises:
+        lending = manager.lending
+
+        @routes.get("/api/borrow")
+        async def borrow_from(_request):
+            """The machines whose cameras may be used here, as Studio on this one knows them: {name, machines: [{id, name, kind, form}]}."""
+            try:
+                async with aiohttp.ClientSession(headers={"X-Studio-Borrow": "1"}) as session:
+                    root, _ = await borrowed.way("", "")
+                    status, said, _headers = await borrowed.ask(session, "GET", root.removesuffix("/"), "this machine", wait=8)
+            except CameraError as exc:
+                return web.json_response({"ok": True, "machines": [], "why": str(exc)})
+            return web.json_response({"ok": status == 200, **said})
+
+        @routes.get("/api/borrow/{machine}")
+        async def borrow_which(request: web.Request):
+            """The cameras of one of them: {cameras: [{id, name, what, note, free, films, added}], power}. ``?name=`` what it is called."""
+            machine, name = request.match_info["machine"], request.query.get("name", "")
+            try:
+                root, headers = await borrowed.way(machine, name)
+                async with aiohttp.ClientSession(headers=headers) as session:
+                    status, said, heads = await borrowed.ask(session, "GET", f"{root}/cameras", name)
+            except CameraError as exc:
+                return json_error(exc)
+            if status != 200:
+                return json_error(said.get("error") or f"{name} didn't say which cameras it has")
+            mine = {c.options.get("camera"): c.name for c in manager.cameras if c.driver == "borrowed" and c.options.get("machine_name") == name}
+            power = heads.get("X-Studio-Power", "")
+            return web.json_response({"ok": True, "power": int(power) if power.isdigit() else None,
+                                      "cameras": [{**c, "added": mine.get(c.get("id"), "")} for c in said.get("cameras") or []]})
+
+        @routes.get("/api/lending")
+        async def lending_now(_request):
+            return web.json_response({"ok": True, "now": round(time.time() * 1000), **lending.to_dict()}, headers={"Cache-Control": "no-store"})
+
+        @routes.post("/api/lending")
+        async def lending_answer(request: web.Request):
+            """{do: allow | decline | forget, id}: a machine that asks to use the cameras here, or one that may already."""
+            data = await body(request)
+            do, who = data.get("do"), str(data.get("id") or "")
+            try:
+                if do in ("allow", "decline"):
+                    lending.answer(who, do == "allow")
+                elif do == "forget":
+                    lending.forget(who)
+                else:
+                    return json_error("Send do: allow, decline or forget")
+            except CameraError as exc:
+                return json_error(exc)
+            return web.json_response({"ok": True, **lending.to_dict()})
+
+        def lent(handler):
+            """What another machine asks. It comes from Studio on this computer, which knows who that is."""
+            async def answered(request: web.Request):
+                who, name = asker(request.headers)
+                if not on_this_computer(request) or not who:
+                    raise web.HTTPForbidden(text="Only through Studio")
+                try:
+                    return await handler(request, who, name)
+                except NotAllowed as exc:
+                    return web.json_response({"ok": False, "state": exc.state, "error": str(exc)}, status=403)
+                except CameraError as exc:
+                    return json_error(exc)
+            return answered
+
+        @routes.get("/lend/cameras")
+        @lent
+        async def lend_cameras(_request, who: str, _name: str):
+            return web.json_response({"ok": True, "state": lending.state_of(who), "cameras": await lending.cameras(who)})
+
+        @routes.post("/lend/take")
+        @lent
+        async def lend_take(request: web.Request, who: str, name: str):
+            """{camera, ask?, first?}: have it ready. 403 with a ``state`` until somebody here pressed Allow."""
+            data = await body(request)
+            lending.heard(who, name, data.get("ask") is True)
+            return web.json_response({"ok": True, **await lending.take(who, str(data.get("camera") or ""), data.get("first") is True)})
+
+        @routes.get("/lend/cam/{cam_id}/api/state")
+        @lent
+        async def lend_state(request: web.Request, who: str, _name: str):
+            cam = lending.lent(who, request.match_info["cam_id"])
+            return web.json_response({"type": "snapshot", "version": __version__, "cameras": [lent_camera(cam)]})
+
+        def lent_camera(cam) -> dict:
+            """Without what it was set up with here: addresses, and the network it joins."""
+            return {k: v for k, v in cam.to_dict().items() if k in ("id", "name", "driver_label", "state")}
+
+        @routes.get("/lend/cam/{cam_id}/ws")
+        @lent
+        async def lend_ws(request: web.Request, who: str, _name: str):
+            """What this camera says, and nothing else that goes on here. While it is open, the camera counts as used."""
+            cam = lending.lent(who, request.match_info["cam_id"])
+            ws = web.WebSocketResponse(heartbeat=10)
+            await ws.prepare(request)
+            queue: asyncio.Queue = asyncio.Queue(maxsize=200)
+
+            def listener(msg):
+                if msg.get("type") == "camera" and msg["camera"]["id"] == cam.id:
+                    msg = {"type": "camera", "camera": lent_camera(cam)}
+                elif msg.get("type") != "focus_boxes" or msg.get("camera_id") != cam.id:
+                    return
+                try:
+                    queue.put_nowait(msg)
+                except asyncio.QueueFull:
+                    pass
+
+            async def pump():
+                while True:
+                    await ws.send_json(await queue.get())
+
+            manager.add_listener(listener)
+            line = request.transport
+            lending.begin(who, cam.id, line)
+            pump_task = asyncio.create_task(pump())
+            try:
+                await ws.send_json({"type": "snapshot", "version": __version__, "cameras": [lent_camera(cam)]})
+                async for msg in ws:
+                    if msg.type == WSMsgType.ERROR:
+                        break
+            finally:
+                pump_task.cancel()
+                manager.remove_listener(listener)
+                lending.end(who, cam.id, line)
+            return ws
+
+        @routes.get("/lend/cam/{cam_id}/stream/{same}")
+        @lent
+        async def lend_stream(request: web.Request, who: str, _name: str):
+            lending.lent(who, request.match_info["cam_id"])
+            line = request.transport
+            lending.lines.setdefault(who, set()).add(line)
+            try:
+                return await stream(request)
+            finally:
+                lending.lines[who].discard(line)
+
+        @routes.post("/lend/cam/{cam_id}/api/cameras/{same}/{what}")
+        @lent
+        async def lend_command(request: web.Request, who: str, _name: str):
+            cam, data, what = lending.lent(who, request.match_info["cam_id"]), await body(request), request.match_info["what"]
+            note = None
+            if what == "record" and isinstance(data.get("on"), bool):
+                await manager.record_lent(cam, data["on"])
+            elif what == "setting" and "key" in data and "value" in data:
+                note = await cam.change_setting(str(data["key"]), str(data["value"]))
+            elif what == "stopped":
+                await manager.settle(cam)
+            else:
+                return json_error("That wasn't a command")
+            return web.json_response({"ok": True, "camera": lent_camera(cam), **({"note": note} if isinstance(note, str) and note else {})})
+
+        @routes.get("/lend/cam/{cam_id}/clips")
+        @lent
+        async def lend_clips(request: web.Request, who: str, _name: str):
+            """What it filmed while it was lent: {now, clips: [{name, size, written}]}, times in ms by the clock here."""
+            found = await asyncio.to_thread(lending.clips, who, request.match_info["cam_id"])
+            infos = [(p.name, p.stat()) for p in found]
+            return web.json_response({"ok": True, "now": round(time.time() * 1000),
+                                      "clips": [{"name": n, "size": s.st_size, "written": round(s.st_mtime * 1000)} for n, s in infos]})
+
+        @routes.get("/lend/cam/{cam_id}/clip/{name}")
+        @lent
+        async def lend_clip(request: web.Request, who: str, _name: str):
+            return web.FileResponse(await asyncio.to_thread(lending.clip, who, request.match_info["cam_id"], request.match_info["name"]))
+
+        @routes.get("/lend/cam/{cam_id}/sum/{name}")
+        @lent
+        async def lend_sum(request: web.Request, who: str, _name: str):
+            path = await asyncio.to_thread(lending.clip, who, request.match_info["cam_id"], request.match_info["name"])
+            return web.json_response({"ok": True, "sha256": await asyncio.to_thread(lending.sum_of, path)})
 
     # ----- show me how (practice.py) -----------------------------------------------
     @routes.get("/api/show_me")

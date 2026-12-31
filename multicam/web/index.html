@@ -100,6 +100,8 @@
   <main id="grid" class="grid"></main>
   <!-- Another computer uses the cameras and lights (carry.py) -->
   <div id="awayBar" class="away-bar hidden" role="status"><span></span><button class="btn primary">Use them here</button></div>
+  <!-- Another machine uses a camera of this one (borrow.js) -->
+  <div id="lendBar" class="lend-bar hidden" role="status"></div>
   <!-- Scenes, while filming (scenes.js) -->
   <div id="sceneBar" class="scene-bar hidden" role="region" aria-label="Scenes">
     <section class="scene-now"></section>
@@ -282,9 +284,15 @@
       <div class="manager-body">
         <div class="cam-col">
           <div class="cam-list" id="camList"></div>
+          <section class="lan-box hidden" id="lendAllowed"></section>
           <section class="lan-box hidden" id="lanBox"></section>
           <section class="theme-box" id="themeBox"></section>
           <div class="about"><div class="gg-lockup"><b>Multicam</b><span>by <i class="gg-wordmark" role="img" aria-label="GorillaGear"></i></span></div><small>gorillagear.uk · <a href="/licences">Licences</a></small></div>
+        </div>
+        <div class="cam-col" id="camSide">
+        <div class="cam-add hidden" id="camAdd">
+          <button type="button" class="btn primary wide" id="camAddBtn">Add a camera</button>
+          <span class="hint">One plugged in here or on your Wi-Fi, or one of your iPad, phone, laptop or Pi.</span>
         </div>
         <form class="cam-form" id="camForm" autocomplete="off">
           <h3 id="formTitle">Add a camera</h3>
@@ -301,9 +309,23 @@
             <button type="submit" class="btn primary" id="saveCamBtn">Add camera</button>
           </div>
         </form>
+        </div>
       </div>
     </div>
   </div>
+
+  <!-- Add a camera: of any of your devices, or a new one (borrow.js) -->
+  <div id="camSheet" class="room-add hidden" role="dialog" aria-modal="true" aria-labelledby="camSheetTitle" tabindex="-1">
+    <div class="room-add-panel">
+      <div class="room-add-head"><h2 id="camSheetTitle">Add a camera</h2><button type="button" class="btn quiet square" id="camSheetClose" aria-label="Close"><span aria-hidden="true">×</span></button></div>
+      <div class="room-tabs" role="group" aria-label="Add from"><button type="button" class="btn toggle" data-cam-tab="here">On your devices</button><button type="button" class="btn toggle" data-cam-tab="new">A new camera</button></div>
+      <div class="room-add-body"><div id="camSheetHere"></div><div id="camSheetNew"></div></div>
+      <div class="room-add-foot"><button type="button" class="btn primary" id="camSheetDone">Done</button></div>
+    </div>
+  </div>
+
+  <!-- Another machine would like to use the cameras here (borrow.js) -->
+  <div id="lendAsk" class="sheet-backdrop hidden" role="alertdialog" aria-labelledby="lendAskTitle"></div>
 
   <!-- The focus wheel over a camera's strip (wheel.js) -->
   <div id="focusBar" class="focus-bar gg-on-picture hidden" role="group" aria-label="Focus">
@@ -362,6 +384,7 @@
 <script src="/static/room-list.js"></script>
 <script src="/static/room-cams.js"></script>
 <script src="/static/scenes.js"></script>
+<script src="/static/borrow.js"></script>
 <script src="/static/settings-page.js"></script>
 <script src="/static/add-device.js"></script>
 <script src="/static/app.js"></script>

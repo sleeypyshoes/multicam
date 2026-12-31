@@ -2,6 +2,7 @@
 import asyncio
 import json
 import os
+import struct
 import time
 
 import pytest
@@ -12,7 +13,7 @@ from aiohttp.test_utils import TestClient, TestServer
 
 import fake_webcam
 from multicam import carry, suite
-from multicam.cameras import CameraError, webcam
+from multicam.cameras import CameraError, webcam, webcam_linux
 from multicam.cameras.webcam import Clock, Device, Mode, best, microphone_for, parse_modes
 from multicam.manager import CameraManager
 from multicam.server import make_app
@@ -33,6 +34,119 @@ Supported modes:
 
 
 # ----- what there is
+
+def usb(root, port, vendor, product, name):
+    """A thing in a USB socket, as Linux's /sys has it. Gives the part that a video or sound device belongs to."""
+    at = root / "devices" / port
+    (at / f"{port}:1.0").mkdir(parents=True, exist_ok=True)
+    for file, text in (("idVendor", vendor), ("idProduct", product), ("product", name)):
+        (at / file).write_text(text + "\n")
+    return at / f"{port}:1.0"
+
+
+def node(folder, called, part, **files):
+    (folder / called).mkdir(parents=True)
+    if part:
+        (folder / called / "device").symlink_to(part)
+    for file, text in files.items():
+        (folder / called / file).write_text(text + "\n")
+
+
+def test_a_pi_lists_only_the_cameras_on_usb(tmp_path):
+    video = tmp_path / "video4linux"
+    own = tmp_path / "devices" / "codec"
+    own.mkdir(parents=True)
+    webcam_part, stick = usb(tmp_path, "1-1.2", "046d", "082d", "HD Pro Webcam C920"), usb(tmp_path, "1-1.4", "534d", "2109", "USB Video")
+    node(video, "video10", own, name="bcm2835-codec-decode", index="0")
+    node(video, "video2", stick, name="USB Video: USB Video", index="0")
+    node(video, "video0", webcam_part, name="HD Pro Webcam C920", index="0")
+    node(video, "video1", webcam_part, name="HD Pro Webcam C920", index="1")        # its second device has no picture
+    assert webcam_linux.cameras(video) == [("046d:082d@1-1.2", "HD Pro Webcam C920", "/dev/video0"), ("534d:2109@1-1.4", "USB Video", "/dev/video2")]
+    assert webcam_linux.cameras(tmp_path / "none") == []
+
+
+def test_a_pi_lists_what_can_be_recorded_from(tmp_path):
+    sound = tmp_path / "sound"
+    node(sound, "card0", None, id="Headphones")
+    node(sound, "pcmC0D0p", None)
+    node(sound, "card1", usb(tmp_path, "1-1.2", "046d", "082d", "HD Pro Webcam C920"), id="C920")
+    node(sound, "pcmC1D0c", None)
+    node(sound, "card2", None, id="sndrpihifiberry")
+    node(sound, "pcmC2D0c", None)
+    assert webcam_linux.microphones(sound) == [("046d:082d@1-1.2", "HD Pro Webcam C920", "plughw:CARD=C920"),
+                                               ("sndrpihifiberry", "sndrpihifiberry", "plughw:CARD=sndrpihifiberry")]
+
+
+def camera_says(can, formats):
+    """Answers as a V4L2 camera does: ``formats`` = {b"MJPG": {(width, height): [(1, 30), ...]}}."""
+    def ask(what, into):
+        n, = struct.unpack_from("=I", into)
+        if what == webcam_linux.QUERYCAP:
+            struct.pack_into("=II", into, 84, 0x80000000 | can, can)
+        elif what == webcam_linux.ENUM_FMT:
+            if n >= len(formats):
+                raise OSError(22, "no more")
+            into[44:48] = list(formats)[n]
+        elif what == webcam_linux.FRAMESIZES:
+            sizes = list(formats[bytes(into[4:8])])
+            if n >= len(sizes):
+                raise OSError(22, "no more")
+            struct.pack_into("=3I", into, 8, 1, *sizes[n])
+        else:
+            rates = formats[bytes(into[4:8])][struct.unpack_from("=II", into, 8)]
+            if n >= len(rates):
+                raise OSError(22, "no more")
+            struct.pack_into("=3I", into, 16, 1, *rates[n])
+    return ask
+
+
+def test_what_a_camera_on_a_pi_can_do():
+    said = {b"MJPG": {(1920, 1080): [(1, 30), (333333, 10000000), (1, 5)], (640, 480): [(1, 30)]}, b"YUYV": {(1920, 1080): [(1, 5)], (640, 480): [(1, 30)]},
+            b"H264": {(1920, 1080): [(1, 30)]}}
+    assert webcam_linux._modes(camera_says(1, said)) == {(1920, 1080, 30.0): "mjpeg", (1920, 1080, 5.0): "yuyv422", (640, 480, 30.0): "yuyv422"}
+    assert webcam_linux._modes(camera_says(2, said)) == {}            # not a camera
+    assert (webcam_linux.QUERYCAP, webcam_linux.ENUM_FMT, webcam_linux.FRAMESIZES, webcam_linux.FRAMEINTERVALS) == \
+        (0x80685600, 0xC0405602, 0xC02C564A, 0xC034564B)              # as in Linux's videodev2.h
+
+
+def test_a_camera_on_a_pi_is_opened_as_it_sends_its_picture(monkeypatch):
+    monkeypatch.setattr(webcam, "system", lambda: "v4l2")
+    monkeypatch.setattr(webcam_linux, "modes", lambda _path: {(1920, 1080, 30.0): "mjpeg", (160, 120, 30.0): "yuyv422"})
+    camera, asked = Device("046d:082d@1-1.2", "C920", "/dev/video0"), []
+    there = webcam.modes(camera)
+    assert there == [Mode(1920, 1080, 30.0)]
+
+    def busy(url, format, options):
+        asked.append((url, format, options))
+        raise OSError(16, "busy")
+    monkeypatch.setattr(av, "open", busy)
+    with pytest.raises(CameraError, match="such as the PiPrompter"):
+        webcam.open_picture(camera, there[0])
+    assert asked[0] == ("/dev/video0", "v4l2", {"input_format": "mjpeg", "video_size": "1920x1080", "framerate": "30"})
+    assert asked[-1][2] == {}
+
+
+def test_a_pi_leaves_the_prompters_microphone_alone():
+    assert microphone_for("USB Video", fake_webcam.MICS, any_other=False) is None
+    assert microphone_for("HD Pro Webcam C920", fake_webcam.MICS, any_other=False).id == "mic-2"
+
+
+def test_a_pis_chip_is_used_only_if_its_films_are_right(monkeypatch):
+    rate = webcam.exact_rate(30.0)
+    webcam._try_film("libx264", "yuv420p", 1280, 720, rate)
+    monkeypatch.setattr(webcam, "PI_CHIP", "libx264")
+    monkeypatch.setattr(webcam, "_working", {})
+    real = av.VideoFrame.reformat
+    assert webcam._works("libx264", {}, "yuv420p", 640, 360, rate)
+
+    class Green:            # the lower half without its colour, as the chip makes it when it is given the wrong pixels
+        def __init__(self, frame):
+            self.planes = real(frame, format="yuv420p").planes[:1] * 3
+    monkeypatch.setattr(webcam, "_working", {})
+    monkeypatch.setattr(webcam, "_seen", lambda frame: Green(frame).planes)
+    assert not webcam._works("libx264", {}, "yuv420p", 640, 360, rate)
+
+
 
 def test_the_modes_windows_and_a_mac_list():
     assert parse_modes(WINDOWS) == [Mode(3840, 2160, 30.0), Mode(1920, 1080, 30.0), Mode(1920, 1080, 5.0), Mode(1280, 720, 60.0), Mode(640, 480, 30.0)]
