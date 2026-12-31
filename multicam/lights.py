@@ -1524,12 +1524,17 @@ class Lights:
         raise LightError("That look isn't here any more")
 
     async def save_look(self, name: Any, project: Any = "", replace: bool = False, over: dict[str, Any] | None = None,
-                        air: Any = None) -> dict[str, Any]:
-        """``over``: the look it takes the place of. ``air``: the ids of the blinds, fans and air conditioners it has too. None: those it had."""
+                        air: Any = None, lights: Any = None) -> dict[str, Any]:
+        """``lights``: {id: how it is set}, for a look of only those, that they have never been in. None: how every light is now. ``over``: the look it takes the place of. ``air``: the ids of the blinds, fans and air conditioners it has too. None: those it had."""
         name, project = text(name, "The name"), text(project or "", "The project", empty=True)
         if not self.lights:
             raise LightError("Add a light first")
-        now, animation = {light["id"]: copy.deepcopy(light["state"]) for light in self.lights}, copy.deepcopy(self.show.now)
+        if lights is None:
+            now, animation = {light["id"]: copy.deepcopy(light["state"]) for light in self.lights}, copy.deepcopy(self.show.now)
+        elif isinstance(lights, dict) and lights:
+            now, animation = {x["id"]: checked({}, how, x["kind"], x.get("kelvin")) for x, how in ((self.get(str(i)), how) for i, how in lights.items())}, None
+        else:
+            raise LightError("lights is {a light's id: {on, brightness, ...}}")
         same = over or next((x for x in self.looks if (x["name"].casefold(), x["project"].casefold()) == (name.casefold(), project.casefold())), None)
         if same and not replace:
             raise LookThere(f"There is a look called {same['name']} already")

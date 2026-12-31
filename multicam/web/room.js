@@ -294,7 +294,7 @@ function mapPart() {
   return [deep ? null : el("div", { class: "choices room-views", role: "group", "aria-label": "See it from" }, view("top", "From above", 0, 90), view("turned", "3D", 32, 32), view("side", "From the side", 90, 0)),
     deep ? null : el("div", { class: "room-box" }, map),
     ...areaPart(),
-    ...lookPart(),
+    ...(deep ? lookPart().slice(0, 1) : lookPart()),      // beside the 3D room, what it would change is at the top of the lights: there is no space under it
     waiting.length && !deep ? el("p", { class: "hint" }, `${waiting.length === 1 ? `${waiting[0].name} isn't` : `${waiting.length} things aren't`} placed yet. Drag ${waiting.length === 1 ? "it" : "them"} to where ${waiting.length === 1 ? "it is" : "they are"} in your room.`) : null,
     el("div", { class: "choices" }, deep ? planButton() : el("button", { class: `btn toggle${room.names ? " on" : ""}`, "aria-pressed": String(room.names), onclick: () => { room.names = !room.names; try { localStorage.setItem("roomNames", room.names ? "1" : "0"); } catch { /* a private window */ } renderLights(); } }, "Names"),
       el("button", { class: `btn toggle${room.size ? " on" : ""}`, "aria-pressed": String(room.size), onclick: () => { room.size = !room.size; renderLights(); } }, `${r.name}, ${r.w} × ${r.d} m`),
@@ -387,6 +387,7 @@ function groupParts() {
       lights.length ? el("button", { class: "btn quiet", "aria-label": `${g.name}: all ${on ? "off" : "on"}`, onclick: () => lights.forEach((l) => sendLight(l.id, { on: !on })) }, on ? "All off" : "All on") : null),
     shut ? null : el("div", { class: "room-cards" }, its.map((t) => (t.id === room.open ? openCard(t) : smallCard(t)))));
   });
+  if (roomTab() === "3d") found.unshift(...lookPart().slice(1));
   return find && !found.some(Boolean) ? [el("p", { class: "hint" }, `Nothing in this room is called “${room.find.trim()}”.`)] : found;
 }
 // ---- Areas: the desk, the table. Going to one takes the presenter, the lights and the live camera there
@@ -434,14 +435,14 @@ function howLit(light, s) {
 function lookPart() {
   if (!studio.looks.length) return [];
   const look = shownLook(), show = (id) => { room.look = id; renderLights(); };
-  const pick = choiceOf("Show a look on the map", [["", "As the lights are now"], ...studio.looks.map((l) => [l.id, l.project ? `${l.name}, ${l.project}` : l.name])], look ? look.id : "", show);
+  const pick = choiceOf(roomTab() === "3d" ? "Show a look in the room" : "Show a look on the map", [["", "As the lights are now"], ...studio.looks.map((l) => [l.id, l.project ? `${l.name}, ${l.project}` : l.name])], look ? look.id : "", show);
   if (!look) return [pick];
   const inIt = studio.lights.filter((l) => look.lights[l.id]), others = studio.lights.filter((l) => !look.lights[l.id] && l.state.on);
   const other = inIt.filter((l) => howLit(l, look.lights[l.id]) !== howLit(l, l.state) || (l.state.on && lightHex(l, look.lights[l.id]) !== lightHex(l))), same = inIt.length - other.length;
   const air = studio.air.filter((x) => look.air?.[x.id] && !sameAir(x, look.air[x.id]));
   const go = async (only) => { const done = await lightsApi("POST", `/api/looks/${look.id}/use`, { seconds: lookSeconds(), ...(only ? { only } : {}) }); if (done) { airNotes(done); show(""); toast(only ? `${look.name}, and nothing else` : look.name, "ok"); } };
   return [pick, el("section", { class: "light-card room-look", "aria-label": `What ${look.name} would change` }, el("b", {}, `${look.name}, before you go to it`),
-    el("p", { class: "hint" }, "Only the map shows it. Nothing in the room has changed."),
+    el("p", { class: "hint" }, roomTab() === "3d" ? "Only this picture shows it. The real lights haven't changed." : "Only the map shows it. Nothing in the room has changed."),
     el("ul", {}, other.map((l) => { const to = look.lights[l.id], dot = el("i", { "aria-hidden": "true" }); if (to.on) dot.style.background = lightHex(l, to); return el("li", {}, dot, el("span", {}, el("b", {}, l.name), `: ${howLit(l, to)}`), el("small", { class: "hint" }, `Now ${howLit(l, l.state)}`)); }),
       air.map((x) => el("li", {}, el("i", { "aria-hidden": "true" }), el("span", {}, el("b", {}, x.name), `: ${airSays(x, true, look.air[x.id])}`), el("small", { class: "hint" }, x.state ? `Now ${airSays(x, true)}` : "Not answering")))),
     same ? el("p", { class: "hint" }, !other.length ? "The lights in it are like this already." : `${same === 1 ? "1 light stays" : `${same} lights stay`} as ${same === 1 ? "it is" : "they are"}.`) : null,

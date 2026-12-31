@@ -277,3 +277,18 @@ async def test_a_light_shows_which_it_is(there, monkeypatch):
     assert light["state"]["on"] and light["state"]["brightness"] == 33
     mgr.busy = lambda: ["recording"]
     assert (await blink()).status == 400 and (await client.post("/api/lights/none/blink", json={})).status == 400
+
+
+async def test_a_look_of_lights_as_they_have_never_been(aiohttp_client):
+    """From a plan: only the lights it names, and nothing in the room changes."""
+    mgr = CameraManager(None)
+    client = await aiohttp_client(make_app(mgr))
+    key, other = await a_room(client, "Key", "Other")
+    before = [dict(x["state"]) for x in mgr.lights.lights]
+    made = await client.post("/api/looks", json={"name": "Plan", "air": [], "lights": {key: {"on": True, "brightness": 70, "mode": "white", "kelvin": 4300}}})
+    look = mgr.lights.look((await made.json())["id"])
+    assert set(look["lights"]) == {key} and look["lights"][key]["brightness"] == 70 and look["animation"] is None
+    assert [x["state"] for x in mgr.lights.lights] == before
+    for wrong in ({}, [], {"none": {"on": True}}, {key: {"brightness": 900}}, {key: {}}):
+        assert (await client.post("/api/looks", json={"name": "Wrong", "lights": wrong})).status == 400
+    assert (await client.post("/api/looks", json={"name": "Plan", "lights": {other: {"on": False}}})).status == 409

@@ -40,6 +40,7 @@ real lights, cameras and people stand in it, where the map has them.
 - Picking a room gives the map its size. Undo takes that back.
 - **Set up from your plan** is there when the room was saved with lights, cameras or people in it. They are drawn faint, where the plan has them. Say which real
   one each is; **Flash** switches a real light for a moment, so you see which it is. Put it there and press **It's there**. Nothing real moves by itself.
+- **Make a look of its lighting**, there too, keeps how bright and what colour the plan has each light as a look. The room shows it first; **Go to this look** changes the real ones.
 
 The Pi's own screen has the map only, and so has Multicam by itself.
 
@@ -242,7 +243,7 @@ over and gives each computer an address of its own ([carry.md](carry.md)).
 | `GET /api/batteries/pi` | the battery built into this Pi, from the PiPrompter on it: `{battery: {percent, plugged, low, minutes_left}}`, or null |
 | `POST /api/batteries/check` | reads the ones it has. They are in `batteries` of `GET /api/lights`: `{id, name, powers, model, percent, celsius, at, low, missed}`. `powers` is null for one from an older version |
 | `PATCH`, `DELETE /api/batteries/{id}` | `{name, powers}`, either or both. `POST /api/batteries/{id}/restore` undoes a removal |
-| `POST /api/looks` | `{name, project, replace}`; 409 if there is one of that name. `{scene, name}`: the lights of a scene |
+| `POST /api/looks` | `{name, project, replace}`; 409 if there is one of that name. `{scene, name}`: the lights of a scene. With `lights`, `{id: {on, mode, brightness, ...}}`, it is of those only, set so, and nothing in the room changes |
 | `POST /api/looks/{id}/use` | `{seconds, only}`: how slowly it comes, up to 60. Without it, at once. `only: true` switches off the lights that aren't in it |
 | `POST /api/lights/cue` | what a mark in a script asks for: `{look: its name, or a colour or an animation as above, seconds}` or `{flash: true}`. 400 if it is none of these, or no light is on. `before`: the marks before it, when the reader didn't come past them, so that a colour on one light stands on the look it belongs with. `read`: a name for the read the mark is in (up to 64 letters); how the lights were before the first mark with that name is kept |
 | `POST /api/lights/cue/end` | `{read}`: that read is over, so the lights go back to how they were before its first mark. `{back: whether anything changed}` |

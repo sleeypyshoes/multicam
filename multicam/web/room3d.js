@@ -102,6 +102,30 @@ function planButton() {
     if (room3d.planning) $("#lightCards").scrollIntoView({ block: "nearest" });
   } }, `Set up from your plan, ${there} of ${all.length} there`);
 }
+/** A colour of the plan as a light is set: a white by its warmth where it is near one, else a colour. */
+function litAs(hex, light) {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)), high = Math.max(r, g, b), span = high - Math.min(r, g, b);
+  let best = 5600, off = Infinity;
+  for (let k = 2000; k <= 10000; k += 100) { const [x, y, z] = warmth(k).match(/[\d.]+/g).map(Number), far = Math.hypot(x - r * 255 / (high || 1), y - g * 255 / (high || 1), z - b * 255 / (high || 1)); if (far < off) { off = far; best = k; } }
+  if (light.kind !== "colour" || off < 28) return { mode: "white", kelvin: best };
+  const h = !span ? 0 : high === r ? (g - b) / span : high === g ? 2 + (b - r) / span : 4 + (r - g) / span;
+  return { mode: "colour", hue: Math.round((h * 60 + 360) % 360), saturation: Math.round(span / (high || 1) * 100) };
+}
+const planLit = () => planned().filter((q) => q.kind === "light" && lightOf(q.real) && /^#[0-9a-f]{6}$/i.test(q.colour || ""));
+/** The plan's lighting as a look of the real lights. The room shows it, and nothing real changes until somebody goes to it. */
+async function planLook(replace = false) {
+  const lights = Object.fromEntries(planLit().map((q) => [q.real, { on: !!q.on, brightness: Math.round(within(Number(q.power) || 0, 0, 100)), ...litAs(q.colour, lightOf(q.real)) }]));
+  try {
+    room.look = (await api("POST", "/api/looks", { name: roomHere().name, lights, air: [], replace })).id;
+    room3d.planning = false;
+    renderLights();
+    toast(`${roomHere().name} is a look now`, "ok");
+    $("#lightTop").scrollIntoView({ block: "nearest" });
+  } catch (e) {
+    if (e.data?.exists && await ask(`${e.message}. Replace it with the lighting in your plan?`, "Replace")) return planLook(true);
+    if (!e.data?.exists) toast(e.message, "error");
+  }
+}
 function planRow(q) {
   const some = room.things.filter((t) => t.kind === q.kind && !t.worn), light = lightOf(q.real), pick = el("select", { "aria-label": `Which one is ${q.name}`, "data-key": "plan-real", onchange: (e) => { const to = e.target.value; e.target.blur(); matchTo(q.key, to); } },
     q.real === null ? el("option", { value: "?", selected: "", disabled: "" }, "Choose which one") : null,
@@ -121,7 +145,7 @@ function planPart() {
   return [el("section", { class: "plan" },
     el("div", { class: "plan-head" }, el("h3", {}, "Set up from your plan"), el("button", { class: "btn", "data-key": "plan-done", onclick: () => { room3d.planning = false; renderLights(); } }, "Done")),
     el("p", { class: "hint" }, "Say which real one each is, and put it where the plan has it. What is faint in the room is only planned. If one has to stand elsewhere, drag it there once it's in the room."),
-    Object.entries(PLAN_KINDS).map(([kind, name]) => { const its = all.filter((q) => q.kind === kind); return its.length ? el("div", { class: "plan-group" }, el("h4", {}, name), its.map(planRow)) : null; }),
+    Object.entries(PLAN_KINDS).map(([kind, name]) => { const its = all.filter((q) => q.kind === kind); return its.length ? el("div", { class: "plan-group" }, el("h4", {}, name), its.map(planRow), kind === "light" && planLit().length ? el("button", { class: "btn", "data-key": "plan-look", onclick: () => planLook() }, "Make a look of its lighting") : null) : null; }),
     to.length > 1 ? el("button", { class: "btn", onclick: () => putThere(to.map((q) => q.key)) }, "They're all there") : null,
     here.length && here.every((q) => q.there) ? el("p", { class: "hint", role: "status" }, "Everything is where the plan has it.") : null)];
 }
