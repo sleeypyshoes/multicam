@@ -372,6 +372,8 @@ function openCard(t) {
   if (light && studio.lights.length > 1) card.append(el("div", { class: "choices" }, el("button", { class: "btn", onclick: () => lightsApi("POST", "/api/lights/all", { only: [light.id] }) }, "All off except this")));
   if (air) card.append(airNameForm(air));
   if (t.says) card.append(el("p", { class: "hint room-says" }, t.says));
+  const plan = planCard(t);
+  if (plan) card.append(plan);
   card.append(wherePart(t));
   return card;
 }

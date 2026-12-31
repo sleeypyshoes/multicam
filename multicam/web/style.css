@@ -1184,6 +1184,9 @@ html:not(.clean) .badge.held { display: none; }   /* the strip shows it */
 .room-left { display: flex; flex-direction: column; gap: 10px; min-width: 0; position: sticky; top: 0; }
 .listing .room-left { display: none; }
 #roomMap { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+#room3d { position: relative; }
+#room3d .room3d-real { position: absolute; pointer-events: none; object-fit: fill; }
+.room-plan { display: grid; gap: 8px; }
 #room3d iframe { display: block; width: 100%; height: max(320px, calc(100vh - 270px)); border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); }
 #roomMap p { margin: 0; }
 .plan, .plan-group { display: flex; flex-direction: column; gap: 10px; }

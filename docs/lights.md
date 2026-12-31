@@ -36,10 +36,17 @@ real lights, cameras and people stand in it, where the map has them.
 
 - **Press a light**, or its name, for its controls. How it shines in the room follows the real one, and so does a look you are only showing.
 - **Drag one**, or its name, to where it really stands. That moves it on the map too, and nothing real.
-- The room's name at the top left picks another. The lights and cameras drawn in the builder aren't shown at first: they are a plan.
-- Picking a room gives the map its size. Undo takes that back.
-- **Set up from your plan** is there when the room was saved with lights, cameras or people in it. They are drawn faint, where the plan has them. Say which real
-  one each is; **Flash** switches a real light for a moment, so you see which it is. Put it there and press **It's there**. Nothing real moves by itself.
+- **Press one** and the builder's buttons are on it: turn, **Point at**, **Lower**, **Raise**, **Tilt**. Arrow keys move it, Q and E turn it, R and F raise and lower it.
+  All of it tells Studio where the real one is. Nothing real moves.
+- **Look through**, on a camera, shows what it would see from there, with its real picture laid over that. Drag to turn and tilt, scroll to zoom, the arrows
+  move it, **Real picture** says how much of the real one shows. **Lock it in** keeps it.
+- The room's name at the top left picks another. Picking a room puts its whole plan down at once: each planned light, camera and person is the real one
+  with the nearest name, standing where it was planned. One Undo takes that back. What nobody can tell apart is drawn faint, until you say which it is.
+- Picking a room gives the map its size.
+- A thing's own card says which piece of the plan it is, and can change that. **Flash** there switches a real light for a moment, so you see which it is.
+- **Put it all where planned** puts everything back where the plan has it. **Save as shot** keeps the room as it really stands as a set-up of its own, named
+  with the day. The plan stays as it was made.
+- **Checklist** lists the plan piece by piece, with which real one each is and what stands elsewhere. Nobody has to go down it.
 - **Line it up**, on a camera there, has its planned shot above its live picture, or on top of it. Move the real camera until they match, then press **It matches**.
 - **Save it as a scene**, once everything is in its place, keeps the lights, gimbals, sliders and live camera as they are then.
 - **Make a look of its lighting**, there too, keeps how bright and what colour the plan has each light as a look. The room shows it first; **Go to this look** changes the real ones.
