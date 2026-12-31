@@ -81,6 +81,8 @@ def main():
         page.evaluate("closeFocus()")
 
         page.evaluate("openManager()")
+        page.click("#camAddBtn")
+        page.click("#camSheet [data-cam-tab=new]")
         page.select_option("#driverSelect", "device")
         lens = page.locator("select[name=lens_zoom]")
         page.select_option("select[name=lens]", "Front")

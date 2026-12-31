@@ -16,7 +16,7 @@ def test_the_page_has_them_before_it_starts():
 
 def test_every_box_it_moves_is_on_the_page():
     """It shows the camera window's own list and form, not copies of them."""
-    for box in ("camList", "camForm", "lightCards", "lightAdd", "lanBox"):
+    for box in ("camList", "camSide", "lendAllowed", "lightCards", "lightAdd", "lanBox"):
         assert f'$("#{box}")' in SETTINGS and PAGE.count(f'id="{box}"') == 1, box
 
 
@@ -50,7 +50,7 @@ def test_the_pin_is_only_studios_there():
 def test_nothing_unseen_makes_it_taller_than_its_frame():
     """Studio's frame is as tall as the settings. The question box, waiting unseen, was taller, and gave it a scrollbar on Windows."""
     style = (WEB / "style.css").read_text(encoding="utf-8")
-    assert ".only-settings #ask.hidden { display: none !important; }" in style
+    assert ".only-settings :is(#ask, #camSheet).hidden { display: none !important; }" in style
     assert "html.only-settings { overflow: hidden auto; scrollbar-width: none; }" in style
 
 

@@ -1,6 +1,7 @@
 """Camera drivers. Register new drivers in DRIVERS."""
 
 from .base import SETTING_KEYS, SETTING_LABELS, Camera, CameraError, CameraState
+from .borrowed import BorrowedCamera
 from .device import DeviceCamera
 from .dji_osmo import DjiOsmoCamera
 from .gphoto2_usb import GPhoto2Camera
@@ -17,6 +18,7 @@ DRIVERS: dict[str, type[Camera]] = {
     DjiOsmoCamera.driver: DjiOsmoCamera,
     RelayCamera.driver: RelayCamera,
     DeviceCamera.driver: DeviceCamera,
+    BorrowedCamera.driver: BorrowedCamera,
     GPhoto2Camera.driver: GPhoto2Camera,
     WebcamCamera.driver: WebcamCamera,
 }
@@ -38,6 +40,7 @@ DRIVER_FIELDS = {
     ],
     "gphoto2_usb": [],
     "device": [],
+    "borrowed": [],
     "webcam": [{"key": "device", "label": "Which camera", "type": "webcam"}],
     "dji_osmo": [
         {"key": "address", "label": "Camera (use Find, or leave blank for the nearest one)",
