@@ -36,8 +36,10 @@ real lights, cameras and people stand in it, where the map has them.
 
 - **Press a light**, or its name, for its controls. How it shines in the room follows the real one, and so does a look you are only showing.
 - **Drag one**, or its name, to where it really stands. That moves it on the map too, and nothing real.
-- The room's name at the top left picks another. The lights and cameras drawn in the builder aren't shown: they are a plan.
+- The room's name at the top left picks another. The lights and cameras drawn in the builder aren't shown at first: they are a plan.
 - Picking a room gives the map its size. Undo takes that back.
+- **Set up from your plan** is there when the room was saved with lights, cameras or people in it. They are drawn faint, where the plan has them. Say which real
+  one each is; **Flash** switches a real light for a moment, so you see which it is. Put it there and press **It's there**. Nothing real moves by itself.
 
 The Pi's own screen has the map only, and so has Multicam by itself.
 
@@ -226,6 +228,7 @@ over and gives each computer an address of its own ([carry.md](carry.md)).
 | `POST /api/lights/find` | `{found: [{key, name, signal, free}]}`. A free Aputure light also has `uid`, the BT UID in its own menu, and `kind`, what to suggest |
 | `POST /api/lights` | `{key, name, kind: "white" or "colour"}` |
 | `POST /api/lights/{id}/state` | any of `{on, mode, brightness, kelvin, hue, saturation}` |
+| `POST /api/lights/{id}/blink` | on for a moment, or off if it is on, and back, to see which one it is. Refused while a camera records |
 | `POST /api/lights/all` | `{on}`, or `{only: [ids]}`: these on, as they were last, and every other light off |
 | `POST /api/lights/check` | asks each light how it is set |
 | `PATCH`, `DELETE /api/lights/{id}` | `{name, kind}`, the kind only to put it right; `?force=1` forgets a light that can't be reached |
@@ -254,7 +257,7 @@ over and gives each computer an address of its own ([carry.md](carry.md)).
 | `POST /api/lights/still` | stops it. Each light goes back to its own colour or effect |
 | `POST /api/lights/back` | as it was before the last change |
 | `PUT /api/lights/places` | `{light id: [x, y]}`, or for a strip `[x, y, x, y]` from its first LED to its last. From 0 to 1, from the top left |
-| `GET /api/room` | `{rooms: [{id, name, w, d, h, model}], now, groups, things, areas: [{id, room, name, x, y, w, d, look, scene, lights, cameras}], at, back}`, also in the `/ws` snapshot and sent as `{type: "room"}`. In metres: `x` from the left, `y` from the back wall, `z` up. `yaw` 0 faces the back wall, 90 the right, 180 the front; `tilt` is up from level. A thing's `says` is what a light does there, in words. `model` is the 3D room in GORILLAGEAR Studio that this one is, if any: a set-up's id, `now` (the one open in its builder) or `studio`. It is set with `POST /api/room {room: {model}}` |
+| `GET /api/room` | `{rooms: [{id, name, w, d, h, model}], now, groups, things, areas: [{id, room, name, x, y, w, d, look, scene, lights, cameras}], at, back}`, also in the `/ws` snapshot and sent as `{type: "room"}`. In metres: `x` from the left, `y` from the back wall, `z` up. `yaw` 0 faces the back wall, 90 the right, 180 the front; `tilt` is up from level. A thing's `says` is what a light does there, in words. `model` is the 3D room in GORILLAGEAR Studio that this one is, if any: a set-up's id, `now` (the one open in its builder) or `studio`. It is set with `POST /api/room {room: {model}}`. `match`, set the same way, is which real thing is which in its plan: `{"light:Key": a thing's id, "camera:Wide": ""}`, where `""` is not here today. Another model empties it |
 | `POST /api/room` | any of `{things: {id: {x, y, z, yaw, tilt, spread, len, point_at, room, worn, shown, pic, group, name}}, room, now, add: {room, area, person, camera or group}, area: {id, name, x, y, w, d, look, scene}, remove, group, order}`: all of it or none. `point_at` is the id of a thing, `worn` that of a person. Answers with `made`, the ids of what was added |
 | `POST /api/room/{id}/photos` | a JPEG of that room, up to 6 MB. `{photo: its id}`. `GET` and `DELETE /api/room/photos/{photo}` (`.jpg` for the picture). A room's `photos` are the ids, and its `about` is what the person said in words |
 | `POST /api/room/areas/{id}/go` | "We're at the table now". Answers with `{name, look, scene, on, off, live, notes}`: the names of the lights that came on and went off, and the camera that is live |

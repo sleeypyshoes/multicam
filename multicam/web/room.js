@@ -296,7 +296,7 @@ function mapPart() {
     ...areaPart(),
     ...lookPart(),
     waiting.length && !deep ? el("p", { class: "hint" }, `${waiting.length === 1 ? `${waiting[0].name} isn't` : `${waiting.length} things aren't`} placed yet. Drag ${waiting.length === 1 ? "it" : "them"} to where ${waiting.length === 1 ? "it is" : "they are"} in your room.`) : null,
-    el("div", { class: "choices" }, deep ? null : el("button", { class: `btn toggle${room.names ? " on" : ""}`, "aria-pressed": String(room.names), onclick: () => { room.names = !room.names; try { localStorage.setItem("roomNames", room.names ? "1" : "0"); } catch { /* a private window */ } renderLights(); } }, "Names"),
+    el("div", { class: "choices" }, deep ? planButton() : el("button", { class: `btn toggle${room.names ? " on" : ""}`, "aria-pressed": String(room.names), onclick: () => { room.names = !room.names; try { localStorage.setItem("roomNames", room.names ? "1" : "0"); } catch { /* a private window */ } renderLights(); } }, "Names"),
       el("button", { class: `btn toggle${room.size ? " on" : ""}`, "aria-pressed": String(room.size), onclick: () => { room.size = !room.size; renderLights(); } }, `${r.name}, ${r.w} × ${r.d} m`),
       el("button", { class: "btn", ...(room.back ? {} : { disabled: "" }), title: "The map as it was before the last change", onclick: () => lightsApi("POST", "/api/room/back") }, "Undo on the map")),
     room.size ? roomForm(r) : null];
@@ -377,6 +377,7 @@ function openCard(t) {
 }
 function groupParts() {
   if (roomTab() === "list") return listParts();
+  if (roomTab() === "3d" && room3d.planning && room3d.plan.length) return planPart();
   const find = room.find.trim().toLowerCase();      // by a thing's name or its group's; a group that was shut opens to show what was found
   const found = room.groups.map((g) => {
     const its = room.things.filter((t) => t.group === g.id && t.room === room.now && (!find || t.name.toLowerCase().includes(find) || g.name.toLowerCase().includes(find))), lights = its.map((t) => lightOf(t.id)).filter(Boolean), on = lights.filter((l) => l.state.on).length, shut = !find && !!room.shut[g.id];
@@ -450,7 +451,7 @@ function lookPart() {
       el("button", { class: "btn quiet", onclick: () => show("") }, "Stop showing it")))];
 }
 /** What the cards show, so that they are only drawn again when that changes. */
-const roomShows = () => [roomTab(), room.rows, room.sort, room.naming, studio.batteries.map((b) => [b.powers, b.percent, b.low]), room.find, room.things, room.groups, room.now, room.open, room.shut, room.names, room.size, room.rooms, room.back, room.areas, room.at, room.area, (scenes.all || []).map((s) => [s.id, s.name]), room.look, studio.looks, studio.air, studio.lights.map((l) => [l.id, l.state, l.kind])];
+const roomShows = () => [roomTab(), room3d.plan, room3d.planning, room.rows, room.sort, room.naming, studio.batteries.map((b) => [b.powers, b.percent, b.low]), room.find, room.things, room.groups, room.now, room.open, room.shut, room.names, room.size, room.rooms, room.back, room.areas, room.at, room.area, (scenes.all || []).map((s) => [s.id, s.name]), room.look, studio.looks, studio.air, studio.lights.map((l) => [l.id, l.state, l.kind])];
 const roomThere = () => !studio.setup && room.things.some((t) => t.kind !== "person");
 function renderRoom() {
   const there = roomThere(), list = there && roomTab() === "list";
@@ -461,7 +462,7 @@ function renderRoom() {
   $("#lightCards").parentElement.parentElement.classList.toggle("listing", list);
   if (there && !list) fill($("#roomMap"), roomShows(), mapPart); else fill($("#roomMap"), [], () => []);
   drawRoom();
-  const many = there && (list || room.things.filter((t) => t.room === room.now).length > 4);      // few enough to see at once need no search
+  const many = there && !(roomTab() === "3d" && room3d.planning && room3d.plan.length) && (list || room.things.filter((t) => t.room === room.now).length > 4);      // few enough to see at once need no search
   if (!many && room.find) room.find = $("#roomFind").value = "";
   $("#roomFind").classList.toggle("hidden", !many);
   return there;

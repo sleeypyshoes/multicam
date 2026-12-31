@@ -236,3 +236,44 @@ async def test_a_room_can_be_a_3d_one_of_studios(there):
     await client.post("/api/room/back")
     await client.post("/api/room/back")
     assert room()["model"] == "sold1"
+
+
+async def test_which_real_thing_is_which_in_a_plan(there):
+    """Kept with the room, only for things that are there, one for one, and gone with another 3D room."""
+    mgr, client, send, key = there
+    match = lambda: mgr.room.to_dict()["rooms"][0]["match"]
+    await send({"room": {"model": "one"}})
+    await send({"room": {"match": {"light:Key": key, "camera:Wide": ""}}, "things": {key: {"x": 1, "y": 1}}})
+    assert match() == {"light:Key": key, "camera:Wide": ""} and thing(mgr, key)["placed"]
+    for wrong in ({"light:Key": "nobody"}, {"a": key, "b": key}, {"": key}, {"a": 1}, [], None):
+        await send({"room": {"match": wrong}}, 400)
+    await send({"room": {"model": "one"}})
+    assert match()
+    await send({"room": {"model": "two"}})
+    assert match() == {}
+    await client.post("/api/room/back")
+    assert match()["light:Key"] == key
+    mgr.config["room"]["rooms"][0]["match"] = ["by hand"]
+    assert match() == {}
+
+
+async def test_a_light_shows_which_it_is(there, monkeypatch):
+    """It switches for a moment and goes back, unless somebody changed it meanwhile. Not while a camera records."""
+    mgr, client, send, key = there
+    monkeypatch.setattr("multicam.lights.BLINK", 0.05)
+    monkeypatch.setattr("multicam.lights.FLASHES", 0)
+    light = mgr.lights.get(key)
+    blink = lambda: client.post(f"/api/lights/{key}/blink", json={})
+    for on, low in ((True, 70), (False, 5)):
+        mgr.lights.set(key, {"on": on, "brightness": low})
+        was, back = dict(light["state"]), len(mgr.lights._back)
+        assert (await blink()).status == 200
+        assert light["state"]["on"] is not on
+        await mgr.lights._flash
+        assert light["state"] == was and len(mgr.lights._back) == back
+    await blink()
+    mgr.lights.set(key, {"on": True, "brightness": 33})
+    await mgr.lights._flash
+    assert light["state"]["on"] and light["state"]["brightness"] == 33
+    mgr.busy = lambda: ["recording"]
+    assert (await blink()).status == 400 and (await client.post("/api/lights/none/blink", json={})).status == 400

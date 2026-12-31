@@ -3,7 +3,8 @@
 // AI and every other screen see the same room. Without Studio there is no 3D room, and the page has its map.
 "use strict";
 
-const room3d = { frame: null, ready: false, sent: "", drawn: ["light", "strip", "camera", "person", "blind"] };
+const room3d = { frame: null, ready: false, sent: "", drawn: ["light", "strip", "camera", "person", "blind"],
+  plan: [], planning: false };      // the lights, cameras and people of the set-up, as they were planned, and whether they are being put there
 const room3dAt = () => new URL(window.STUDIO_ROOM).origin;
 
 function showRoom3d(on) {
@@ -21,12 +22,13 @@ function showRoom3d(on) {
 function tellRoom3d() {
   if (!room3d.ready || !room3d.frame) return;
   const r = roomHere();
-  const things = room.things.filter((t) => t.room === room.now && t.shown && !t.worn && room3d.drawn.includes(t.kind) && (t.kind !== "light" && t.kind !== "strip" || lightOf(t.id))).map((t) => {
+  const doing = room3d.planning && room3d.plan.length > 0, faint = doing ? planned().filter((q) => q.real !== "" && !q.there).map((q) => q.key) : [];
+  const things = room.things.filter((t) => (!doing || t.placed) && t.room === room.now && t.shown && !t.worn && room3d.drawn.includes(t.kind) && (t.kind !== "light" && t.kind !== "strip" || lightOf(t.id))).map((t) => {
     const lit = t.kind === "person" || t.kind === "camera" ? [] : shines(t);
     return { id: t.id, name: t.name, kind: t.kind, pic: t.pic, placed: t.placed || t.kind === "person", x: t.x, y: t.y, z: t.z, yaw: t.yaw, tilt: t.tilt, spread: t.spread, len: t.len || 0,
       on: lit.length > 0, colour: lit[0] || "", power: lit.length ? Math.round(strength(t)) : 0 };
   });
-  const says = { type: "room3d", room: { name: r.name, model: r.model || "" }, things, open: room.open }, key = JSON.stringify(says);
+  const says = { type: "room3d", room: { name: r.name, model: r.model || "" }, things, open: room.open, planning: doing, faint }, key = JSON.stringify(says);
   if (key === room3d.sent) return;
   room3d.sent = key;
   room3d.frame.contentWindow.postMessage(says, room3dAt());
@@ -43,6 +45,83 @@ addEventListener("message", (e) => {
   } else if (m.type === "room3d-pick") {
     const own = String(m.name || "").trim().slice(0, 40);
     roomChange({ room: { id: r.id, model: String(m.model || ""), w: Number(m.w), d: Number(m.d), h: Number(m.h), ...(own && r.name === "My room" ? { name: own } : {}) } }, `This is ${own || "your 3D room"} now`);
-  } else if (m.type === "room3d-map") goRoomTab("map");
+  } else if (m.type === "room3d-plan") { room3d.plan = Array.isArray(m.pieces) ? m.pieces.filter((q) => q && PLAN_KINDS[q.kind]).slice(0, 40) : []; renderLights(); }
+  else if (m.type === "room3d-faint") document.querySelector(`#lightCards [data-planned="${CSS.escape(String(m.key))}"]`)?.scrollIntoView({ block: "center" });
+  else if (m.type === "room3d-map") goRoomTab("map");
 });
 document.addEventListener("studio-room", () => { if (lightsOpen()) renderLights(); });
+
+// ---- The plan: which real thing is which in it, and where each should stand. What is matched is kept with the room (its match)
+const PLAN_KINDS = { camera: "Cameras", light: "Lights", person: "People" };
+const planNear = 0.1;      // metres from the plan that still count as there
+const wordsOf = (s) => String(s).toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 2 && !["the", "light", "camera", "key", "person"].includes(w));
+function alike(q, t) {
+  const a = q.name.trim().toLowerCase(), b = t.name.trim().toLowerCase();
+  return a === b ? 3 : a.length > 2 && b.length > 2 && (a.includes(b) || b.includes(a)) ? 2 : wordsOf(`${q.name} ${q.hire}`).some((w) => wordsOf(t.name).some((v) => v.includes(w) || w.includes(v))) ? 1 : 0;
+}
+/** Each piece of the plan with its real thing: as somebody chose, or by its name. Where only one way is left it is that; else real is null, for a person to say. */
+function planned() {
+  const kept = roomHere().match || {}, r = roomHere(), real = {}, fits = (q) => room.things.filter((t) => t.kind === q.kind && !t.worn);
+  for (const q of room3d.plan) if (kept[q.key] === "" || fits(q).some((t) => t.id === kept[q.key])) real[q.key] = kept[q.key];
+  const free = (q) => fits(q).filter((t) => !Object.values(real).includes(t.id)), left = (kind) => room3d.plan.filter((q) => q.kind === kind && !(q.key in real));
+  for (const least of [3, 2, 1]) for (const q of room3d.plan) if (!(q.key in real)) { const t = free(q).find((x) => alike(q, x) >= least); if (t) real[q.key] = t.id; }
+  for (const kind of Object.keys(PLAN_KINDS)) {
+    const its = left(kind), some = its.length ? free(its[0]) : [];
+    if (some.length && some.length <= its.length) some.forEach((t, i) => { real[its[i].key] = t.id; });
+  }
+  return room3d.plan.map((q) => {
+    const t = thingOf(real[q.key]), x = Math.round(within(Number(q.x) || 0, 0, r.w) * 100) / 100, y = Math.round(within(Number(q.y) || 0, 0, r.d) * 100) / 100;
+    const off = t?.placed && t.room === room.now ? Math.hypot(t.x - x, t.y - y) : null;
+    return { ...q, x, y, z: within(Number(q.z) || 0, 0, r.h), real: q.key in real ? real[q.key] : null, thing: t, off, there: off !== null && off <= planNear };
+  });
+}
+const matching = (all) => Object.fromEntries(all.filter((q) => q.real !== null).map((q) => [q.key, q.real]));
+const planPlace = (q) => ({ room: room.now, x: q.x, y: q.y, yaw: q.yaw, ...(q.kind === "person" ? {} : { z: Math.round(q.z * 100) / 100, tilt: q.tilt, spread: q.spread }), ...(q.pic && lightOf(q.real) ? { pic: q.pic } : {}) });
+function putThere(some) {
+  const all = planned(), its = all.filter((q) => some.includes(q.key) && q.real);
+  if (its.length) roomChange({ room: { id: room.now, match: matching(all) }, things: Object.fromEntries(its.map((q) => [q.real, planPlace(q)])) }, its.length === 1 ? `${its[0].thing.name} is where the plan has it` : `${its.length} things are where the plan has them`);
+}
+async function matchTo(key, id) {
+  let all = planned();
+  const q = all.find((x) => x.key === key), other = id && all.find((x) => x.real === id && x !== q), was = q.real;
+  if (id === "+") {      // a person in the plan who isn't in the room yet
+    const made = (await roomChange({ add: { person: q.name } }))?.made?.[0];
+    if (!made) return;
+    id = made;
+  }
+  if (other) other.real = was || null;
+  q.real = id;
+  roomChange({ room: { id: room.now, match: matching(all) } }, other && was ? `Swapped: ${thingOf(was).name} is now ${other.name}` : "");
+}
+function planButton() {
+  if (roomTab() !== "3d" || !room3d.plan.length) return null;
+  const all = planned().filter((q) => q.real !== ""), there = all.filter((q) => q.there).length;
+  return el("button", { class: `btn toggle${room3d.planning ? " on" : ""}`, "aria-pressed": String(room3d.planning), "data-key": "plan", onclick: () => {
+    room3d.planning = !room3d.planning;
+    renderLights();
+    if (room3d.planning) $("#lightCards").scrollIntoView({ block: "nearest" });
+  } }, `Set up from your plan, ${there} of ${all.length} there`);
+}
+function planRow(q) {
+  const some = room.things.filter((t) => t.kind === q.kind && !t.worn), light = lightOf(q.real), pick = el("select", { "aria-label": `Which one is ${q.name}`, "data-key": "plan-real", onchange: (e) => { const to = e.target.value; e.target.blur(); matchTo(q.key, to); } },
+    q.real === null ? el("option", { value: "?", selected: "", disabled: "" }, "Choose which one") : null,
+    some.map((t) => el("option", { value: t.id, ...(t.id === q.real ? { selected: "" } : {}) }, t.name)), q.kind === "person" ? el("option", { value: "+" }, `Add ${q.name}`) : null,
+    el("option", { value: "", ...(q.real === "" ? { selected: "" } : {}) }, "Not here today"));
+  const m = (n) => `${n.toFixed(1)} m`, says = [`${m(q.x)} from the left wall, ${m(q.y)} from the back wall${q.kind === "person" ? "" : `, ${m(q.z)} high`}`, q.says].filter(Boolean).join(". ");
+  return el("div", { class: `plan-row${q.there ? " there" : ""}`, "data-planned": q.key, "data-light": q.key },
+    el("div", { class: "plan-what" }, roomPic(q.kind === "person" ? "stand" : q.kind === "camera" ? "camera" : q.pic || "light"), el("div", {}, el("b", {}, q.name), el("p", { class: "hint" }, says))),
+    el("div", { class: "plan-acts" }, pick,
+      light && light.kind !== "switch" ? el("button", { class: "btn", "data-key": "plan-flash", title: "The real light goes on for a moment, or off if it is on, so you see which one it is", onclick: () => lightsApi("POST", `/api/lights/${light.id}/blink`, {}) }, "Flash") : null,
+      q.real ? el("button", { class: `btn${q.there ? "" : " primary"}`, "data-key": "plan-there", ...(q.there ? { disabled: "" } : {}), onclick: () => putThere([q.key]) }, q.there ? "✓ There" : "It's there") : null),
+    q.real && !q.there && q.off !== null ? el("p", { class: "hint" }, `${q.thing.name} is ${q.off < 1 ? `${Math.round(q.off * 100)} cm` : m(q.off)} from there now. If it has to stay, that's fine.`) : null);
+}
+/** In place of the lights beside the 3D room, while somebody puts the kit out. */
+function planPart() {
+  const all = planned(), to = all.filter((q) => q.real && !q.there), here = all.filter((q) => q.real !== "");
+  return [el("section", { class: "plan" },
+    el("div", { class: "plan-head" }, el("h3", {}, "Set up from your plan"), el("button", { class: "btn", "data-key": "plan-done", onclick: () => { room3d.planning = false; renderLights(); } }, "Done")),
+    el("p", { class: "hint" }, "Say which real one each is, and put it where the plan has it. What is faint in the room is only planned. If one has to stand elsewhere, drag it there once it's in the room."),
+    Object.entries(PLAN_KINDS).map(([kind, name]) => { const its = all.filter((q) => q.kind === kind); return its.length ? el("div", { class: "plan-group" }, el("h4", {}, name), its.map(planRow)) : null; }),
+    to.length > 1 ? el("button", { class: "btn", onclick: () => putThere(to.map((q) => q.key)) }, "They're all there") : null,
+    here.length && here.every((q) => q.there) ? el("p", { class: "hint", role: "status" }, "Everything is where the plan has it.") : null)];
+}

@@ -1186,6 +1186,15 @@ html:not(.clean) .badge.held { display: none; }   /* the strip shows it */
 #roomMap { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 #room3d iframe { display: block; width: 100%; height: max(320px, calc(100vh - 270px)); border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); }
 #roomMap p { margin: 0; }
+.plan, .plan-group { display: flex; flex-direction: column; gap: 10px; }
+.plan :is(h3, h4, p) { margin: 0; }
+.plan-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.plan-row { display: flex; flex-direction: column; gap: 10px; padding: 12px; border-radius: var(--radius); background: var(--raised); }
+.plan-row .hint { font-size: 14px; }
+.plan-what { display: flex; gap: 12px; align-items: center; }
+.plan-acts { display: flex; flex-wrap: wrap; gap: 8px; }
+.plan-acts select { flex: 1 1 140px; min-width: 0; min-height: 48px; padding: 0 12px; font-size: 16px; color: var(--text); background: var(--raised-2); border: 0; border-radius: var(--radius); }
+.plan-acts .btn:not(.primary) { background: var(--raised-2); }
 .room-box { background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; display: flex; justify-content: center; container-type: inline-size; }
 .room-map { position: relative; aspect-ratio: 5 / 4; width: min(100%, calc((100vh - 350px) * 1.25)); min-width: min(100%, 300px); touch-action: none; cursor: grab; }
 #roomCanvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }

@@ -1100,6 +1100,14 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
             """Any of {on, mode, brightness, kelvin, hue, saturation, effect: {name, speed, ...}}. Answers at once; {type: "lights"} on /ws says how it went."""
             lights.set(request.match_info["light_id"], await fields(request))
 
+        @routes.post("/api/lights/{light_id}/blink")
+        @light_errors
+        async def lights_blink(request: web.Request):
+            """On for a moment, or off if it is on, and back: to see which one it is. Not while a camera records."""
+            if manager.busy() or manager.unsure():
+                raise LightError("Not while a camera is recording")
+            lights.blink(request.match_info["light_id"])
+
         @routes.get("/api/lights/{light_id}/effects")
         @light_errors
         async def lights_effects(request: web.Request):
