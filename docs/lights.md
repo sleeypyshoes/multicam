@@ -29,6 +29,30 @@ The map shows your room from above, in metres, with the lights, strips, cameras 
 
 The map is only a picture: moving a light on it doesn't move or switch the real one.
 
+### In 3D, inside Studio
+
+In GORILLAGEAR Studio the page starts as **3D room**, beside Map and List. Build the room you film in with Studio's 3D room builder, then pick it here: your
+real lights, cameras and people stand in it, where the map has them.
+
+- **Press a light**, or its name, for its controls. How it shines in the room follows the real one, and so does a look you are only showing.
+- **Drag one**, or its name, to where it really stands. That moves it on the map too, and nothing real.
+- **Press one** and the builder's buttons are on it: turn, **Point at**, **Lower**, **Raise**, **Tilt**. Arrow keys move it, Q and E turn it, R and F raise and lower it.
+  All of it tells Studio where the real one is. Nothing real moves.
+- **Look through**, on a camera, shows what it would see from there, with its real picture laid over that. Drag to turn and tilt, scroll to zoom, the arrows
+  move it, **Real picture** says how much of the real one shows. **Lock it in** keeps it.
+- The room's name at the top left picks another. Picking a room puts its whole plan down at once: each planned light, camera and person is the real one
+  with the nearest name, standing where it was planned. One Undo takes that back. What nobody can tell apart is drawn faint, until you say which it is.
+- Picking a room gives the map its size.
+- A thing's own card says which piece of the plan it is, and can change that. **Flash** there switches a real light for a moment, so you see which it is.
+- **Put it all where planned** puts everything back where the plan has it. **Save as shot** keeps the room as it really stands as a set-up of its own, named
+  with the day. The plan stays as it was made.
+- **Checklist** lists the plan piece by piece, with which real one each is and what stands elsewhere. Nobody has to go down it.
+- **Line it up**, on a camera there, has its planned shot above its live picture, or on top of it. Move the real camera until they match, then press **It matches**.
+- **Save it as a scene**, once everything is in its place, keeps the lights, gimbals, sliders and live camera as they are then.
+- **Make a look of its lighting**, there too, keeps how bright and what colour the plan has each light as a look. The room shows it first; **Go to this look** changes the real ones.
+
+The Pi's own screen has the map only, and so has Multicam by itself.
+
 ### As a list
 
 **Map** and **List**, at the top, show the same room two ways. The list has one line for each light and device: its name, what it is doing, where
@@ -214,6 +238,7 @@ over and gives each computer an address of its own ([carry.md](carry.md)).
 | `POST /api/lights/find` | `{found: [{key, name, signal, free}]}`. A free Aputure light also has `uid`, the BT UID in its own menu, and `kind`, what to suggest |
 | `POST /api/lights` | `{key, name, kind: "white" or "colour"}` |
 | `POST /api/lights/{id}/state` | any of `{on, mode, brightness, kelvin, hue, saturation}` |
+| `POST /api/lights/{id}/blink` | on for a moment, or off if it is on, and back, to see which one it is. Refused while a camera records |
 | `POST /api/lights/all` | `{on}`, or `{only: [ids]}`: these on, as they were last, and every other light off |
 | `POST /api/lights/check` | asks each light how it is set |
 | `PATCH`, `DELETE /api/lights/{id}` | `{name, kind}`, the kind only to put it right; `?force=1` forgets a light that can't be reached |
@@ -227,7 +252,7 @@ over and gives each computer an address of its own ([carry.md](carry.md)).
 | `GET /api/batteries/pi` | the battery built into this Pi, from the PiPrompter on it: `{battery: {percent, plugged, low, minutes_left}}`, or null |
 | `POST /api/batteries/check` | reads the ones it has. They are in `batteries` of `GET /api/lights`: `{id, name, powers, model, percent, celsius, at, low, missed}`. `powers` is null for one from an older version |
 | `PATCH`, `DELETE /api/batteries/{id}` | `{name, powers}`, either or both. `POST /api/batteries/{id}/restore` undoes a removal |
-| `POST /api/looks` | `{name, project, replace}`; 409 if there is one of that name. `{scene, name}`: the lights of a scene |
+| `POST /api/looks` | `{name, project, replace}`; 409 if there is one of that name. `{scene, name}`: the lights of a scene. With `lights`, `{id: {on, mode, brightness, ...}}`, it is of those only, set so, and nothing in the room changes |
 | `POST /api/looks/{id}/use` | `{seconds, only}`: how slowly it comes, up to 60. Without it, at once. `only: true` switches off the lights that aren't in it |
 | `POST /api/lights/cue` | what a mark in a script asks for: `{look: its name, or a colour or an animation as above, seconds}` or `{flash: true}`. 400 if it is none of these, or no light is on. `before`: the marks before it, when the reader didn't come past them, so that a colour on one light stands on the look it belongs with. `read`: a name for the read the mark is in (up to 64 letters); how the lights were before the first mark with that name is kept |
 | `POST /api/lights/cue/end` | `{read}`: that read is over, so the lights go back to how they were before its first mark. `{back: whether anything changed}` |
@@ -242,7 +267,7 @@ over and gives each computer an address of its own ([carry.md](carry.md)).
 | `POST /api/lights/still` | stops it. Each light goes back to its own colour or effect |
 | `POST /api/lights/back` | as it was before the last change |
 | `PUT /api/lights/places` | `{light id: [x, y]}`, or for a strip `[x, y, x, y]` from its first LED to its last. From 0 to 1, from the top left |
-| `GET /api/room` | `{rooms: [{id, name, w, d, h}], now, groups, things, areas: [{id, room, name, x, y, w, d, look, scene, lights, cameras}], at, back}`, also in the `/ws` snapshot and sent as `{type: "room"}`. In metres: `x` from the left, `y` from the back wall, `z` up. `yaw` 0 faces the back wall, 90 the right, 180 the front; `tilt` is up from level. A thing's `says` is what a light does there, in words |
+| `GET /api/room` | `{rooms: [{id, name, w, d, h, model}], now, groups, things, areas: [{id, room, name, x, y, w, d, look, scene, lights, cameras}], at, back}`, also in the `/ws` snapshot and sent as `{type: "room"}`. In metres: `x` from the left, `y` from the back wall, `z` up. `yaw` 0 faces the back wall, 90 the right, 180 the front; `tilt` is up from level. A thing's `says` is what a light does there, in words. `model` is the 3D room in GORILLAGEAR Studio that this one is, if any: a set-up's id, `now` (the one open in its builder) or `studio`. It is set with `POST /api/room {room: {model}}`. `match`, set the same way, is which real thing is which in its plan: `{"light:Key": a thing's id, "camera:Wide": ""}`, where `""` is not here today. Another model empties it |
 | `POST /api/room` | any of `{things: {id: {x, y, z, yaw, tilt, spread, len, point_at, room, worn, shown, pic, group, name}}, room, now, add: {room, area, person, camera or group}, area: {id, name, x, y, w, d, look, scene}, remove, group, order}`: all of it or none. `point_at` is the id of a thing, `worn` that of a person. Answers with `made`, the ids of what was added |
 | `POST /api/room/{id}/photos` | a JPEG of that room, up to 6 MB. `{photo: its id}`. `GET` and `DELETE /api/room/photos/{photo}` (`.jpg` for the picture). A room's `photos` are the ids, and its `about` is what the person said in words |
 | `POST /api/room/areas/{id}/go` | "We're at the table now". Answers with `{name, look, scene, on, off, live, notes}`: the names of the lights that came on and went off, and the camera that is live |

@@ -1105,6 +1105,14 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
             """Any of {on, mode, brightness, kelvin, hue, saturation, effect: {name, speed, ...}}. Answers at once; {type: "lights"} on /ws says how it went."""
             lights.set(request.match_info["light_id"], await fields(request))
 
+        @routes.post("/api/lights/{light_id}/blink")
+        @light_errors
+        async def lights_blink(request: web.Request):
+            """On for a moment, or off if it is on, and back: to see which one it is. Not while a camera records."""
+            if manager.busy() or manager.unsure():
+                raise LightError("Not while a camera is recording")
+            lights.blink(request.match_info["light_id"])
+
         @routes.get("/api/lights/{light_id}/effects")
         @light_errors
         async def lights_effects(request: web.Request):
@@ -1330,11 +1338,11 @@ def make_app(manager: CameraManager, box: dict | None = None, lan=None, practise
         @routes.post("/api/looks")
         @light_errors
         async def looks_save(request: web.Request):
-            """{name, project?, replace?, air?: the ids of the blinds, fans and air conditioners in it}: how every light is set now. 409 with exists: true if there is one of that name. {scene, name?}: the lights of a scene."""
+            """{name, project?, replace?, air?: the ids of the blinds, fans and air conditioners in it}: how every light is set now. 409 with exists: true if there is one of that name. With lights: {id: {on, mode, brightness, ...}} it is those set so, and nothing in the room changes. {scene, name?}: the lights of a scene."""
             data = await fields(request)
             if data.get("scene") and manager.scenes:
                 return {"id": (await lights.look_from(manager.scenes.get(data["scene"]), data.get("name")))["id"]}
-            return {"id": (await lights.save_look(data.get("name"), data.get("project"), data.get("replace") is True, air=data.get("air")))["id"]}
+            return {"id": (await lights.save_look(data.get("name"), data.get("project"), data.get("replace") is True, air=data.get("air"), lights=data.get("lights")))["id"]}
 
         @routes.post("/api/looks/{look_id}/use")
         @light_errors

@@ -656,7 +656,7 @@ function syncPlayers() {
   const waiting = liveOn() && (IN_FRAME || streamLight)
     ? shown.filter((c) => c && c.id !== liveCam().id && c.id !== state.focusId).map((c) => c.id) : [];
   // The Room page's own pictures (room-cams.js). A camera that only shows there comes at the slower rate
-  for (const c of roomCamsShown()) if (!shown.includes(c)) { shown.push(c); waiting.push(c.id); }
+  for (const c of [...roomCamsShown(), ...lineCams(), ...throughCams()]) if (!shown.includes(c)) { shown.push(c); waiting.push(c.id); }
   playOnly(shown.filter((c) => c && hasPicture(c)).map((c) => c.id), waiting);
   for (const tile of document.querySelectorAll(".tile[data-id]")) {
     const cam = state.cameras.find((c) => c.id === tile.dataset.id);
@@ -3032,7 +3032,7 @@ async function init() {
       if (chargeOpen()) { closeCharge(); return; }
       if (state.quick) { e.preventDefault(); closeQuick(true); return; }
       if (focusBar.on && !document.querySelector(".sheet-backdrop:not(.hidden), #focus:not(.hidden)")) { e.preventDefault(); closeFocusBar(true); return; }
-      const open = [["#guideSheet", closeGuides], ["#copySheet", closeCopy], ["#logSheet", closeLog], ["#lightSheet", closeLights], ["#kitSheet", closeKit], ["#sceneSheet", closeScenes], ["#toolSheet", closeTools],
+      const open = [["#guideSheet", closeGuides], ["#copySheet", closeCopy], ["#logSheet", closeLog], ["#sceneSheet", closeScenes], ["#lightSheet", closeLights], ["#kitSheet", closeKit], ["#toolSheet", closeTools],
         ["#manager", closeManager], ["#picker", closePicker]].find(([id]) => !$(id).classList.contains("hidden"));
       if (open) open[1](); else if (state.focusId) closeFocus(); else if (clean.cam) hideControls();
       else if (ownWindow.on && e.isTrusted) ownWindowFull({ on: false });   // the key itself, not a controller's B

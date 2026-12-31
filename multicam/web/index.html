@@ -207,14 +207,6 @@
     </div>
   </div>
 
-  <!-- Saving and changing scenes, and Get ready (scenes.js) -->
-  <div id="sceneSheet" class="sheet-backdrop hidden">
-    <div class="sheet wide lights">
-      <div class="sheet-head"><span id="sceneTitle"></span><button class="btn quiet" id="sceneClose">Close</button></div>
-      <div class="sheet-body light-body" id="sceneBody"></div>
-    </div>
-  </div>
-
   <!-- Studio lights (lights.js) -->
   <div id="lightSheet" class="sheet-backdrop hidden">
     <div class="sheet wide lights">
@@ -224,7 +216,7 @@
       <div class="sheet-body light-body">
         <div id="lightTop"></div>
         <!-- The room (room.js): its map, with small cards beside it. In Set up the cards are plain ones -->
-        <div class="room"><div id="roomMap" class="hidden"></div><div class="room-list"><input type="search" id="roomFind" class="room-find hidden" placeholder="Find a light or device" aria-label="Find a light or device" autocomplete="off"><div class="light-cards" id="lightCards"></div>
+        <div class="room"><div class="room-left"><div id="room3d" class="hidden"></div><div id="roomMap" class="hidden"></div></div><div class="room-list"><input type="search" id="roomFind" class="room-find hidden" placeholder="Find a light or device" aria-label="Find a light or device" autocomplete="off"><div class="light-cards" id="lightCards"></div>
           <div id="lightBatteries"><section id="batteryList"></section><aside id="batteryPanel"></aside></div></div></div>
         <div class="light-looks" id="lightShow"></div>
         <div class="light-looks" id="lightLooks"></div>
@@ -233,6 +225,14 @@
     </div>
     <!-- Add a device (room-list.js): Home Assistant, what is nearby, an LED strip -->
     <div id="roomAdd" class="room-add hidden" role="dialog" aria-modal="true" aria-labelledby="roomAddTitle" tabindex="-1"></div>
+  </div>
+
+  <!-- Saving and changing scenes, and Get ready (scenes.js) -->
+  <div id="sceneSheet" class="sheet-backdrop hidden">
+    <div class="sheet wide lights">
+      <div class="sheet-head"><span id="sceneTitle"></span><button class="btn quiet" id="sceneClose">Close</button></div>
+      <div class="sheet-body light-body" id="sceneBody"></div>
+    </div>
   </div>
 
   <!-- Guides: lines over the preview, with the picture beside the choices -->
@@ -382,6 +382,7 @@
 <script src="/static/room-solid.js"></script>
 <script src="/static/room.js"></script>
 <script src="/static/room-list.js"></script>
+<script src="/static/room3d.js"></script>
 <script src="/static/room-cams.js"></script>
 <script src="/static/scenes.js"></script>
 <script src="/static/borrow.js"></script>

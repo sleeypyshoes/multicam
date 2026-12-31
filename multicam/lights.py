@@ -485,6 +485,7 @@ STRIP = "wled:"
 CONNECTS = 10.0      # seconds that a setting waits for a plug-in's light that is still connecting
 FADE = 0.1             # seconds between two steps of a fade
 FLASHES = shows.FLASH_AGAIN
+BLINK = 1.2       # seconds a light is on, or off, to show which one it is
 MOST_BEFORE, MOST_CHECKED = 100, 300      # marks of a script
 MOST_READ = 64         # letters in the name of a read
 SLOWEST = 60           # seconds a look can take to come
@@ -1523,12 +1524,17 @@ class Lights:
         raise LightError("That look isn't here any more")
 
     async def save_look(self, name: Any, project: Any = "", replace: bool = False, over: dict[str, Any] | None = None,
-                        air: Any = None) -> dict[str, Any]:
-        """``over``: the look it takes the place of. ``air``: the ids of the blinds, fans and air conditioners it has too. None: those it had."""
+                        air: Any = None, lights: Any = None) -> dict[str, Any]:
+        """``lights``: {id: how it is set}, for a look of only those, that they have never been in. None: how every light is now. ``over``: the look it takes the place of. ``air``: the ids of the blinds, fans and air conditioners it has too. None: those it had."""
         name, project = text(name, "The name"), text(project or "", "The project", empty=True)
         if not self.lights:
             raise LightError("Add a light first")
-        now, animation = {light["id"]: copy.deepcopy(light["state"]) for light in self.lights}, copy.deepcopy(self.show.now)
+        if lights is None:
+            now, animation = {light["id"]: copy.deepcopy(light["state"]) for light in self.lights}, copy.deepcopy(self.show.now)
+        elif isinstance(lights, dict) and lights:
+            now, animation = {x["id"]: checked({}, how, x["kind"], x.get("kelvin")) for x, how in ((self.get(str(i)), how) for i, how in lights.items())}, None
+        else:
+            raise LightError("lights is {a light's id: {on, brightness, ...}}")
         same = over or next((x for x in self.looks if (x["name"].casefold(), x["project"].casefold()) == (name.casefold(), project.casefold())), None)
         if same and not replace:
             raise LookThere(f"There is a look called {same['name']} already")
@@ -1775,6 +1781,34 @@ class Lights:
         self._flashed = now
         self.flashing = {x["id"] for x in lights}
         self._flash = asyncio.get_running_loop().create_task(self._do_flash(lights), name="flash")
+
+    def blink(self, light_id: str) -> None:
+        """This one goes on for a moment, or off if it is on, and back: to see which one it is. Not something that Put it back undoes."""
+        light = self.get(light_id)
+        now = time.monotonic()
+        if light["kind"] == "switch":
+            raise LightError("That one only switches. Turn it on or off to see which it is")
+        if now - self._flashed < FLASHES or (self._flash and not self._flash.done()):
+            return
+        self._flashed = now
+        if self.show.has(light_id):      # an animation goes on through a flash, and would end if it was turned off
+            self.flashing = {light_id}
+            self._flash = asyncio.get_running_loop().create_task(self._do_flash([light]), name="flash")
+        else:
+            self._flash = asyncio.get_running_loop().create_task(self._do_blink(light), name="flash")
+
+    async def _do_blink(self, light: dict[str, Any]) -> None:
+        was = dict(light["state"])
+        change = {"on": False} if was["on"] else {"on": True, "brightness": max(40, was["brightness"])}
+        self._set(light, change)
+        self.changed()
+        mine = self._by_hand[light["id"]]
+        try:
+            await asyncio.sleep(BLINK)
+        finally:
+            if any(x is light for x in self.lights) and self._by_hand.get(light["id"]) == mine:      # else somebody has it by now
+                self._set(light, {"on": was["on"], "brightness": was["brightness"]})
+                self.changed()
 
     async def _do_flash(self, lights: list[dict[str, Any]]) -> None:
         strips: dict[Controller, list[dict[str, Any]]] = {}

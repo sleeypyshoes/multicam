@@ -283,13 +283,13 @@ function renderLights() {
   // Nothing is rebuilt under a finger or while someone types; the next message after it catches up
   const focus = document.activeElement, typing = focus?.closest?.("#lightSheet, #settingsPage") && /^(INPUT|SELECT|TEXTAREA)$/.test(focus.tagName) && focus.type !== "range";
   if (studio.dragging || kit.using || room.held) return;
-  const form = [room.naming, room.sort, room.tab, room.add?.tab, studio.naming, studio.adding?.key, studio.addProblem, studio.nearProblem, studio.looking, studio.progress?.step, studio.withPlugin, studio.renaming, studio.doing, studio.setup, studio.looksOpen, studio.homeOpen, studio.homeKey, studio.home?.linked, studio.homeBusy, shows.address === null, !!shows.found, shows.naming, batteries.open, batteries.draft.powers, batteries.looking, batteries.found?.map((f) => f.id)].join();
+  const form = [room.naming, room.sort, roomTab(), room.add?.tab, studio.naming, studio.adding?.key, studio.addProblem, studio.nearProblem, studio.looking, studio.progress?.step, studio.withPlugin, studio.renaming, studio.doing, studio.setup, studio.looksOpen, studio.homeOpen, studio.homeKey, studio.home?.linked, studio.homeBusy, shows.address === null, !!shows.found, shows.naming, batteries.open, batteries.draft.powers, batteries.looking, batteries.found?.map((f) => f.id)].join();
   if (typing && form === studio.form) return;
   studio.form = form;
   const key = focus?.closest?.("[data-light]") && [focus.closest("[data-light]").dataset.light, focus.dataset.key || focus.textContent];
   const any = studio.lights.length > 0;
   const some = any || studio.batteries.length > 0 || roomThere();      // blinds and fans alone still get the row at the top
-  fill($("#lightTop"), [any, some, studio.setup, studio.pretend, studio.naming, studio.back > 0, roomThere(), room.tab], () => some ? [
+  fill($("#lightTop"), [any, some, studio.setup, studio.pretend, studio.naming, studio.back > 0, roomThere(), roomTab()], () => some ? [
     el("div", { class: "choices" }, roomThere() ? roomTabs() : null, any ? el("button", { class: "btn", onclick: () => lightsApi("POST", "/api/lights/all", { on: true }) }, "All on") : null,
       any ? el("button", { class: "btn", onclick: () => lightsApi("POST", "/api/lights/all", { on: false }) }, "All off") : null,
       any ? el("button", { class: "btn", ...(studio.back ? {} : { disabled: "" }), title: "The lights as they were before the last change", onclick: () => lightsApi("POST", "/api/lights/back") }, "Put it back") : null,
