@@ -29,6 +29,18 @@ The map shows your room from above, in metres, with the lights, strips, cameras 
 
 The map is only a picture: moving a light on it doesn't move or switch the real one.
 
+### In 3D, inside Studio
+
+In GORILLAGEAR Studio the page starts as **3D room**, beside Map and List. Build the room you film in with Studio's 3D room builder, then pick it here: your
+real lights, cameras and people stand in it, where the map has them.
+
+- **Press a light**, or its name, for its controls. How it shines in the room follows the real one, and so does a look you are only showing.
+- **Drag one**, or its name, to where it really stands. That moves it on the map too, and nothing real.
+- The room's name at the top left picks another. The lights and cameras drawn in the builder aren't shown: they are a plan.
+- Picking a room gives the map its size. Undo takes that back.
+
+The Pi's own screen has the map only, and so has Multicam by itself.
+
 ### As a list
 
 **Map** and **List**, at the top, show the same room two ways. The list has one line for each light and device: its name, what it is doing, where
@@ -242,7 +254,7 @@ over and gives each computer an address of its own ([carry.md](carry.md)).
 | `POST /api/lights/still` | stops it. Each light goes back to its own colour or effect |
 | `POST /api/lights/back` | as it was before the last change |
 | `PUT /api/lights/places` | `{light id: [x, y]}`, or for a strip `[x, y, x, y]` from its first LED to its last. From 0 to 1, from the top left |
-| `GET /api/room` | `{rooms: [{id, name, w, d, h}], now, groups, things, areas: [{id, room, name, x, y, w, d, look, scene, lights, cameras}], at, back}`, also in the `/ws` snapshot and sent as `{type: "room"}`. In metres: `x` from the left, `y` from the back wall, `z` up. `yaw` 0 faces the back wall, 90 the right, 180 the front; `tilt` is up from level. A thing's `says` is what a light does there, in words |
+| `GET /api/room` | `{rooms: [{id, name, w, d, h, model}], now, groups, things, areas: [{id, room, name, x, y, w, d, look, scene, lights, cameras}], at, back}`, also in the `/ws` snapshot and sent as `{type: "room"}`. In metres: `x` from the left, `y` from the back wall, `z` up. `yaw` 0 faces the back wall, 90 the right, 180 the front; `tilt` is up from level. A thing's `says` is what a light does there, in words. `model` is the 3D room in GORILLAGEAR Studio that this one is, if any: a set-up's id, `now` (the one open in its builder) or `studio`. It is set with `POST /api/room {room: {model}}` |
 | `POST /api/room` | any of `{things: {id: {x, y, z, yaw, tilt, spread, len, point_at, room, worn, shown, pic, group, name}}, room, now, add: {room, area, person, camera or group}, area: {id, name, x, y, w, d, look, scene}, remove, group, order}`: all of it or none. `point_at` is the id of a thing, `worn` that of a person. Answers with `made`, the ids of what was added |
 | `POST /api/room/{id}/photos` | a JPEG of that room, up to 6 MB. `{photo: its id}`. `GET` and `DELETE /api/room/photos/{photo}` (`.jpg` for the picture). A room's `photos` are the ids, and its `about` is what the person said in words |
 | `POST /api/room/areas/{id}/go` | "We're at the table now". Answers with `{name, look, scene, on, off, live, notes}`: the names of the lights that came on and went off, and the camera that is live |

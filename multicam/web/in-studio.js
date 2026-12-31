@@ -87,6 +87,11 @@
     away = e.data.shown === false;
     if (was !== away) document.dispatchEvent(new Event("visibilitychange"));
     if ("links" in e.data) links = e.data.links === true;
+    if ("room" in e.data && !only) {      // where Studio has the 3D room, for the Room page (room3d.js). Only ever a page of Studio's own
+      let at = "";
+      try { const to = new URL(String(e.data.room || ""), e.origin); if (e.data.room && to.origin === e.origin) at = to.href; } catch { /* none */ }
+      if (at !== (window.STUDIO_ROOM || "")) { window.STUDIO_ROOM = at; document.dispatchEvent(new Event("studio-room")); }
+    }
     if (e.data.settings) { one = true; page.classList.add("one-settings"); }
     if (only) {
       if (away) return;

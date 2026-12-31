@@ -217,3 +217,22 @@ async def test_photos_and_words_for_an_ai(there):
     assert (await client.delete(f"/api/room/photos/{first}")).status == 200 and not kept.exists() and len(room()["photos"]) == 5
     assert (await client.get(f"/api/room/photos/{first}.jpg")).status == 404 and (await client.delete(f"/api/room/photos/{first}")).status == 400
     await send({"room": {"about": "x" * 2001}}, 400)
+
+
+async def test_a_room_can_be_a_3d_one_of_studios(there):
+    """Which one is kept with the room and its size, can be put back, and is only ever an id."""
+    mgr, client, send, key = there
+    room = lambda: mgr.room.to_dict()["rooms"][0]
+    assert room()["model"] == ""
+    await send({"room": {"model": "sold1", "w": 6, "d": 4.675, "h": 3}})
+    assert room()["model"] == "sold1" and (room()["w"], room()["d"]) == (6, 4.67)
+    await send({"room": {"name": "Studio"}})
+    assert room()["model"] == "sold1"
+    for wrong in ("../x", "A", "x" * 41, 7, None):
+        await send({"room": {"model": wrong}}, 400)
+    mgr.config["room"]["rooms"][0]["model"] = "<b>"      # by hand, in config.json
+    assert room()["model"] == ""
+    await send({"room": {"model": ""}})
+    await client.post("/api/room/back")
+    await client.post("/api/room/back")
+    assert room()["model"] == "sold1"

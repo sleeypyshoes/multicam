@@ -5,10 +5,14 @@
 const ROOM_SORTS = [["mine", "My order"], ["name", "By name"], ["on", "On first"]];
 const OWN_GROUPS = ["lights", "strips", "air", "cams", "people"];      // these come with the page and can't be removed
 
+function goRoomTab(id) {
+  room.tab = id;
+  try { localStorage.setItem("roomTab", id === "map" ? "flat" : id); } catch { /* a private window */ }      // "map" was kept before there was a 3D room
+  renderLights();
+}
 function roomTabs() {
-  const tab = (id, words) => el("button", { class: `btn toggle${room.tab === id ? " on" : ""}`, "aria-pressed": String(room.tab === id), "data-room-tab": id,
-    onclick: () => { room.tab = id; try { localStorage.setItem("roomTab", id); } catch { /* a private window */ } renderLights(); } }, words);
-  return el("div", { class: "room-tabs", role: "group", "aria-label": "Show the room as" }, tab("map", "Map"), tab("list", "List"));
+  const tab = (id, words) => el("button", { class: `btn toggle${roomTab() === id ? " on" : ""}`, "aria-pressed": String(roomTab() === id), "data-room-tab": id, onclick: () => goRoomTab(id) }, words);
+  return el("div", { class: "room-tabs", role: "group", "aria-label": "Show the room as" }, window.STUDIO_ROOM ? tab("3d", "3D room") : null, tab("map", "Map"), tab("list", "List"));
 }
 function roomArrow() {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");

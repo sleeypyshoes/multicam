@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import math
+import re
 import uuid
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -27,6 +28,7 @@ PICTURES = ("light", "softbox", "lamp", "ceiling", "strip")
 GROUPS = [{"id": "lights", "name": "Lights"}, {"id": "strips", "name": "LED strips"}, {"id": "air", "name": "Blinds and air"}, {"id": "cams", "name": "Cameras"}, {"id": "people", "name": "People"}]
 AREA = {"w": (0.3, 40.0, 1.2), "d": (0.3, 40.0, 0.8)}      # least, most, to begin with
 MOST_PHOTOS, MOST_BYTES, MOST_WORDS = 6, 6_000_000, 2000      # of a room
+MODEL = re.compile(r"[a-z0-9]{0,40}")      # the 3D room that Studio keeps for it: the id of a set-up there, or "now", "studio" or none
 EYES = 1.45      # how high a light is meant to look at a person
 Vec = tuple[float, float, float]
 
@@ -102,17 +104,21 @@ class Room:
 
     @staticmethod
     def _begun() -> list[dict[str, Any]]:
-        return [{"id": "room", "name": "My room", **{k: v[2] for k, v in ROOM.items()}, "about": "", "photos": []}]
+        return [{"id": "room", "name": "My room", **{k: v[2] for k, v in ROOM.items()}, "model": "", "about": "", "photos": []}]
 
     @staticmethod
     def _list(kept: dict[str, Any], what: str) -> list[dict[str, Any]]:
         return [x for x in kept[what] if isinstance(x, dict)] if isinstance(kept.get(what), list) else []
 
     @staticmethod
+    def _model(value: Any) -> str:
+        return value if isinstance(value, str) and MODEL.fullmatch(value) else ""
+
+    @staticmethod
     def _read_room(r: dict[str, Any]) -> dict[str, Any] | None:
         try:
             return {"id": str(r["id"]), "name": text(r["name"], "A name"), **{k: number(r.get(k, start), low, high, k) for k, (low, high, start) in ROOM.items()},
-                    "about": str(r.get("about") or "")[:MOST_WORDS], "photos": [p for p in r.get("photos") or [] if isinstance(p, str) and p.isalnum()][:MOST_PHOTOS]}
+                    "model": Room._model(r.get("model")), "about": str(r.get("about") or "")[:MOST_WORDS], "photos": [p for p in r.get("photos") or [] if isinstance(p, str) and p.isalnum()][:MOST_PHOTOS]}
         except (LightError, KeyError, TypeError):
             return None
 
@@ -357,7 +363,7 @@ class Room:
         return new["id"]
 
     def _size(self, kept: dict[str, Any], given: Any) -> None:
-        if not isinstance(given, dict) or set(given) - {"id", "name", "about", *ROOM}:
+        if not isinstance(given, dict) or set(given) - {"id", "name", "about", "model", *ROOM}:
             raise LightError("A room has a name, w, d and h, in metres, and about, in words")
         room = self._one(kept["rooms"], given.get("id", kept["now"]), "room")
         if "name" in given:
@@ -366,6 +372,10 @@ class Room:
             if not isinstance(given["about"], str) or len(given["about"]) > MOST_WORDS:
                 raise LightError(f"about is up to {MOST_WORDS} letters")
             room["about"] = given["about"].strip()
+        if "model" in given:
+            if not isinstance(given["model"], str) or not MODEL.fullmatch(given["model"]):
+                raise LightError("model is the id of a 3D room in Studio")
+            room["model"] = given["model"]
         for k, (low, high, _) in ROOM.items():
             if k in given:
                 room[k] = number(given[k], low, high, {"w": "How wide", "d": "How deep", "h": "How high"}[k])

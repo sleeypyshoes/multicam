@@ -1181,7 +1181,10 @@ html:not(.clean) .badge.held { display: none; }   /* the strip shows it */
 /* ---------- the room: its map, and small cards beside it (room.js) ---------- */
 .room { display: grid; grid-template-columns: minmax(0, 3fr) minmax(320px, 2fr); gap: 16px; align-items: start; }
 .room:not(:has(.room-side)) { display: block; }
-#roomMap { display: flex; flex-direction: column; gap: 10px; min-width: 0; position: sticky; top: 0; }
+.room-left { display: flex; flex-direction: column; gap: 10px; min-width: 0; position: sticky; top: 0; }
+.listing .room-left { display: none; }
+#roomMap { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+#room3d iframe { display: block; width: 100%; height: max(320px, calc(100vh - 270px)); border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); }
 #roomMap p { margin: 0; }
 .room-box { background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; display: flex; justify-content: center; container-type: inline-size; }
 .room-map { position: relative; aspect-ratio: 5 / 4; width: min(100%, calc((100vh - 350px) * 1.25)); min-width: min(100%, 300px); touch-action: none; cursor: grab; }
@@ -1237,7 +1240,7 @@ html:not(.clean) .badge.held { display: none; }   /* the strip shows it */
 .room-says { margin: 0; }
 .room-where > * + * { margin-top: 10px; }
 .room-where .choices { flex-wrap: wrap; }
-@media (max-width: 760px) { .room { display: flex; flex-direction: column; align-items: stretch; } #roomMap { position: static; } .room-map { width: 100%; } }
+@media (max-width: 760px) { .room { display: flex; flex-direction: column; align-items: stretch; } .room-left { position: static; } .room-map { width: 100%; } #room3d iframe { height: 62vh; } }
 /* ---------- the room as a list, and Add a device (room-list.js). A group's row is 48px with its name in bold and its count at the
    right; a row is 44px (48 under a finger); the arrow comes first and turns down when open; an open group is one panel with hairlines ---------- */
 .room.listing { display: block; }
@@ -1360,6 +1363,7 @@ html:not(.clean) .badge.held { display: none; }   /* the strip shows it */
 /* With the cameras' pictures above (room-cams.js) the map gives up what they take, less the room it had to spare */
 @media (min-width: 761px) {
   #lightSheet.with-cams .room-map { width: min(100%, calc((100vh - 310px - var(--cams-high)) * 1.25)); }
+  #lightSheet.with-cams #room3d iframe { height: max(280px, calc(100vh - 270px - var(--cams-high))); }
   .in-studio #lightSheet.with-cams .room-map { width: min(100%, calc((100vh - 245px - var(--cams-high)) * 1.25)); }   /* a whole page there */
 }
 .home-pick { display: flex; flex-direction: column; gap: 10px; }
