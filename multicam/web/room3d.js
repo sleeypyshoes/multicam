@@ -4,7 +4,7 @@
 "use strict";
 
 const room3d = { frame: null, ready: false, sent: "", drawn: ["light", "strip", "camera", "person", "blind"],
-  plan: [], planning: false };      // the lights, cameras and people of the set-up, as they were planned, and whether they are being put there
+  plan: [], planning: false, line: null };      // the lights, cameras and people of the set-up, as they were planned, and whether they are being put there
 const room3dAt = () => new URL(window.STUDIO_ROOM).origin;
 
 function showRoom3d(on) {
@@ -28,7 +28,7 @@ function tellRoom3d() {
     return { id: t.id, name: t.name, kind: t.kind, pic: t.pic, placed: t.placed || t.kind === "person", x: t.x, y: t.y, z: t.z, yaw: t.yaw, tilt: t.tilt, spread: t.spread, len: t.len || 0,
       on: lit.length > 0, colour: lit[0] || "", power: lit.length ? Math.round(strength(t)) : 0 };
   });
-  const says = { type: "room3d", room: { name: r.name, model: r.model || "" }, things, open: room.open, planning: doing, faint }, key = JSON.stringify(says);
+  const says = { type: "room3d", room: { name: r.name, model: r.model || "" }, things, open: room.open, planning: doing, faint, shots: room3d.line?.key || "" }, key = JSON.stringify(says);
   if (key === room3d.sent) return;
   room3d.sent = key;
   room3d.frame.contentWindow.postMessage(says, room3dAt());
@@ -45,8 +45,10 @@ addEventListener("message", (e) => {
   } else if (m.type === "room3d-pick") {
     const own = String(m.name || "").trim().slice(0, 40);
     roomChange({ room: { id: r.id, model: String(m.model || ""), w: Number(m.w), d: Number(m.d), h: Number(m.h), ...(own && r.name === "My room" ? { name: own } : {}) } }, `This is ${own || "your 3D room"} now`);
-  } else if (m.type === "room3d-plan") { room3d.plan = Array.isArray(m.pieces) ? m.pieces.filter((q) => q && PLAN_KINDS[q.kind]).slice(0, 40) : []; renderLights(); }
-  else if (m.type === "room3d-faint") document.querySelector(`#lightCards [data-planned="${CSS.escape(String(m.key))}"]`)?.scrollIntoView({ block: "center" });
+  } else if (m.type === "room3d-plan") { endLine(); room3d.plan = Array.isArray(m.pieces) ? m.pieces.filter((q) => q && PLAN_KINDS[q.kind]).slice(0, 40) : []; renderLights(); }
+  else if (m.type === "room3d-shot") {
+    if (room3d.line?.key === m.key && m.picture instanceof ImageBitmap) { room3d.line.node.querySelector(".line-plan").getContext("2d").drawImage(m.picture, 0, 0, 640, 360); room3d.line.node.classList.add("drawn"); }
+  } else if (m.type === "room3d-faint") document.querySelector(`#lightCards [data-planned="${CSS.escape(String(m.key))}"]`)?.scrollIntoView({ block: "center" });
   else if (m.type === "room3d-map") goRoomTab("map");
 });
 document.addEventListener("studio-room", () => { if (lightsOpen()) renderLights(); });
@@ -98,6 +100,7 @@ function planButton() {
   const all = planned().filter((q) => q.real !== ""), there = all.filter((q) => q.there).length;
   return el("button", { class: `btn toggle${room3d.planning ? " on" : ""}`, "aria-pressed": String(room3d.planning), "data-key": "plan", onclick: () => {
     room3d.planning = !room3d.planning;
+    endLine();
     renderLights();
     if (room3d.planning) $("#lightCards").scrollIntoView({ block: "nearest" });
   } }, `Set up from your plan, ${there} of ${all.length} there`);
@@ -126,6 +129,35 @@ async function planLook(replace = false) {
     if (!e.data?.exists) toast(e.message, "error");
   }
 }
+// ---- Lining up a camera: its planned shot beside its live picture, or over it. The person moves the real one
+const lineCams = () => (room3d.line && lightsOpen() && room3d.planning && roomTab() === "3d" ? camsOn().filter((c) => c.id === room3d.line.cam && hasPicture(c)) : []);
+function lineUp(q) {
+  endLine();
+  if (q) {
+    const plan = el("canvas", { class: "line-plan", width: 640, height: 360 }), real = el("canvas"), node = el("section", { class: "plan line" });
+    const mix = el("input", { type: "range", min: 0, max: 100, value: 50, "aria-label": "How much of the plan shows" }), show = () => { plan.style.opacity = node.classList.contains("over") ? mix.value / 100 : 1; };
+    const way = (over, words) => el("button", { class: `btn toggle${over ? "" : " on"}`, "aria-pressed": String(!over), "data-key": over ? "line-over" : "line-beside", onclick: (e) => {
+      node.classList.toggle("over", over);
+      for (const b of e.currentTarget.parentElement.children) { const on = b === e.currentTarget; b.classList.toggle("on", on); b.setAttribute("aria-pressed", String(on)); }
+      show();
+    } }, words);
+    mix.oninput = show;
+    node.append(el("div", { class: "plan-head" }, el("h3", {}, `${q.name}, ${q.thing.name}`), el("button", { class: "btn", "data-key": "line-back", onclick: () => { endLine(); renderLights(); syncPlayers(); } }, "Back")),
+      el("p", { class: "hint" }, `Move the real camera until its picture matches the plan. ${q.says}${q.says ? ", " : ""}${q.z.toFixed(1)} m high.`),
+      el("div", { class: "line-ways", role: "group", "aria-label": "Show the plan" }, way(false, "One above the other"), way(true, "On top")),
+      el("div", { class: "line-pics" }, el("div", { class: "line-pic gg-on-picture" }, plan, el("span", { class: "badge" }, "The plan")), el("div", { class: "line-pic gg-on-picture line-real" }, real, el("span", { class: "badge" }, `${q.thing.name}, now`))),
+      el("label", { class: "line-mix" }, el("span", {}, "How much of the plan shows"), mix),
+      el("button", { class: "btn primary", "data-key": "line-done", onclick: () => { endLine(); putThere([q.key]); renderLights(); syncPlayers(); } }, "It matches"));
+    room3d.line = { key: q.key, cam: q.real, node, real };
+    attachView(real, q.real);
+  }
+  renderLights();
+  syncPlayers();
+}
+function endLine() {
+  if (room3d.line) detachView(room3d.line.real);
+  room3d.line = null;
+}
 function planRow(q) {
   const some = room.things.filter((t) => t.kind === q.kind && !t.worn), light = lightOf(q.real), pick = el("select", { "aria-label": `Which one is ${q.name}`, "data-key": "plan-real", onchange: (e) => { const to = e.target.value; e.target.blur(); matchTo(q.key, to); } },
     q.real === null ? el("option", { value: "?", selected: "", disabled: "" }, "Choose which one") : null,
@@ -136,11 +168,13 @@ function planRow(q) {
     el("div", { class: "plan-what" }, roomPic(q.kind === "person" ? "stand" : q.kind === "camera" ? "camera" : q.pic || "light"), el("div", {}, el("b", {}, q.name), el("p", { class: "hint" }, says))),
     el("div", { class: "plan-acts" }, pick,
       light && light.kind !== "switch" ? el("button", { class: "btn", "data-key": "plan-flash", title: "The real light goes on for a moment, or off if it is on, so you see which one it is", onclick: () => lightsApi("POST", `/api/lights/${light.id}/blink`, {}) }, "Flash") : null,
+      q.kind === "camera" && camsOn().some((c) => c.id === q.real && hasPicture(c)) ? el("button", { class: "btn", "data-key": "plan-line", onclick: () => lineUp(q) }, "Line it up") : null,
       q.real ? el("button", { class: `btn${q.there ? "" : " primary"}`, "data-key": "plan-there", ...(q.there ? { disabled: "" } : {}), onclick: () => putThere([q.key]) }, q.there ? "✓ There" : "It's there") : null),
     q.real && !q.there && q.off !== null ? el("p", { class: "hint" }, `${q.thing.name} is ${q.off < 1 ? `${Math.round(q.off * 100)} cm` : m(q.off)} from there now. If it has to stay, that's fine.`) : null);
 }
 /** In place of the lights beside the 3D room, while somebody puts the kit out. */
 function planPart() {
+  if (room3d.line) return [room3d.line.node];
   const all = planned(), to = all.filter((q) => q.real && !q.there), here = all.filter((q) => q.real !== "");
   return [el("section", { class: "plan" },
     el("div", { class: "plan-head" }, el("h3", {}, "Set up from your plan"), el("button", { class: "btn", "data-key": "plan-done", onclick: () => { room3d.planning = false; renderLights(); } }, "Done")),

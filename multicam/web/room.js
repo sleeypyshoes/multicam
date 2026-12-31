@@ -452,7 +452,7 @@ function lookPart() {
       el("button", { class: "btn quiet", onclick: () => show("") }, "Stop showing it")))];
 }
 /** What the cards show, so that they are only drawn again when that changes. */
-const roomShows = () => [roomTab(), room3d.plan, room3d.planning, room.rows, room.sort, room.naming, studio.batteries.map((b) => [b.powers, b.percent, b.low]), room.find, room.things, room.groups, room.now, room.open, room.shut, room.names, room.size, room.rooms, room.back, room.areas, room.at, room.area, (scenes.all || []).map((s) => [s.id, s.name]), room.look, studio.looks, studio.air, studio.lights.map((l) => [l.id, l.state, l.kind])];
+const roomShows = () => [roomTab(), room3d.line?.key, room3d.plan, room3d.planning, room.rows, room.sort, room.naming, studio.batteries.map((b) => [b.powers, b.percent, b.low]), room.find, room.things, room.groups, room.now, room.open, room.shut, room.names, room.size, room.rooms, room.back, room.areas, room.at, room.area, (scenes.all || []).map((s) => [s.id, s.name]), room.look, studio.looks, studio.air, studio.lights.map((l) => [l.id, l.state, l.kind])];
 const roomThere = () => !studio.setup && room.things.some((t) => t.kind !== "person");
 function renderRoom() {
   const there = roomThere(), list = there && roomTab() === "list";

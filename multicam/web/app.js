@@ -653,7 +653,7 @@ function syncPlayers() {
   const waiting = liveOn() && (IN_FRAME || streamLight)
     ? shown.filter((c) => c && c.id !== liveCam().id && c.id !== state.focusId).map((c) => c.id) : [];
   // The Room page's own pictures (room-cams.js). A camera that only shows there comes at the slower rate
-  for (const c of roomCamsShown()) if (!shown.includes(c)) { shown.push(c); waiting.push(c.id); }
+  for (const c of [...roomCamsShown(), ...lineCams()]) if (!shown.includes(c)) { shown.push(c); waiting.push(c.id); }
   playOnly(shown.filter((c) => c && hasPicture(c)).map((c) => c.id), waiting);
   for (const tile of document.querySelectorAll(".tile[data-id]")) {
     const cam = state.cameras.find((c) => c.id === tile.dataset.id);

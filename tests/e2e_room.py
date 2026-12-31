@@ -67,7 +67,12 @@ with sync_playwright() as p:
             page.screenshot(path=f"{SHOTS}/room-{name}.png")
 
     def middle(page, what):
-        box = page.locator(what).bounding_box()
+        box = None
+        for _ in range(20):      # it is built again after a change, and for that moment it has no place
+            box = page.locator(what).bounding_box()
+            if box:
+                break
+            page.wait_for_timeout(50)
         return box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
 
     def drag(page, what, dx, dy):
