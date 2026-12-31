@@ -3022,7 +3022,7 @@ async function init() {
       if (chargeOpen()) { closeCharge(); return; }
       if (state.quick) { e.preventDefault(); closeQuick(true); return; }
       if (focusBar.on && !document.querySelector(".sheet-backdrop:not(.hidden), #focus:not(.hidden)")) { e.preventDefault(); closeFocusBar(true); return; }
-      const open = [["#guideSheet", closeGuides], ["#copySheet", closeCopy], ["#logSheet", closeLog], ["#lightSheet", closeLights], ["#kitSheet", closeKit], ["#sceneSheet", closeScenes], ["#toolSheet", closeTools],
+      const open = [["#guideSheet", closeGuides], ["#copySheet", closeCopy], ["#logSheet", closeLog], ["#sceneSheet", closeScenes], ["#lightSheet", closeLights], ["#kitSheet", closeKit], ["#toolSheet", closeTools],
         ["#manager", closeManager], ["#picker", closePicker]].find(([id]) => !$(id).classList.contains("hidden"));
       if (open) open[1](); else if (state.focusId) closeFocus(); else if (clean.cam) hideControls();
       else if (ownWindow.on && e.isTrusted) ownWindowFull({ on: false });   // the key itself, not a controller's B

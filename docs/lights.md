@@ -41,6 +41,7 @@ real lights, cameras and people stand in it, where the map has them.
 - **Set up from your plan** is there when the room was saved with lights, cameras or people in it. They are drawn faint, where the plan has them. Say which real
   one each is; **Flash** switches a real light for a moment, so you see which it is. Put it there and press **It's there**. Nothing real moves by itself.
 - **Line it up**, on a camera there, has its planned shot above its live picture, or on top of it. Move the real camera until they match, then press **It matches**.
+- **Save it as a scene**, once everything is in its place, keeps the lights, gimbals, sliders and live camera as they are then.
 - **Make a look of its lighting**, there too, keeps how bright and what colour the plan has each light as a look. The room shows it first; **Go to this look** changes the real ones.
 
 The Pi's own screen has the map only, and so has Multicam by itself.

@@ -181,5 +181,6 @@ function planPart() {
     el("p", { class: "hint" }, "Say which real one each is, and put it where the plan has it. What is faint in the room is only planned. If one has to stand elsewhere, drag it there once it's in the room."),
     Object.entries(PLAN_KINDS).map(([kind, name]) => { const its = all.filter((q) => q.kind === kind); return its.length ? el("div", { class: "plan-group" }, el("h4", {}, name), its.map(planRow), kind === "light" && planLit().length ? el("button", { class: "btn", "data-key": "plan-look", onclick: () => planLook() }, "Make a look of its lighting") : null) : null; }),
     to.length > 1 ? el("button", { class: "btn", onclick: () => putThere(to.map((q) => q.key)) }, "They're all there") : null,
-    here.length && here.every((q) => q.there) ? el("p", { class: "hint", role: "status" }, "Everything is where the plan has it.") : null)];
+    here.length && here.every((q) => q.there) ? [el("p", { class: "hint", role: "status" }, "Everything is where the plan has it. Save it as a scene, and one press brings the lights, gimbals, sliders and live camera back like this."),
+      el("button", { class: "btn", "data-key": "plan-scene", onclick: () => openScenes("save") }, "Save it as a scene")] : null)];
 }
