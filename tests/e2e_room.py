@@ -367,6 +367,17 @@ with sync_playwright() as p:
     check("nor as a list", phone.evaluate("document.querySelector('.light-body').scrollWidth <= document.querySelector('.light-body').clientWidth"))
     check("a line is tall enough for a finger", phone.locator(".room-row-head").first.bounding_box()["height"] >= 48)
     shot(phone, "phone-list")
+    quick = browser.new_context(viewport={"width": 1280, "height": 800}).new_page()
+    quick.on("pageerror", lambda e: errors.append(str(e)))
+    held = []
+    quick.route("**/api/drivers", held.append)      # the camera types are slow to come
+    quick.add_init_script("localStorage.setItem('showMeSeen', '1')")
+    quick.goto(BASE)
+    quick.click("#camerasBtn")
+    soon("a button works the instant the page opens", lambda: quick.locator("#manager").is_visible())      # it fades in
+    for route in held:
+        route.continue_()
+    soon("and the cameras come with their types", lambda: quick.evaluate("state.cameras.length === 2 && state.drivers.length > 0"))
     check("no errors in any page", not errors, errors)
     browser.close()
 

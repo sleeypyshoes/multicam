@@ -2952,7 +2952,7 @@ function recordProblems(e) {
 }
 
 async function init() {
-  await loadDrivers();
+  const types = loadDrivers();      // the buttons below work while it is still on its way
 
   $("#recAllBtn").onclick = async () => {
     if (PROMPTER_FILMS) return pressRecord();
@@ -3066,6 +3066,7 @@ async function init() {
   initBorrow();
   initStick();
   initShowMe();
+  await types;
   connectWs();
   if (window.ONLY_SETTINGS) initSettingsPage();
   window.studioReady?.();
