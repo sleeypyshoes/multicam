@@ -291,7 +291,7 @@ function mapPart() {
       onkeydown: (e) => { const by = { ArrowLeft: -5, ArrowRight: 5 }[e.key]; if (by) { e.preventDefault(); putThing(chosen.id, { yaw: (chosen.yaw + by + 360) % 360 }); } } }) : null);
   map.addEventListener("wheel", (e) => { e.preventDefault(); room.zoom = within(room.zoom * (e.deltaY < 0 ? 1.1 : 1 / 1.1), 0.7, 3); drawRoom(); }, { passive: false });
   const r = roomHere(), deep = roomTab() === "3d";
-  return [deep ? null : el("div", { class: "choices room-views", role: "group", "aria-label": "See it from" }, view("top", "From above", 0, 90), view("turned", "3D", 32, 32), view("side", "From the side", 90, 0)),
+  return [deep ? null : el("div", { class: "choices room-views", role: "group", "aria-label": "See it from" }, view("top", "From above", 0, 90), view("turned", window.STUDIO_ROOM ? "At an angle" : "3D", 32, 32), view("side", "From the side", 90, 0)),
     deep ? null : el("div", { class: "room-box" }, map),
     ...areaPart(),
     ...(deep ? lookPart().slice(0, 1) : lookPart()),      // beside the 3D room, what it would change is at the top of the lights: there is no space under it
