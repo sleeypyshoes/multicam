@@ -6,8 +6,8 @@ const ROOM_SORTS = [["mine", "My order"], ["name", "By name"], ["on", "On first"
 const OWN_GROUPS = ["lights", "strips", "air", "cams", "people"];      // these come with the page and can't be removed
 
 function goRoomTab(id) {
-  room.tab = id;
-  try { localStorage.setItem("roomTab", id === "map" ? "flat" : id); } catch { /* a private window */ }      // "map" was kept before there was a 3D room
+  room.tab = id; room.kept = false;
+  try { localStorage.setItem("roomTab", id === "map" ? "plan" : id); } catch { /* a private window */ }      // "map" and "flat" were kept before the 3D room was what the page opens on
   renderLights();
 }
 function roomTabs() {

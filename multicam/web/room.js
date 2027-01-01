@@ -4,13 +4,14 @@
 
 const room = { rooms: [], now: "", groups: [], things: [], areas: [], at: "", back: 0,        // as the computer says
   az: 0, el: 90, zoom: 1, open: "", look: "", area: "", shut: { cams: true, people: true }, size: false, held: null, turning: 0, find: "",
-  tab: (() => { try { return { list: "list", flat: "map" }[localStorage.getItem("roomTab")] || "3d"; } catch { return "3d"; } })(), rows: {}, sort: "mine", naming: "", add: null,      // the list (room-list.js)
+  tab: (() => { try { return { list: "list", plan: "map" }[localStorage.getItem("roomTab")] || "3d"; } catch { return "3d"; } })(), kept: true, rows: {}, sort: "mine", naming: "", add: null,      // the list (room-list.js)
   names: (() => { try { return localStorage.getItem("roomNames") === "1"; } catch { return false; } })() };
 const ROOM_W = 1000, ROOM_H = 800, ROOM_EDGE = 56, RAD = Math.PI / 180;
 const within = (v, low, high) => Math.max(low, Math.min(high, v));
 const roomHere = () => room.rooms.find((r) => r.id === room.now) || { id: "", name: "", w: 4, d: 4, h: 2.4 };
 /** What the page shows the room as. The 3D room is Studio's (room3d.js), so without Studio it is the map. */
-const roomTab = () => (room.tab === "3d" && !window.STUDIO_ROOM ? "map" : room.tab);
+// A map remembered from last time gives way once the room has a 3D room: that is what the page is for (Suhail, 1 Jan). Pressing Map still shows it
+const roomTab = () => (room.tab === "3d" ? (window.STUDIO_ROOM ? "3d" : "map") : room.tab === "map" && room.kept && window.STUDIO_ROOM && roomHere().model ? "3d" : room.tab);
 const thingOf = (id) => room.things.find((t) => t.id === id);
 const lightOf = (id) => studio.lights.find((l) => l.id === id);
 const roomView = () => (room.el > 84 ? "top" : room.el < 10 ? "side" : "turned");
