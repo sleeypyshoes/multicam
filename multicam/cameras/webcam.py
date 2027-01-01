@@ -405,13 +405,14 @@ class Film:
     each picture is shown from when it was taken: one that is late leaves the one before it on, and one too many is left out.
     """
 
-    def __init__(self, path: Path, mode: Mode, sound: bool, began: float, ended: Callable[[str], None]) -> None:
+    def __init__(self, path: Path, mode: Mode, sound: bool, began: float, ended: Callable[[str], None], alone: Any = None) -> None:
         self.path, self.rate, self.sound = path, exact_rate(mode.fps), sound
         self.began = began                      # time.monotonic of its first moment
         self.stop_at: float | None = None
         self.error = ""
         self.bytes = 0
         self._ended = ended
+        self._alone = alone or threading.Lock()  # held while a picture is converted (Session.alone)
         self._in: queue.Queue[tuple[str, Any, float]] = queue.Queue()
         self._waiting = 0                       # pictures in the queue: a computer that can't keep up mustn't fill its memory
         self._late: Any = None                  # the last picture, as the encoder takes it
@@ -523,7 +524,8 @@ class Film:
         n = round((at - self.began) * float(self.rate))
         if n < self._next and self._next:
             return                          # its place is taken: the camera sent one too many
-        ready = self._as_wanted(frame, video)
+        with self._alone:
+            ready = self._as_wanted(frame, video)
         if self._late is None:
             self._late = ready              # the film begins with the first there is
         self._fill(out, video, n)
@@ -687,6 +689,7 @@ class Session:
         self.latest: Any = None         # the last picture
         self._newest: Any = None        # the same, until it is shown
         self._there = threading.Event()
+        self.alone = threading.Lock()   # held while a picture is converted: PyAV changes the picture it converts for that moment, and the film and the live view have the same one
         for run, name in ((self._read, "read"), (self._view, "view")):
             threading.Thread(target=run, name=f"webcam-{name}-{cam.id}", daemon=True).start()
 
@@ -735,7 +738,8 @@ class Session:
             shown = now
             scale = min(1.0, WIDEST_VIEW / frame.width) * (0.5 if p.half else 1)
             try:
-                image = frame.to_image(width=max(2, int(frame.width * scale) // 2 * 2), height=max(2, int(frame.height * scale) // 2 * 2))
+                with self.alone:
+                    image = frame.to_image(width=max(2, int(frame.width * scale) // 2 * 2), height=max(2, int(frame.height * scale) // 2 * 2))
                 buf = io.BytesIO()
                 image.save(buf, "JPEG", quality=JPEG.get(p.jpeg) or JPEG_QUALITY)
             except Exception as exc:  # noqa: BLE001 - never worth losing the camera for
@@ -963,7 +967,7 @@ class WebcamCamera(Camera):
             return
         mic, w, h = self._microphone(), *(session.size or (1920, 1080))
         mode = Mode(w, h, self._mode.fps if self._mode else 30.0)
-        film = Film(path, mode, mic is not None, time.monotonic(), lambda error: self._from_thread(self._film_over, film, error))
+        film = Film(path, mode, mic is not None, time.monotonic(), lambda error: self._from_thread(self._film_over, film, error), session.alone)
         if session.latest is not None:      # what is on the screen as it is pressed: the film begins there
             film.picture(session.latest, film.began)
         self._film = session.film = film

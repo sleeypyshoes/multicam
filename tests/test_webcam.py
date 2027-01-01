@@ -4,6 +4,7 @@ import json
 import os
 import struct
 import sys
+import threading
 import time
 
 import pytest
@@ -272,6 +273,19 @@ async def test_it_shows_and_records_with_its_sound_in_step(desk, tmp_path, monke
         assert b - a == pytest.approx(1, abs=0.04)
     said = json.loads((tmp_path / "studio" / "webcams.json").read_text(encoding="utf-8"))
     assert said["cameras"][str(film.parent)] == {"id": cam.id, "name": "Desk", "folder": str(film.parent)}
+
+
+async def test_a_picture_is_converted_by_one_at_a_time(tmp_path):
+    """PyAV changes the picture it converts for that moment. With the film and the live view at the same one, PyAV 19.2 ends the program."""
+    alone = threading.Lock()
+    film = webcam.Film(tmp_path / "Desk 1.mov", Mode(64, 48, 30.0), False, time.monotonic(), lambda error: None, alone)
+    with alone:         # the live view is converting
+        film.picture(av.VideoFrame(64, 48, "yuvj422p"), film.began)
+        await asyncio.sleep(0.5)
+        assert film._late is None
+    await wait_for(lambda: film._late is not None)
+    film.stop(film.began + 0.1)
+    assert await asyncio.to_thread(film.finished, 8)
 
 
 async def test_turning_it_off_keeps_what_was_recorded(desk, tmp_path):
